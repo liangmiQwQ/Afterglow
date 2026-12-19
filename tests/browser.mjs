@@ -41,7 +41,7 @@ try {
   })
 
   page.setDefaultTimeout(5000)
-  await page.waitForSelector('.home')
+  await page.waitForSelector('main > .blank')
 
   const cmd = process.platform === 'darwin' ? 'Meta' : 'Control'
   const key = async (value, win = page) => {
@@ -75,13 +75,185 @@ try {
     await query.press('Enter')
   }
   await key(`${cmd}+t`)
+  await enter('edit theme')
+  await page.getByTitle('#25da95').click()
+  const addColor = page.getByTitle('Add Color')
+  await addColor.click()
+  await addColor.click()
+  assert.equal(await addColor.isDisabled(), true)
+  await page.getByLabel('Intensity').fill('55')
+  await page.getByLabel('Noise').fill('14')
+  await key('Escape')
+  await key(`${cmd}+t`)
+  const palette = page.getByRole('dialog', { name: 'Command Bar' })
+  await query.fill('youtube')
+  await page.waitForFunction(() => document.querySelector('.query input').value === 'youtube.com')
+  assert.deepEqual(await query.evaluate(el => [el.selectionStart, el.selectionEnd]), [7, 11])
+  await query.press('ArrowRight')
+  await palette.getByRole('button', { name: 'Search YouTube Tab' }).waitFor()
+  const paths = palette.locator('.results button')
+  assert.equal(await paths.nth(0).textContent(), 'youtube.com')
+  assert.equal(await paths.nth(1).textContent(), 'youtube.com')
+  await query.press('ArrowDown')
+  assert.ok(await paths.nth(1).locator('.i-ph-magnifying-glass-bold').isVisible())
+  await query.press('ArrowDown')
+  assert.ok((await query.inputValue()).startsWith('youtube.com/'))
+  await query.press('Tab')
+  await palette.getByText('YouTube', { exact: true }).waitFor()
+  await page.getByPlaceholder('Search…', { exact: true }).press('Backspace')
+  assert.equal(await query.inputValue(), 'youtube.com')
+  await palette.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+  const position = await palette.boundingBox()
+  await query.fill('https://bad host/??')
+  assert.deepEqual(await paths.allTextContents(), ['https://bad host/??', 'https://bad%20host/??'])
+  assert.equal((await palette.boundingBox()).y, position.y)
+  await query.fill('x.')
+  await page.waitForFunction(() => document.querySelector('.query input').value === 'x.com')
+  await query.press('c')
+  assert.deepEqual(await query.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), [
+    'x.com',
+    3,
+    5
+  ])
+  await palette.getByRole('button', { name: 'Search X Tab' }).waitFor()
+  await query.press('ArrowDown')
+  assert.equal(await query.inputValue(), 'x.c')
+  await query.press('ArrowUp')
+  await query.press('Tab')
+  await page.getByPlaceholder('Search…', { exact: true }).press('Backspace')
+  assert.equal(await query.inputValue(), 'x.com')
+  await query.press('Backspace')
+  assert.equal(await query.inputValue(), 'x.c')
+  await query.fill('https://example.com/')
+  assert.deepEqual(await paths.allTextContents(), ['https://example.com', 'https://example.com/'])
   await enter(`${base}Source`)
   await page.waitForSelector('.tab[title="Source"]')
+  const view = page.locator('webview:visible')
+  const link = await view.evaluate(el =>
+    el.executeJavaScript('document.querySelector("a").getBoundingClientRect().toJSON()')
+  )
+  const hover = (x, y) =>
+    view.evaluate((el, point) => el.sendInputEvent({ type: 'mouseMove', ...point }), { x, y })
+  await hover(Math.round(link.x + link.width / 2), Math.round(link.y + link.height / 2))
+  await page.locator('.link-status').waitFor()
+  assert.equal(
+    await page.locator('.link-status').textContent(),
+    `localhost:${server.address().port}/Preview`
+  )
+  await hover(1, 1)
+  await page.locator('.link-status').waitFor({ state: 'hidden' })
+  await page.getByTitle('Toggle Console').click()
+  const dock = page.locator('.developer-dock')
+  await dock.waitFor()
+  await dock.evaluate(
+    () =>
+      new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
+  )
+  const native = await app.evaluate(({ BrowserWindow }) => {
+    const [win] = BrowserWindow.getAllWindows()
+    return win.contentView.children
+      .find(child => child.webContents.getURL().startsWith('devtools://'))
+      ?.getBounds()
+  })
+  assert.ok(Math.abs(native.width - (await dock.boundingBox()).width) < 2)
+  const grip = page.getByRole('separator', { name: 'Resize Developer Tools' })
+  const handle = await grip.boundingBox()
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 36)
+  await page.mouse.down()
+  await page.mouse.move(handle.x - 108, handle.y + 36, { steps: 5 })
+  await page.mouse.up()
+  assert.ok((await dock.boundingBox()).width > native.width + 100)
+  await grip.dblclick()
+  assert.ok(Math.abs(native.width - (await dock.boundingBox()).width) < 2)
+  async function devKey(code, modifiers) {
+    await app.evaluate(
+      ({ webContents }, event) => {
+        const dev = webContents.getAllWebContents().find(w => w.getURL().startsWith('devtools://'))
+        dev.focus()
+        for (const type of ['keyDown', 'keyUp']) {
+          dev.sendInputEvent({ type, ...event })
+        }
+      },
+      { keyCode: code, modifiers }
+    )
+  }
+  await devKey('t', [cmd.toLowerCase()])
+  await query.waitFor()
+  await dock.locator('img').waitFor()
+  await query.press('Escape')
+  await dock.locator('img').waitFor({ state: 'detached' })
+  await devKey('j', [cmd.toLowerCase(), 'alt'])
+  await dock.waitFor({ state: 'hidden' })
+  assert.ok(
+    await app.evaluate(
+      ({ webContents }) => webContents.getFocusedWebContents()?.getType() === 'webview'
+    )
+  )
+  if (process.platform === 'darwin') {
+    await key('Control+d')
+    await page.locator('.pagebar.developer').waitFor({ state: 'hidden' })
+    await key('Control+d')
+    await page.locator('.pagebar.developer').waitFor()
+  }
+  await key(`${cmd}+Alt+u`)
+  await page.waitForSelector('.tab.chosen[title^="view-source:"]')
+  await page.waitForSelector('.document.focused webview:not([inert])')
+  assert.ok(
+    await view.evaluate(el =>
+      el.executeJavaScript('document.body.innerText.includes("<title>Source</title>")')
+    )
+  )
+  await page.waitForFunction(() => document.activeElement?.matches('.document.focused webview'))
+  await key('Tab')
+  await key('Space')
+  const wrapped = () =>
+    view.evaluate(el =>
+      el.executeJavaScript('getComputedStyle(document.querySelector(".line-content")).whiteSpace')
+    )
+  assert.equal(await wrapped(), 'pre-wrap')
+  await view.evaluate(el =>
+    el.executeJavaScript('document.querySelector(".line-wrap-control input").click()')
+  )
+  assert.equal(await wrapped(), 'pre')
+  await key(`${cmd}+w`)
+  await page.waitForSelector('.tab[title="Source"].chosen')
   await key(`${cmd}+l`)
   assert.equal(await query.inputValue(), `${base}Source`)
   await key('Escape')
+  const beforePin = await view.evaluate(el => el.getWebContentsId())
+  await page.evaluate(() => {
+    const list = document.querySelector('.tab-list')
+    const observer = new MutationObserver(() => {
+      if (list.querySelector('.tab + .divider')) {
+        const motion = list
+          .querySelector('.tab')
+          .getAnimations()
+          .find(a => a.id === 'row-move')
+        list.dataset.pinDuration = String(motion?.effect.getTiming().duration)
+        observer.disconnect()
+      }
+    })
+    observer.observe(list, { childList: true })
+  })
   await key(`${cmd}+d`)
   await page.waitForSelector('.tab + .divider')
+  await page.getByText('Double-click to rename').waitFor()
+  assert.equal(await view.evaluate(el => el.getWebContentsId()), beforePin)
+  const reduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  assert.equal(
+    await page.locator('.tab-list').getAttribute('data-pin-duration'),
+    reduced ? 'undefined' : '110'
+  )
+  await key(`${cmd}+d`)
+  await page.waitForSelector('.new-tab + .tab')
+  const hint = page.getByText('Double-click to rename')
+  assert.ok(await hint.isVisible())
+  assert.ok(await hint.evaluate(el => Number.parseFloat(el.style.animationDelay) < 0))
+  await key(`${cmd}+d`)
+  await page.waitForSelector('.tab + .divider')
+  assert.equal(await view.evaluate(el => el.getWebContentsId()), beforePin)
   await key(`${cmd}+t`)
   await enter('new folder')
   await page.locator('.rename').fill('References')
@@ -98,9 +270,14 @@ try {
   await enter('reset')
   await page.waitForFunction(() => document.title.startsWith('Source'))
   await page.waitForSelector('.tab[title="Named pin"]')
-  await page
-    .locator('webview')
-    .evaluate(el => el.executeJavaScript('document.querySelector("a").click()'))
+  const peekLink = () =>
+    view.evaluate(el => el.executeJavaScript('document.querySelector("a").click()'))
+  await peekLink()
+  await page.waitForSelector('.preview')
+  await page.getByTitle('Close Peek').click()
+  await page.waitForSelector('.preview', { state: 'detached' })
+  assert.equal(await view.evaluate(el => el.getWebContentsId()), beforePin)
+  await peekLink()
   await page.waitForSelector('.preview')
   await key(`${cmd}+o`)
   await page.waitForSelector('.tab[title="Preview"]')
@@ -131,6 +308,17 @@ try {
   await page.getByRole('button', { name: 'Switch to Work' }).waitFor()
   await page.waitForSelector('.tab', { state: 'hidden' })
   assert.equal(await page.locator('webview:visible').count(), 2)
+  const sidebar = page.locator('.sidebar')
+  await sidebar.dispatchEvent('wheel', { deltaX: -60 })
+  await page.waitForSelector('.tab-list:not([inert]) .tab[title="Preview / Compare"]')
+  await key(`${cmd}+t`)
+  await enter('edit theme')
+  assert.equal(await page.getByLabel('Intensity').inputValue(), '55')
+  assert.equal(await page.getByLabel('Noise').inputValue(), '14')
+  assert.equal(await page.locator('.spectrum button').count(), 3)
+  await key('Escape')
+  await sidebar.dispatchEvent('wheel', { deltaX: 60 })
+  await page.locator('.tab-list:not([inert])').getByText('Work', { exact: true }).waitFor()
   await key(`${cmd}+t`)
   await enter(`${base}Other`)
   await page.waitForSelector('.tab[title="Other"]')
@@ -154,6 +342,7 @@ try {
     .locator('webview:visible')
     .evaluate(el => el.executeJavaScript("location.href='/report'"))
   await page.waitForSelector('.unread')
+  await page.locator('.download-preview[title="report.csv"]').waitFor()
   await key(`${cmd}+Shift+j`)
   await page.getByText('report.csv').waitFor()
   await page.getByLabel('Search Library').fill('report.csvzzz')
@@ -167,11 +356,27 @@ try {
   const little = await opening
   little.setDefaultTimeout(5000)
   const littleQuery = little.getByPlaceholder('Search or Enter URL…')
+  await littleQuery.waitFor()
+  const size = () => little.evaluate(() => [innerWidth, innerHeight])
+  assert.deepEqual(await size(), [490, 329])
+  assert.equal(await little.locator('.sidebar').count(), 0)
   await littleQuery.fill(`${base}Floating`)
   await littleQuery.press('Enter')
   await little.waitForFunction(() => document.title.startsWith('Floating'))
+  await little.waitForFunction(() => innerWidth > 600 && innerHeight > 410)
+  assert.equal((await little.locator('.pagebar.little').boundingBox()).height, 47)
+  await little.getByTitle('Choose Space').waitFor()
+  await key(`${cmd}+l`, little)
+  assert.equal(await littleQuery.inputValue(), `${base}Floating`)
+  await littleQuery.fill(`${base}SecondPage`)
+  await littleQuery.press('Enter')
+  await little.waitForFunction(() => document.title.startsWith('SecondPage'))
+  await key(`${cmd}+[`, little)
+  await little.waitForFunction(() => document.title.startsWith('Floating'))
+  assert.equal(await page.locator('.tab[title="Floating"]').count(), 0)
   await key(`${cmd}+o`, little)
   await page.waitForSelector('.tab[title="Floating"].chosen')
+  assert.equal(little.isClosed(), true)
   const source = app.windows().find(w => w.url() === `${base}Floating`)
   assert.ok(source)
   const box = await source.locator('#more').boundingBox()
@@ -205,7 +410,10 @@ try {
   compact.setDefaultTimeout(5000)
   await compact.waitForSelector('.pagebar.little')
   await compact.waitForFunction(() => document.title.startsWith('Window'))
-  await compact.close()
+  const closed = compact.waitForEvent('close')
+  await key(`${cmd}+w`, compact)
+  await closed
+  await page.waitForSelector('.tab[title="Floating"].chosen')
   const secondWindow = app.waitForEvent('window', { timeout: 5000 })
   await key(`${cmd}+n`)
   const second = await secondWindow
@@ -230,9 +438,31 @@ try {
   await page
     .locator('webview:visible')
     .evaluate(el => el.executeJavaScript('localStorage.setItem("profile", "first")'))
+  const privateWindow = app.waitForEvent('window', { timeout: 5000 })
+  await key(`${cmd}+Shift+n`)
+  const isolated = await privateWindow
+  isolated.setDefaultTimeout(5000)
+  const privateQuery = isolated.getByPlaceholder('Search or Enter URL…')
+  await privateQuery.fill(`${base}Isolated`)
+  await privateQuery.press('Enter')
+  await isolated.waitForSelector('.tab[title="Isolated"].chosen')
+  const privateGuest = isolated.locator('webview:visible')
+  assert.ok((await privateGuest.getAttribute('partition')).startsWith('private-'))
+  assert.equal(
+    await privateGuest.evaluate(el => el.executeJavaScript('localStorage.getItem("profile")')),
+    null
+  )
+  assert.equal(await isolated.evaluate(() => localStorage.length), 0)
+  await isolated.close()
+  assert.equal(await page.locator('.tab[title="Isolated"]').count(), 0)
   await key(`${cmd}+t`)
   await enter('settings')
+  assert.equal(await page.getByLabel('Send text as you type for suggestions').inputValue(), '')
   await page.getByRole('button', { name: 'Links', exact: true }).click()
+  assert.equal(
+    await page.getByLabel('Open Little Afterglow with ⌥⌘N in any app').isChecked(),
+    false
+  )
   await page.getByText('Air Traffic Control…').click()
   await page.getByText('New Route').click()
   const routeSelectors = page.locator('.sheet select')

@@ -9,7 +9,7 @@
     "build": "vp build && vp build --config electron/vite.config.ts",
     "check": "vp run ccheck && tsc --noEmit",
     "dev": "vp run build && electron .",
-    "package": "vp run build && electron-packager . Afterglow --icon=resources/Afterglow.icns --app-bundle-id=dev.liangmi.afterglow --protocol=http --protocol-name=HTTP --protocol=https --protocol-name=HTTPS --out=release --overwrite --ignore='^/(?!dist|package.json)'",
+    "package": "vp run build && electron-packager . Afterglow --icon=resources/Afterglow.icns --app-bundle-id=dev.liangmi.afterglow --protocol=http --protocol-name=HTTP --protocol=https --protocol-name=HTTPS --out=release --overwrite --ignore='^/(?!dist|package.json)' && node scripts/sign-mac.mjs",
     "prepare": "vp config",
     "smoke": "node tests/browser.mjs",
     "start": "electron .",
