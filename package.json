@@ -1,0 +1,37 @@
+{
+  "name": "afterglow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A desktop browser for organizing tabs into Spaces and comparing pages side by side.",
+  "type": "module",
+  "main": "dist/electron/main.cjs",
+  "scripts": {
+    "build": "vp build && vp build --config electron/vite.config.ts",
+    "check": "vp run ccheck && tsc --noEmit",
+    "dev": "vp run build && electron .",
+    "package": "vp run build && electron-packager . Afterglow --icon=resources/Afterglow.icns --app-bundle-id=dev.liangmi.afterglow --protocol=http --protocol-name=HTTP --protocol=https --protocol-name=HTTPS --out=release --overwrite --ignore='^/(?!dist|package.json)'",
+    "prepare": "vp config",
+    "smoke": "node tests/browser.mjs",
+    "start": "electron .",
+    "test": "vp run ctest"
+  },
+  "devDependencies": {
+    "@electron/packager": "catalog:",
+    "@fontsource-variable/inter": "catalog:",
+    "@iconify-json/ph": "catalog:",
+    "@liangmi/vp-config": "catalog:",
+    "@solid-primitives/set": "catalog:",
+    "@types/node": "catalog:",
+    "electron": "catalog:",
+    "eslint-plugin-solid": "catalog:",
+    "playwright-core": "catalog:",
+    "solid-js": "catalog:",
+    "typescript": "catalog:",
+    "unocss": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-solid": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "productName": "Afterglow"
+}

@@ -1,0 +1,35 @@
+catalog:
+  'solid-js': 1.9.21
+  'vite-plugin-solid': 2.11.17
+  '@solid-primitives/set': 0.7.6
+  'eslint-plugin-solid': 0.20.1
+  '@electron/packager': 20.3.1
+  '@iconify-json/ph': 1.2.2
+  '@liangmi/vp-config': 1.1.1
+  '@types/node': 26.6.12
+  electron: 45.8.2
+  playwright-core: 1.66.1
+  typescript: 7.1.2
+  unocss: 66.14.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
+  '@fontsource-variable/inter': 5.3.2
+
+minimumReleaseAgeExclude:
+  - '@voidzero-dev/vite-plus-core@8.4.4001'
+  - '@voidzero-dev/vite-plus-darwin-arm64@1.11.1'
+  - '@voidzero-dev/vite-plus-darwin-x64@1.11.1'
+  - '@voidzero-dev/vite-plus-linux-arm64-gnu@1.11.1'
+  - '@voidzero-dev/vite-plus-linux-arm64-musl@1.11.1'
+  - '@voidzero-dev/vite-plus-linux-x64-gnu@1.11.1'
+  - '@voidzero-dev/vite-plus-linux-x64-musl@1.11.1'
+  - '@voidzero-dev/vite-plus-win32-arm64-msvc@1.11.1'
+  - '@voidzero-dev/vite-plus-win32-x64-msvc@1.11.1'
+  - vite-plus@1.11.1
+
+overrides:
+  'vite@*': 'catalog:'
+
+peerDependencyRules:
+  allowedVersions:
+    vite: '*'
