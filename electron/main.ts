@@ -5,10 +5,15 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  globalShortcut,
   ipcMain,
   Menu,
+  nativeImage,
+  screen,
+  ShareMenu,
   shell,
   dialog,
+  webContents,
   session as sessions
 } from 'electron'
 import type {
@@ -19,9 +24,19 @@ import type {
   WebContents
 } from 'electron'
 
-import type { GuestOptions, Launch, MenuItem, Message } from '../src/bridge'
+import type {
+  DeveloperTool,
+  DockBounds,
+  GuestOptions,
+  Launch,
+  MenuItem,
+  Message
+} from '../src/bridge'
+import { canSuggest, readSuggestions, suggestionSources } from '../src/search'
+import type { SuggestionSource } from '../src/search'
 import { bindings, chord } from '../src/shortcuts'
-import { host, isWebUrl } from '../src/urls'
+import { host, isPageUrl, isWebUrl } from '../src/urls'
+import { coverTools, positionTools, showTools } from './developer'
 
 const mac = process.platform === 'darwin'
 const shells = new Map<WebContents, BrowserWindow>()
@@ -30,6 +45,13 @@ const configured = new WeakSet<Session>()
 const downloads = new Map<string, DownloadItem>()
 const files = new Map<string, string>()
 const normalWindows = new Set<BrowserWindow>()
+const privateWindows = new Set<BrowserWindow>()
+const littleShortcut = 'CommandOrControl+Alt+N'
+const littleWindows = new Map<BrowserWindow, BrowserWindow | undefined>()
+function opener(win: BrowserWindow) {
+  const source = littleWindows.get(win)
+  return source && !source.isDestroyed() ? source : primary()
+}
 function primary() {
   return [...normalWindows].at(-1)
 }
@@ -44,7 +66,7 @@ function send(win: BrowserWindow | undefined, message: Message) {
 function trusted(event: Pick<IpcMainEvent, 'sender' | 'senderFrame'>) {
   return event.senderFrame === event.sender.mainFrame ? shells.get(event.sender) : undefined
 }
-function configureSession(session: Session, profile: string) {
+function configureSession(session: Session, profile: string, privateWindow?: BrowserWindow) {
   if (configured.has(session)) {
     return
   }
@@ -72,7 +94,9 @@ function configureSession(session: Session, profile: string) {
         }
       }
       for (const win of shells.values()) {
-        send(win, info)
+        if (privateWindow ? win === privateWindow : !privateWindows.has(win)) {
+          send(win, info)
+        }
       }
     }
     update('progressing')
@@ -187,24 +211,55 @@ function attach(win: BrowserWindow, guest: WebContents) {
     }
     menu.push(
       { type: 'separator' },
-      { label: 'Inspect Element', click: () => guest.inspectElement(params.x, params.y) }
+      {
+        label: 'View Page Source',
+        enabled: isWebUrl(guest.getURL()),
+        click: () => link(guest.getURL(), 'source')
+      },
+      {
+        label: 'Inspect',
+        click: () => showTools(win, guest, 'inspect', { x: params.x, y: params.y })
+      }
     )
     Menu.buildFromTemplate(menu).popup({ window: win })
   })
 }
 
-function createWindow(data?: Launch) {
+// Keep the top right corner fixed as a Little window expands or changes displays.
+function littleBounds(anchor: BrowserWindow | undefined, launcher: boolean, inset = 20) {
+  const bounds = anchor?.getBounds()
+  const area = (bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay()).workArea
+  const target = bounds ?? area
+  const width = Math.min(area.width - 40, launcher ? 490 : Math.round(area.width * 0.784))
+  const height = Math.min(area.height - 40, launcher ? 329 : Math.round(area.height * 0.879))
+  return {
+    width,
+    height,
+    x: Math.max(area.x, Math.min(area.x + area.width, target.x + target.width - inset) - width),
+    y: Math.max(area.y, Math.min(area.y + area.height - height, target.y + inset))
+  }
+}
+
+function createWindow(data?: Launch, source?: BrowserWindow) {
   const little = data?.kind === 'little'
+  const privateId = data?.kind === 'private' ? randomUUID() : ''
+  const prefix = privateId ? `private-${privateId}-` : 'persist:afterglow-'
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
   const win = new BrowserWindow({
-    width: little ? 920 : 1340,
-    height: little ? 660 : 864,
-    minWidth: 560,
-    minHeight: 410,
-    backgroundColor: '#e1e1fa',
+    ...(little
+      ? littleBounds(source, !data.url)
+      : {
+          width: Math.min(area.width, 1512),
+          height: Math.min(area.height, 949)
+        }),
+    minWidth: little ? 420 : 560,
+    minHeight: little ? 260 : 410,
+    backgroundColor: privateId ? '#0f1014' : '#e1e1fa',
     titleBarStyle: 'hidden',
-    trafficLightPosition: { x: 14, y: 17 },
+    trafficLightPosition: { x: little ? 10 : 13, y: 17 },
     show: false,
     webPreferences: {
+      partition: privateId ? `shell-${privateId}` : undefined,
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -214,7 +269,9 @@ function createWindow(data?: Launch) {
   })
   const contents = win.webContents
   shells.set(contents, win)
-  if (!little) {
+  if (privateId) {
+    privateWindows.add(win)
+  } else if (!little) {
     normalWindows.add(win)
     win.on('focus', () => {
       normalWindows.delete(win)
@@ -224,14 +281,16 @@ function createWindow(data?: Launch) {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   contents.on('will-navigate', event => event.preventDefault())
   contents.on('will-attach-webview', (event, preferences, params) => {
-    if (!isWebUrl(params.src) || !/^persist:afterglow-[a-z0-9-]+$/.test(params.partition)) {
+    const profile = params.partition.slice(prefix.length)
+    if (
+      !isPageUrl(params.src) ||
+      !params.partition.startsWith(prefix) ||
+      !/^[a-z0-9-]+$/.test(profile)
+    ) {
       event.preventDefault()
       return
     }
-    configureSession(
-      sessions.fromPartition(params.partition),
-      params.partition.slice('persist:afterglow-'.length)
-    )
+    configureSession(sessions.fromPartition(params.partition), profile, privateId ? win : undefined)
     Object.assign(preferences, {
       preload: join(app.getAppPath(), 'dist/electron/guest.cjs'),
       sandbox: true,
@@ -247,6 +306,10 @@ function createWindow(data?: Launch) {
     attach(win, guest)
   })
   if (little) {
+    littleWindows.set(win, source && normalWindows.has(source) ? source : primary())
+    if (mac && !data.url) {
+      win.setWindowButtonVisibility(false)
+    }
     let inactive = 0
     win.on('blur', () => {
       inactive = Date.now()
@@ -267,6 +330,8 @@ function createWindow(data?: Launch) {
   win.on('closed', () => {
     shells.delete(contents)
     normalWindows.delete(win)
+    privateWindows.delete(win)
+    littleWindows.delete(win)
   })
   contents.once('did-finish-load', () => {
     if (win === primary()) {
@@ -276,16 +341,82 @@ function createWindow(data?: Launch) {
     }
   })
   void win.loadFile(join(app.getAppPath(), 'dist/index.html'), {
-    query: data ? { kind: data.kind, url: data.url ?? '', space: data.space ?? '' } : {}
+    query: data ? { kind: data.kind, url: data.url ?? '', space: data.space ?? '', privateId } : {}
   })
   return win
 }
 
 ipcMain.on('guest', (event, id: number, options: GuestOptions) => {
-  if (trusted(event)) {
+  if (trusted(event) && webContents.fromId(id)?.hostWebContents === event.sender) {
     prefs.set(id, options)
   }
 })
+ipcMain.on('tools', (event, id: number, tool: DeveloperTool) => {
+  const win = trusted(event)
+  const guest = webContents.fromId(id)
+  if (
+    win &&
+    guest?.hostWebContents === event.sender &&
+    ['toggle', 'console', 'network', 'inspect'].includes(tool)
+  ) {
+    showTools(win, guest, tool)
+  }
+})
+ipcMain.on('dock', (event, id: number, bounds: DockBounds | null) => {
+  const guest = webContents.fromId(id)
+  if (trusted(event) && guest?.hostWebContents === event.sender) {
+    positionTools(guest, bounds)
+  }
+})
+ipcMain.handle('cover-tools', (event, id: number) => {
+  const guest = webContents.fromId(id)
+  return trusted(event) && guest?.hostWebContents === event.sender ? coverTools(guest) : null
+})
+ipcMain.handle('suggest', async (event, source: SuggestionSource, query: string) => {
+  const win = trusted(event)
+  if (
+    !win ||
+    privateWindows.has(win) ||
+    !Object.hasOwn(suggestionSources, source) ||
+    !canSuggest(query)
+  ) {
+    return []
+  }
+  try {
+    const url = suggestionSources[source] + encodeURIComponent(query.toWellFormed())
+    const response = await sessions.fromPartition('afterglow-suggestions').fetch(url, {
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(1800)
+    })
+    return response.ok ? readSuggestions(await response.json(), query) : []
+  } catch {
+    return []
+  }
+})
+ipcMain.handle('little-shortcut', (event, enabled: boolean) => {
+  const source = trusted(event)
+  if (!source || !normalWindows.has(source)) {
+    return false
+  }
+  if (!enabled) {
+    globalShortcut.unregister(littleShortcut)
+    return true
+  }
+  if (globalShortcut.isRegistered(littleShortcut)) {
+    return true
+  }
+  return globalShortcut.register(littleShortcut, () => {
+    const win = primary()
+    if (win) {
+      send(win, { type: 'action', name: 'New Little Window' })
+    } else {
+      createWindow({ kind: 'little' })
+    }
+  })
+})
+app.on('will-quit', () => globalShortcut.unregister(littleShortcut))
 ipcMain.on('window', (event, name: string) => {
   const win = trusted(event)
   if (!win) {
@@ -293,6 +424,9 @@ ipcMain.on('window', (event, name: string) => {
   }
   if (name === 'close') {
     win.close()
+  }
+  if (name === 'expandLittle' && littleWindows.has(win) && !win.isFullScreen()) {
+    win.setBounds(littleBounds(win, false, 0), mac)
   }
   if (name === 'fullscreen') {
     win.setFullScreen(!win.isFullScreen())
@@ -330,6 +464,28 @@ ipcMain.on('copy', (event, value: string) => {
     void clipboard.writeText(value)
   }
 })
+ipcMain.on('share', (event, url: string) => {
+  const win = trusted(event)
+  if (mac && win && isWebUrl(url)) {
+    new ShareMenu({ urls: [url] }).popup({ window: win })
+  }
+})
+ipcMain.handle('thumbnail', async (event, id: string) => {
+  const path = trusted(event) && files.get(id)
+  if (!path) {
+    return null
+  }
+  try {
+    const image =
+      mac && /\.(csv|txt|png|jpe?g|webp|pdf)$/i.test(path)
+        ? await nativeImage.createThumbnailFromPath(path, { width: 64, height: 64 })
+        : await app.getFileIcon(path)
+    return image.toDataURL()
+  } catch {
+    // The file may already have been moved or removed.
+    return null
+  }
+})
 ipcMain.on('download', (event, id: string, cancel: boolean) => {
   if (!trusted(event)) {
     return
@@ -342,26 +498,31 @@ ipcMain.on('download', (event, id: string, cancel: boolean) => {
   }
 })
 ipcMain.on('launch', (event, data: Launch) => {
-  if (trusted(event) && (!data.url || isWebUrl(data.url))) {
-    createWindow(data)
+  const source = trusted(event)
+  if (source && (!data.url || isWebUrl(data.url))) {
+    if (privateWindows.has(source) && (data.url || data.kind === 'little')) {
+      data.kind = 'private'
+    }
+    createWindow(data, source)
   }
 })
 ipcMain.on('archive', (event, url: string, space: string) => {
   const win = trusted(event)
-  const destination = primary()
-  if (win && destination && !normalWindows.has(win) && isWebUrl(url)) {
+  const destination = win && opener(win)
+  if (win && destination && littleWindows.has(win) && isWebUrl(url)) {
     send(destination, { type: 'archive', url, space })
     win.close()
   }
 })
 ipcMain.on('promote', (event, url: string, space: string) => {
   const win = trusted(event)
-  if (!win || normalWindows.has(win) || !isWebUrl(url)) {
+  if (!win || !littleWindows.has(win) || !isWebUrl(url)) {
     return
   }
-  const destination = primary()
+  const destination = opener(win)
   if (destination) {
     send(destination, { type: 'open', url, space })
+    destination.show()
     destination.focus()
   } else {
     createWindow({ kind: 'normal', url, space })
@@ -396,8 +557,25 @@ ipcMain.handle('menu', (event, items: MenuItem[]) => {
 const actions = (names: string[]): MenuItemConstructorOptions[] =>
   names.map(name => ({
     label: name,
-    click: () =>
-      send([...shells.values()].find(w => w.isFocused()) ?? primary(), { type: 'action', name })
+    click: () => {
+      const win = [...shells.values()].find(w => w.isFocused()) ?? primary()
+      if (win) {
+        send(win, { type: 'action', name })
+      } else if (name === 'New Little Window') {
+        createWindow({ kind: 'little' })
+      } else if (name === 'New Incognito Window') {
+        createWindow({ kind: 'private' })
+      } else if (name === 'New Window' || name === 'New Blank Window') {
+        createWindow({ kind: name === 'New Window' ? 'normal' : 'blank' })
+      } else if (
+        ['New Tab', 'Settings', 'Library', 'Downloads', 'New Space', 'New Folder'].includes(name)
+      ) {
+        const opened = createWindow()
+        opened.webContents.once('did-finish-load', () => {
+          send(opened, { type: 'action', name })
+        })
+      }
+    }
   }))
 function appMenu() {
   Menu.setApplicationMenu(
@@ -417,6 +595,7 @@ function appMenu() {
         submenu: actions([
           'New Tab',
           'New Window',
+          'New Incognito Window',
           'New Blank Window',
           'New Little Window',
           'New Folder',
@@ -428,16 +607,21 @@ function appMenu() {
       { role: 'editMenu' },
       {
         label: 'View',
-        submenu: actions([
-          'Toggle Sidebar',
-          'Toggle Toolbar',
-          'Add Split View',
-          'Toggle Developer Mode',
-          'Developer Tools',
-          'Library',
-          'Downloads',
-          'Toggle Full Screen'
-        ])
+        submenu: [
+          ...actions(['Toggle Sidebar', 'Toggle Toolbar', 'Add Split View']),
+          {
+            label: 'Developer',
+            submenu: actions([
+              'View Source',
+              'Developer Tools',
+              'Inspect Elements',
+              'JavaScript Console',
+              'Network Inspector',
+              'Toggle Developer Mode'
+            ])
+          },
+          ...actions(['Library', 'Downloads', 'Toggle Full Screen'])
+        ]
       },
       {
         label: 'Spaces',

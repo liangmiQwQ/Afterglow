@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
+  publicDir: false,
   build: {
     outDir: 'dist/electron',
     target: 'node24',
