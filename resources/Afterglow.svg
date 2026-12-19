@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".24" y2="1">
+      <stop stop-color="#413974"/>
+      <stop offset=".35" stop-color="#977dc3"/>
+      <stop offset=".69" stop-color="#ffbca0"/>
+      <stop offset="1" stop-color="#fa8a85"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fffaa2"/><stop offset="1" stop-color="#ffa481" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hill" x2="0" y2="1">
+      <stop stop-color="#65538e"/><stop offset="1" stop-color="#312c66"/>
+    </linearGradient>
+    <clipPath id="edge"><path id="tile" d="M512 100C720 100 824 100 884 187C924 246 924 304 924 512C924 720 924 824 837 884C778 924 720 924 512 924C304 924 200 924 140 837C100 778 100 720 100 512C100 304 100 200 187 140C246 100 304 100 512 100Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1024" height="1024" fill="url(#sky)"/>
+    <circle cx="534" cy="617" r="416" fill="url(#glow)"/>
+    <circle cx="534" cy="544" r="198" fill="#fff5d2"/>
+    <path d="M0 457 Q235 430 484 654 Q636 782 1024 587 V1024 H0Z" fill="#d6889d"/>
+    <path d="M0 691 Q276 532 554 733 L1024 846 V1024 H0Z" fill="#9f6e9d"/>
+    <path d="M0 745 Q280 822 539 639 Q824 429 1024 539 V1024 H0Z" fill="url(#hill)"/>
+    <path d="M0 598 Q262 553 566 747 Q805 890 1024 775 V1024 H0Z" fill="#262550"/>
+    <path d="M725 200Q729 246 771 251Q728 257 725 302Q719 257 679 251Q720 246 725 200Z" fill="#fff7ec"/>
+    <circle cx="357" cy="273" r="9" fill="#ffe5f3"/>
+    <circle cx="248" cy="358" r="5" fill="#fff"/>
+    <use href="#tile" stroke="white" stroke-opacity=".34" stroke-width="10" fill="none"/>
+  </g>
+</svg>
