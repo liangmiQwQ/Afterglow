@@ -1,6 +1,7 @@
-import type { Message } from './bridge'
+import type { Launch, Message } from './bridge'
 import {
   active,
+  cancelPeek,
   choose,
   close,
   command,
@@ -10,6 +11,7 @@ import {
   dismiss,
   edit,
   focus,
+  incognito,
   folder,
   little,
   menu,
@@ -27,6 +29,7 @@ import {
   split,
   state,
   switchSpace,
+  toggleDeveloper,
   theme,
   togglePin,
   ui,
@@ -34,9 +37,9 @@ import {
 } from './browser'
 import { folders, makePage, makeTab, route, tabs } from './model'
 import { bindings, chord } from './shortcuts'
-import { cleanUrl } from './urls'
+import { cleanUrl, isWebUrl } from './urls'
 
-export function launch(kind: 'normal' | 'little' | 'blank', url?: string) {
+export function launch(kind: Launch['kind'], url?: string) {
   globalThis.desktop.launch({ kind, url, space: space().id })
 }
 export function escape() {
@@ -57,7 +60,8 @@ export function escape() {
   } else if (ui.library) {
     ui.library = ''
   } else if (ui.peek) {
-    ui.peek = undefined
+    cancelPeek()
+    return
   } else if (ui.selected.length > 0) {
     ui.selected = []
   }
@@ -74,7 +78,7 @@ export function action(name: string) {
     escape()
     return
   }
-  if (name === 'Close Window' || (little && name === 'Archive Tab')) {
+  if (name === 'Close Window' || ((little || (!tab && !ui.command)) && name === 'Archive Tab')) {
     globalThis.desktop.command('close')
     return
   }
@@ -84,6 +88,10 @@ export function action(name: string) {
   }
   if (name === 'New Window') {
     launch('normal')
+    return
+  }
+  if (name === 'New Incognito Window') {
+    launch('private')
     return
   }
   if (name === 'New Blank Window') {
@@ -96,6 +104,10 @@ export function action(name: string) {
   }
   if (name === 'New Tab' || name === 'Open Command Bar') {
     command(name === 'New Tab' ? 'new' : 'edit')
+    return
+  }
+  if (name === 'Archive Tab' && (ui.command || ui.peek)) {
+    escape()
     return
   }
   if (name === 'Open in Space') {
@@ -128,8 +140,25 @@ export function action(name: string) {
       .then((text: string) => copy(`> ${text}\n\n[${page.title}](${cleanUrl(page.url)})`))
     return
   }
-  if (name === 'Developer Tools') {
-    target?.openDevTools()
+  if (name === 'View Source' && page && isWebUrl(page.url)) {
+    open(`view-source:${page.url}`)
+    return
+  }
+  if (
+    target &&
+    ['Developer Tools', 'Inspect Elements', 'JavaScript Console', 'Network Inspector'].includes(
+      name
+    )
+  ) {
+    const tool =
+      name === 'Inspect Elements'
+        ? 'inspect'
+        : name === 'JavaScript Console'
+          ? 'console'
+          : name === 'Network Inspector'
+            ? 'network'
+            : 'toggle'
+    globalThis.desktop.tools(target.getWebContentsId(), tool)
     return
   }
   if (name === 'Find in Page') {
@@ -175,6 +204,7 @@ export function action(name: string) {
             ? 'Spaces'
             : 'Downloads'
     ui.unread = false
+    ui.downloadPreview = undefined
     return
   }
   if (name === 'New Space') {
@@ -220,9 +250,8 @@ export function action(name: string) {
   }
   if (name === 'Previous Space' || name === 'Next Space' || name.startsWith('Go to Space')) {
     const at = name.startsWith('Go') ? index : spaceIndex() + (name === 'Next Space' ? 1 : -1)
-    const dest = state.spaces.at(at)
-    if (dest) {
-      switchSpace(dest)
+    if (at >= 0 && at < state.spaces.length) {
+      switchSpace(state.spaces[at])
     }
     return
   }
@@ -257,19 +286,15 @@ export function action(name: string) {
     return
   }
   if (name === 'Archive Tab') {
-    if (ui.command || ui.peek) {
-      escape()
-      return
-    }
     close(ui.selected.length > 0 ? list.filter(t => ui.selected.includes(t.id)) : [tab])
   }
   if (name === 'Reveal Current Tab') {
     reveal(tab)
   }
   if (name === 'Toggle Developer Mode') {
-    page.developer = !page.developer
+    toggleDeveloper(page)
   }
-  if (name === 'Pin / Unpin Tab' && tab.pages.length === 1) {
+  if (name === 'Pin / Unpin Tab' && !incognito && tab.pages.length === 1) {
     togglePin(tab)
   }
   if (name === 'Favorite Tab' && tab.pages.length === 1) {
@@ -324,6 +349,7 @@ export function keydown(event: KeyboardEvent) {
   event.preventDefault()
   action(name)
 }
+let downloadTimer: ReturnType<typeof setTimeout>
 export function listen(message: Message) {
   if (message.type === 'action') {
     action(message.name)
@@ -376,6 +402,13 @@ export function listen(message: Message) {
     } else {
       ui.downloads[index] = message.item
     }
+    if (message.item.status === 'completed' && !ui.library) {
+      clearTimeout(downloadTimer)
+      ui.downloadPreview = message.item
+      downloadTimer = setTimeout(() => {
+        ui.downloadPreview = undefined
+      }, 2650)
+    }
   }
   if (message.type !== 'link') {
     return
@@ -385,6 +418,10 @@ export function listen(message: Message) {
     return
   }
   const { url, target } = message
+  if (target === 'source') {
+    open(`view-source:${url}`)
+    return
+  }
   if (target === 'little') {
     launch('little', url)
     return
@@ -393,15 +430,17 @@ export function listen(message: Message) {
     launch('normal', url)
     return
   }
+  if (little) {
+    launch('little', url)
+    return
+  }
   if (target === 'background' || (source.tab && source.tab.id !== state.active)) {
     open(url, true, source.tab && model.owner(source.tab), source.tab)
-  } else if (target === 'split' && !little) {
+  } else if (target === 'split') {
     split(makePage(url))
-  } else if (target === 'peek' && !little) {
+  } else if (target === 'peek') {
     ui.peek = makePage(url)
     focus()
-  } else if (little) {
-    launch('little', url)
   } else {
     open(url)
   }

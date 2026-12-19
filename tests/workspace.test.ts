@@ -2,9 +2,41 @@ import { expect, it } from 'vite-plus/test'
 
 import { folders, initial, makePage, makeSpace, route, tabs, title, workspace } from '../src/model'
 import type { Folder } from '../src/model'
-import { address, cleanUrl } from '../src/urls'
+import { restoreWorkspace } from '../src/session'
+import { address, addressLabel, cleanUrl, host, isPageUrl, linkLabel } from '../src/urls'
 
 const original = 'https://example.com/?utm_source=afterglow&reference=atlas#notes'
+
+it('keeps ports and destinations visible in link previews and only opens HTTP(S) page source', () => {
+  const url = 'http://localhost:8080/read?q=a#b'
+  expect(addressLabel(url)).toBe('localhost')
+  expect(linkLabel(url)).toBe('localhost:8080/read?q=a#b')
+  expect(linkLabel('mailto:demo@example.org')).toBe('demo@example.org')
+  expect(linkLabel('https://example.org/')).toBe('example.org')
+  expect(address(`view-source:${url}`)).toBe(`view-source:${url}`)
+  expect(host(`view-source:${url}`)).toBe('view-source:localhost:8080/read?q=a#b')
+  for (const target of ['file:///tmp/test', 'data:text/plain,hello', `view-source:${url}`]) {
+    expect(isPageUrl(`view-source:${target}`)).toBe(false)
+    expect(address(`view-source:${target}`)).toBeNull()
+  }
+})
+
+it('updates only the untouched starter appearance while preserving open tabs and custom Spaces', () => {
+  const state = initial()
+  const tab = workspace(state).open(makePage(original))
+  const space = state.spaces[0]
+  space.name = 'Personal'
+  space.icon = 'i-ph-house-fill'
+  space.theme.colors[0] = '#8585f5'
+  space.theme.noise = 6
+  state.hint = true
+  const restored = restoreWorkspace(JSON.stringify(state))
+  expect(restored.spaces[0].name).toBe('Space')
+  expect(restored.spaces[0].today).toEqual([tab])
+  expect(restored.hint).toBe(false)
+  space.theme.intensity = 51
+  expect(restoreWorkspace(JSON.stringify(state))).toEqual(state)
+})
 
 it('preserves a named nested pin across navigation, close and reopen', () => {
   const state = initial()

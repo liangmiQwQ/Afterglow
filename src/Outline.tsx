@@ -4,6 +4,7 @@ import {
   active,
   choose,
   close,
+  developerMode,
   edit,
   focus,
   folderMenu,
@@ -16,6 +17,7 @@ import { drop, start, stop } from './drag'
 import { Icon } from './Icon'
 import type { Entry, Folder, Tab } from './model'
 import { tabs, title } from './model'
+import { host } from './urls'
 
 export function Rename(props: { item: { name?: string; id: string }; label: string }) {
   let input!: HTMLInputElement
@@ -87,7 +89,7 @@ export function Outline(props: {
   section: 'today' | 'pin' | Folder
   level?: number
 }) {
-  const indent = () => `${10 + 15 * (props.level ?? 0)}px`
+  const indent = () => `${16 * (props.level ?? 0)}px`
   return (
     <For each={props.entries}>
       {item =>
@@ -95,8 +97,9 @@ export function Outline(props: {
           <>
             <div
               class="row folder"
+              data-folder={item.id}
               classList={{ drop: ui.over === item.id }}
-              style={{ 'padding-left': indent() }}
+              style={{ 'margin-left': `${16 * (props.level ?? 0)}px` }}
               draggable={true}
               onDragStart={e => start(e, item)}
               onDragEnd={stop}
@@ -117,9 +120,33 @@ export function Outline(props: {
               }}
               onDblClick={() => edit(item)}
             >
-              <i
-                class={item.icon ?? (item.folded ? 'i-ph-folder-fill' : 'i-ph-folder-open-duotone')}
-              />
+              <Show
+                when={item.icon}
+                fallback={
+                  <svg
+                    class="folder-icon"
+                    viewBox="0 0 24 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M2 3q0-1 1-1h4.6q1 0 2 .8l1.3 1.1h8.5q1.6 0 1.6 1.6v10.8q0 1.7-1.6 1.7H5q-1.2 0-1.4-1.5L2 3Z"
+                      fill="currentColor"
+                      fill-opacity=".3"
+                    />
+                    <Show when={!item.folded}>
+                      <path
+                        d="M5 18q-1.3 0-.9-1.5l2.7-9.2Q7.1 6 8.5 6H22q1.4 0 1 1.4l-3 9.4q-.4 1.2-1.6 1.2Z"
+                        fill="var(--tint)"
+                      />
+                    </Show>
+                  </svg>
+                }
+              >
+                <i class={item.icon} />
+              </Show>
               <Show
                 when={ui.editing === item.id}
                 fallback={<span class="truncate">{item.name}</span>}
@@ -152,9 +179,10 @@ export function Outline(props: {
               chosen: active()?.id === item.id && ui.command !== 'new',
               marked: ui.selected.includes(item.id),
               line: ui.over === item.id,
-              multi: item.pages.length > 1
+              multi: item.pages.length > 1,
+              'developer-tab': developerMode(item.pages[item.focus])
             }}
-            style={{ 'padding-left': indent() }}
+            style={{ 'margin-left': indent() }}
             title={title(item)}
             data-tab={item.id}
             draggable={ui.editing !== item.id}
@@ -193,11 +221,33 @@ export function Outline(props: {
                       select(e, item, index())
                     }}
                   >
-                    <Icon url={page.icon} />
+                    <Icon url={page.icon} icon="tab-placeholder" />
                     <Show when={item.pages.length < 3}>
-                      <span class="truncate">
-                        {typeof props.section === 'object' && props.section.folded ? '/ ' : ''}
-                        {item.name ?? page.title}
+                      <span
+                        class="tab-caption"
+                        classList={{ 'rename-tip': ui.renameTip === item.id && !item.name }}
+                      >
+                        <span class="truncate">
+                          {typeof props.section === 'object' && props.section.folded ? '/ ' : ''}
+                          {item.name ?? page.title}
+                        </span>
+                        <Show
+                          when={(ui.renameTip === item.id && !item.name) || developerMode(page)}
+                        >
+                          <span
+                            class="tab-detail truncate"
+                            style={{
+                              'animation-delay':
+                                ui.renameTip === item.id
+                                  ? `${ui.renameStarted - performance.now()}ms`
+                                  : undefined
+                            }}
+                          >
+                            {ui.renameTip === item.id && !item.name
+                              ? 'Double-click to rename'
+                              : host(page.url)}
+                          </span>
+                        </Show>
                       </span>
                     </Show>
                     <Show when={playing.has(page.id) || page.muted}>

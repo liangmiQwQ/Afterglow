@@ -17,11 +17,20 @@ export function start(event: DragEvent, item: Entry) {
   event.dataTransfer.effectAllowed = 'move'
   const card = document.createElement('div')
   card.className = 'drag-card'
-  card.textContent = item.kind === 'folder' ? item.name : title(item)
+  const label = document.createElement('span')
+  label.className = 'truncate'
+  label.textContent = item.kind === 'folder' ? item.name : title(item)
+  const icon = (event.currentTarget as HTMLElement).querySelector(
+    '.favicon, .tab-placeholder, .folder-icon'
+  )
+  if (icon) {
+    card.append(icon.cloneNode(true))
+  }
+  card.append(label)
   if (list.length > 1) {
     card.dataset.count = String(list.length)
   }
-  document.body.append(card)
+  document.querySelector('.browser')!.append(card)
   event.dataTransfer.setDragImage(card, 30, 18)
   requestAnimationFrame(() => {
     card.remove()

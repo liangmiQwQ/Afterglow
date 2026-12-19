@@ -1,4 +1,13 @@
-import { For, Show, onMount } from 'solid-js'
+import {
+  For,
+  Show,
+  onMount,
+  createSignal,
+  createResource,
+  createEffect,
+  on,
+  onCleanup
+} from 'solid-js'
 
 import { action, launch } from './actions'
 import {
@@ -8,14 +17,17 @@ import {
   copyUrl,
   create,
   current,
+  developerMode,
   edit,
   folder,
   icons,
+  incognito,
   menu,
   nav,
   newSpace,
   profile,
   space,
+  spaceIndex,
   spaceMenu,
   state,
   switchSpace,
@@ -28,8 +40,9 @@ import { drop, start, stop } from './drag'
 import { Icon } from './Icon'
 import type { Space } from './model'
 import { title } from './model'
+import { watchRows } from './motion'
 import { Outline, Rename } from './Outline'
-import { host } from './urls'
+import { addressLabel } from './urls'
 
 const desktop = globalThis.desktop
 function plus() {
@@ -70,9 +83,9 @@ function SpaceForm(props: { space: Space }) {
   return (
     <div class="create flex flex-col gap-2">
       <div class="space-art">
-        <i class="i-ph-mountains-fill" />
-        <i class="i-ph-sun-horizon-fill" />
-        <i class="i-ph-planet-fill" />
+        <span>🌴</span>
+        <span>💻</span>
+        <span>📚</span>
       </div>
       <h2>Create a Space</h2>
       <p>
@@ -92,8 +105,13 @@ function SpaceForm(props: { space: Space }) {
           onInput={e => {
             props.space.name = e.currentTarget.value
           }}
-          placeholder="Space name"
+          placeholder="Space name…"
           aria-label="Space name"
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.isComposing) {
+              create()
+            }
+          }}
         />
       </div>
       <label class="choice">
@@ -128,13 +146,32 @@ function SpaceForm(props: { space: Space }) {
 }
 
 function Lists() {
+  const [previous, setPrevious] = createSignal<Space>()
+  createEffect(
+    on(space, (_, last) => {
+      if (!last) {
+        return
+      }
+      setPrevious(last)
+      const timer = setTimeout(() => setPrevious(undefined), 220)
+      onCleanup(() => clearTimeout(timer))
+    })
+  )
   return (
     <>
-      <div class="address" onClick={() => command('edit')}>
-        <Show when={!current()}>
-          <i class="i-ph-magnifying-glass" />
+      <div
+        class="address"
+        classList={{ placeholder: !current() || ui.command === 'split' }}
+        onClick={() => command('edit')}
+      >
+        <Show when={!current() || ui.command === 'split'}>
+          <i class="i-ph-magnifying-glass-bold" />
         </Show>
-        <span class="truncate">{current() ? host(current()!.url) : 'Search or Enter URL…'}</span>
+        <span class="truncate">
+          {current() && ui.command !== 'split'
+            ? addressLabel(current()!.url)
+            : 'Search or Enter URL…'}
+        </span>
         <Show when={current()}>
           <button
             title="Copy URL"
@@ -149,7 +186,10 @@ function Lists() {
       </div>
       <div
         class="favorites"
-        classList={{ drop: ui.over === 'favorite' }}
+        classList={{
+          drop: ui.over === 'favorite',
+          'drop-favorite': !state.hint && profile().favorites.length === 0 && ui.drag.length > 0
+        }}
         onDragOver={e => {
           e.preventDefault()
           ui.over = 'favorite'
@@ -162,7 +202,7 @@ function Lists() {
         <For
           each={profile().favorites}
           fallback={
-            <Show when={state.hint || ui.drag.length > 0}>
+            <Show when={state.hint}>
               <div
                 class="hint"
                 onContextMenu={e => {
@@ -174,7 +214,9 @@ function Lists() {
                 <button title="Hide Favorites Hint" onClick={hideHint}>
                   <i class="i-ph-x-bold" />
                 </button>
-                <i class="i-ph-star-fill" />
+                <span class="star-badge">
+                  <i class="i-ph-star-fill" />
+                </span>
                 <strong>Drag to add Favorites</strong>
                 <span>
                   Favorites keep your most
@@ -206,18 +248,25 @@ function Lists() {
                 drop('favorite', tab)
               }}
             >
-              <Icon url={tab.pages[0].icon} icon="i-ph-planet-fill" />
+              <Icon url={tab.pages[0].icon} icon="tab-placeholder" />
+              <Show when={ui.peek && active()?.id === tab.id}>
+                <span class="peek-badge">
+                  <Icon url={ui.peek?.icon} />
+                </span>
+              </Show>
             </button>
           )}
         </For>
       </div>
       <div class="rail">
-        <Show when={space().id} keyed>
-          {id => (
+        <For each={state.spaces}>
+          {(s, index) => (
             <div
-              data-space={id}
+              data-space={s.id}
               class="tab-list"
-              classList={{ rightward: ui.direction > 0 }}
+              ref={watchRows}
+              inert={s !== space()}
+              style={{ translate: `calc(${index() - spaceIndex()} * (100% + 16px)) 0` }}
               onDragOver={e => {
                 e.preventDefault()
                 ui.over = 'today'
@@ -227,66 +276,111 @@ function Lists() {
                 drop('today')
               }}
             >
-              <div
-                class="row heading"
-                onDblClick={() => edit(space())}
-                onClick={e => {
-                  if (e.target === e.currentTarget) {
-                    spaceMenu()
-                  }
-                }}
-              >
-                <Show when={space().icon}>
-                  <i class={space().icon} onClick={e => icons(space(), e.clientY)} />
-                </Show>
+              <Show when={s === space() || s === previous()}>
                 <Show
-                  when={ui.editing === space().id}
-                  fallback={<span class="truncate">{space().name}</span>}
+                  when={!incognito}
+                  fallback={
+                    <div class="private-label">
+                      <i class="i-ph-eye-slash-bold" />
+                      Incognito
+                    </div>
+                  }
                 >
-                  <Rename item={space()} label={space().name} />
+                  <div
+                    class="row heading"
+                    onDblClick={() => edit(s)}
+                    onClick={e => {
+                      if (e.target === e.currentTarget) {
+                        spaceMenu()
+                      }
+                    }}
+                  >
+                    <Show when={s.icon}>
+                      <i class={s.icon} onClick={e => icons(s, e.clientY)} />
+                    </Show>
+                    <Show
+                      when={ui.editing === s.id}
+                      fallback={<span class="truncate">{s.name}</span>}
+                    >
+                      <Rename item={s} label={s.name} />
+                    </Show>
+                    <button class="row-action" title="Space Options" onClick={() => spaceMenu()}>
+                      <i class="i-ph-dots-three-bold" />
+                    </button>
+                  </div>
                 </Show>
-                <button class="row-action" title="Space Options" onClick={() => spaceMenu()}>
-                  <i class="i-ph-dots-three-bold" />
+                <Outline entries={s.pinned} section="pin" />
+                <Show
+                  when={!incognito && (s.pinned.length > 0 || s.today.length > 0 || ui.dragging)}
+                >
+                  <div
+                    class="divider"
+                    classList={{ line: ui.over === 'pin' }}
+                    onDragOver={e => {
+                      e.stopPropagation()
+                      e.preventDefault()
+                      ui.over = 'pin'
+                    }}
+                    onDrop={e => {
+                      e.stopPropagation()
+                      e.preventDefault()
+                      drop('pin')
+                    }}
+                  />
+                </Show>
+                <button
+                  class="row new-tab"
+                  classList={{ chosen: ui.command === 'new' }}
+                  onClick={() => command()}
+                >
+                  <i class="i-ph-plus-bold" />
+                  New Tab<small>⌘T</small>
                 </button>
-              </div>
-              <Outline entries={space().pinned} section="pin" />
-              <Show when={space().pinned.length > 0 || space().today.length > 0 || ui.dragging}>
-                <div
-                  class="divider"
-                  classList={{ line: ui.over === 'pin' }}
-                  onDragOver={e => {
-                    e.stopPropagation()
-                    e.preventDefault()
-                    ui.over = 'pin'
-                  }}
-                  onDrop={e => {
-                    e.stopPropagation()
-                    e.preventDefault()
-                    drop('pin')
-                  }}
-                />
+                <Outline entries={s.today} section="today" />
               </Show>
-              <button
-                class="row new-tab"
-                classList={{ chosen: ui.command === 'new' }}
-                onClick={() => command()}
-              >
-                <i class="i-ph-plus-bold" />
-                New Tab<small>⌘T</small>
-              </button>
-              <Outline entries={space().today} section="today" />
             </div>
           )}
-        </Show>
+        </For>
       </div>
     </>
   )
 }
 const status = () => current() && nav[current()!.id]
 export function Sidebar() {
+  const [thumbnail] = createResource(() => ui.downloadPreview?.id, desktop.thumbnail)
+  let selectors!: HTMLDivElement
+  createEffect(
+    on(spaceIndex, () => {
+      selectors.querySelector('.here')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+    })
+  )
+  let lastWheel = 0
+  let travel = 0
+  let moved = false
+  function swipe(event: WheelEvent) {
+    if (
+      event.ctrlKey ||
+      Math.abs(event.deltaY) >= Math.abs(event.deltaX) ||
+      ui.creation ||
+      ui.editing
+    ) {
+      return
+    }
+    if (event.timeStamp - lastWheel > 140 || Math.sign(event.deltaX) !== Math.sign(travel)) {
+      travel = 0
+      moved = false
+    }
+    lastWheel = event.timeStamp
+    travel += event.deltaX
+    if (Math.abs(travel) >= 45 && !moved) {
+      moved = true
+      action(travel > 0 ? 'Next Space' : 'Previous Space')
+    }
+  }
   return (
     <aside
       class="sidebar"
+      onWheel={swipe}
       classList={{ floatingSide: state.hidden && ui.edge }}
       onContextMenu={e => {
         e.preventDefault()
@@ -313,7 +407,19 @@ export function Sidebar() {
           </div>
         )}
         <button title="Toggle Sidebar (⌘S)" onClick={() => action('Toggle Sidebar')}>
-          <i class="i-ph-sidebar-bold" />
+          <svg
+            class="sidebar-toggle"
+            width="20"
+            height="16"
+            viewBox="0 0 20 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          >
+            <rect x="1.5" y="1.25" width="17" height="13.5" rx="2.4" />
+            <path d="M8 2v12 M4 4h1.5M4 6.6h1.5M4 9.2h1.5" />
+          </svg>
         </button>
         <div class="flex-1" />
         <button title="Back" disabled={!status()?.back} onClick={() => view()?.goBack()}>
@@ -326,8 +432,35 @@ export function Sidebar() {
           title={status()?.loading ? 'Stop' : 'Reload'}
           onClick={() => (status()?.loading ? view()?.stop() : view()?.reload())}
         >
-          <i class={status()?.loading ? 'i-ph-x-bold' : 'i-ph-arrow-clockwise-bold'} />
+          <Show when={!status()?.loading} fallback={<i class="i-ph-x-bold" />}>
+            <svg
+              width="18"
+              height="20"
+              viewBox="0 0 18 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.55"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M10.5 1.6l3.2 3.3-3.2 3.2M13.2 4.9H9a6.3 6.3 0 1 0 6.3 6.3" />
+            </svg>
+          </Show>
         </button>
+        <Show when={current() && developerMode(current()!)}>
+          <button
+            class="reload-options"
+            title="Reload Options"
+            onClick={() =>
+              void menu([
+                { label: 'Refresh the Page', run: () => view()?.reload() },
+                { label: 'Force Refresh the Page', run: () => view()?.reloadIgnoringCache() }
+              ])
+            }
+          >
+            <i class="i-ph-caret-down" />
+          </button>
+        </Show>
       </div>
       <Show when={ui.creation} fallback={<Lists />}>
         {s => <SpaceForm space={s()} />}
@@ -338,9 +471,41 @@ export function Sidebar() {
           classList={{ unread: ui.unread }}
           onClick={() => action('Library')}
         >
-          <i class={ui.unread ? 'i-ph-download-simple-bold' : 'i-ph-tray-fill'} />
+          <Show when={!ui.unread} fallback={<i class="i-ph-download-simple-bold" />}>
+            <svg
+              width="16"
+              height="18"
+              viewBox="0 0 18 18"
+              preserveAspectRatio="none"
+              fill="currentColor"
+            >
+              <path
+                d="M2.7 8.8h12.6v5.5a2.7 2.7 0 0 1-2.7 2.7H5.4a2.7 2.7 0 0 1-2.7-2.7zm5 1.7a.8.8 0 0 0 0 1.6h2.6a.8.8 0 0 0 0-1.6z"
+                fill-rule="evenodd"
+              />
+              <path d="M1.8 7.2a.9.9 0 0 1 0-1.8h1.1L4.2 2 7 3.2l-.9 2.2h5.5l1.2-2.5 2.8 1.4-.5 1.1h1a.9.9 0 1 1 0 1.8Z" />
+              <circle cx="9.8" cy="2.1" r="1.35" />
+            </svg>
+          </Show>
+          <Show when={ui.downloadPreview} keyed>
+            {file => (
+              <span class="download-preview" title={file.name}>
+                <Show
+                  when={!thumbnail.loading && thumbnail()}
+                  fallback={<i class="i-ph-file-text" />}
+                >
+                  {src => <img src={src()} alt={file.name} />}
+                </Show>
+              </span>
+            )}
+          </Show>
         </button>
-        <div class="selectors">
+        <div
+          class="selectors"
+          ref={el => {
+            selectors = el
+          }}
+        >
           <For each={state.spaces}>
             {s => (
               <button

@@ -97,7 +97,8 @@ export function Library() {
         </button>
       </nav>
       <section>
-        <div class="flex gap-1">
+        <div class="library-filter">
+          <i class="i-ph-magnifying-glass-bold" />
           <input
             value={term()}
             onInput={e => {

@@ -7,7 +7,33 @@ const key = 'afterglow.v1'
 
 export function loadSession(): Workspace {
   const raw = localStorage.getItem(key)
-  return raw ? JSON.parse(raw) : initial()
+  return raw ? restoreWorkspace(raw) : initial()
+}
+
+export function restoreWorkspace(raw: string): Workspace {
+  const state: Workspace = JSON.parse(raw)
+  const [space] = state.spaces
+  // Recognize only the original starter layout. Keep all tab identities and history.
+  if (
+    state.spaces.length === 1 &&
+    state.profiles.length === 1 &&
+    space.profile === 'default' &&
+    space.name === 'Personal' &&
+    (!space.icon || space.icon === 'i-ph-house-fill') &&
+    space.pinned.length === 0 &&
+    state.profiles[0].favorites.length === 0 &&
+    space.theme.mode === 'system' &&
+    space.theme.intensity === 29 &&
+    space.theme.noise === 6 &&
+    ['#8585f5,#fbaea1', '#8585fb,#fbaea1'].includes(space.theme.colors.join(','))
+  ) {
+    const defaults = initial()
+    space.name = defaults.spaces[0].name
+    delete space.icon
+    space.theme = defaults.spaces[0].theme
+    state.hint = defaults.hint
+  }
+  return state
 }
 
 // Reconcile shared collections without replacing live guests or local window selection.

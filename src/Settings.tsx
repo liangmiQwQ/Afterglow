@@ -1,7 +1,7 @@
 import { createMemo, For, Show, Match, Switch, onMount, onCleanup } from 'solid-js'
 import { createStore } from 'solid-js/store'
 
-import { focus, profile, state, ui } from './browser'
+import { focus, incognito, profile, space, state, ui } from './browser'
 import { id } from './model'
 import { bindings } from './shortcuts'
 
@@ -28,16 +28,19 @@ function Shortcuts() {
   )
   return (
     <section class="shortcuts">
-      <div>
-        <input
-          value={local.filter}
-          onInput={e => {
-            setLocal('filter', e.currentTarget.value)
-          }}
-          placeholder="Search shortcuts"
-          aria-label="Search shortcuts"
-        />
-        <For each={matches()}>
+      <div class="shortcut-list">
+        <div class="shortcut-filter">
+          <i class="i-ph-magnifying-glass-bold" />
+          <input
+            value={local.filter}
+            onInput={e => {
+              setLocal('filter', e.currentTarget.value)
+            }}
+            placeholder="Search shortcuts"
+            aria-label="Search shortcuts"
+          />
+        </div>
+        <For each={matches()} fallback={<p>No matching shortcuts</p>}>
           {item => (
             <button
               classList={{ chosen: item[0] === local.selected }}
@@ -51,7 +54,7 @@ function Shortcuts() {
           )}
         </For>
       </div>
-      <div>
+      <div class="shortcut-details">
         <div>
           <For each={local.selected.split(/(?=[⌃⌥⇧⌘])|(?<=[⌃⌥⇧⌘])/u)}>
             {key => <kbd>{key}</kbd>}
@@ -247,6 +250,23 @@ export function Settings() {
                   <option value="https://www.bing.com/search?q=">Bing</option>
                 </select>
               </label>
+              <Show when={!incognito}>
+                <label>
+                  Send text as you type for suggestions
+                  <select
+                    value={state.suggestions ?? ''}
+                    onChange={e => {
+                      const value = e.currentTarget.value
+                      state.suggestions =
+                        value === 'Google' || value === 'DuckDuckGo' ? value : undefined
+                    }}
+                  >
+                    <option value="">Off</option>
+                    <option>Google</option>
+                    <option>DuckDuckGo</option>
+                  </select>
+                </label>
+              </Show>
               <Toggle
                 value={state.toolbar}
                 label="Show Toolbar"
@@ -317,7 +337,23 @@ export function Settings() {
           </Match>
           <Match when={ui.settings === 'Links'}>
             <section>
+              <div class="little-illustration" aria-hidden="true">
+                <div>
+                  <span>● ● ●</span>
+                  <span>example.com</span>
+                  <span>Open in {space().name}</span>
+                </div>
+              </div>
               <h3>Little Afterglow</h3>
+              <Show when={!incognito}>
+                <Toggle
+                  value={Boolean(state.links.globalShortcut)}
+                  label="Open Little Afterglow with ⌥⌘N in any app"
+                  change={v => {
+                    state.links.globalShortcut = v
+                  }}
+                />
+              </Show>
               <Toggle
                 value={state.links.external}
                 label="Open links from other apps using routes"

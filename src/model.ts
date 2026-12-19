@@ -1,3 +1,4 @@
+import type { SuggestionSource } from './search'
 import { host } from './urls'
 
 export const id = () => crypto.randomUUID() as string
@@ -48,6 +49,7 @@ export interface Space {
 export interface Profile {
   id: string
   name: string
+  developerSites?: Record<string, boolean>
   favorites: Tab[]
   hours: number
 }
@@ -69,6 +71,7 @@ export interface Workspace {
   landscape: boolean
   hint: boolean
   links: {
+    globalShortcut?: boolean
     peek: boolean
     shift: boolean
     little: boolean
@@ -79,6 +82,7 @@ export interface Workspace {
   }
   pip: boolean
   engine: string
+  suggestions?: SuggestionSource
   shortcuts: Record<string, string>
 }
 export function makePage(url: string): Page {
@@ -94,12 +98,11 @@ export function makeSpace(name: string, profile: string): Space {
     profile,
     pinned: [],
     today: [],
-    theme: { colors: ['#8585f5', '#fbaea1'], mode: 'system', intensity: 29, noise: 6 }
+    theme: { colors: ['#8585ff', '#fbaea1'], mode: 'system', intensity: 29, noise: 3 }
   }
 }
 export function initial(): Workspace {
-  const space = makeSpace('Personal', 'default')
-  space.icon = 'i-ph-house-fill'
+  const space = makeSpace('Space', 'default')
   return {
     spaces: [space],
     profiles: [{ id: 'default', name: 'Default', hours: 12, favorites: [] }],
@@ -110,7 +113,7 @@ export function initial(): Workspace {
     width: 248,
     toolbar: false,
     landscape: false,
-    hint: true,
+    hint: false,
     links: {
       peek: true,
       shift: false,
@@ -137,8 +140,8 @@ export function folders(entries: Entry[], prefix = ''): { folder: Folder; path: 
     return [{ folder: item, path }, ...folders(item.children, `${path} / `)]
   })
 }
-export function title(tab: Tab) {
-  return tab.name ?? tab.pages.map(p => p.title || host(p.url)).join(' / ')
+export function title(tab: Tab, separator = ' / ') {
+  return tab.name ?? tab.pages.map(p => p.title || host(p.url)).join(separator)
 }
 export function remove(entries: Entry[], item: Entry): boolean {
   const index = entries.findIndex(e => e.id === item.id)

@@ -209,30 +209,47 @@ export function Picker() {
               <i class="i-ph-caret-right" />
             </button>
           </div>
-          <label>
-            Intensity
-            <input
-              value={theme().intensity}
-              onInput={e => {
-                theme().intensity = e.currentTarget.valueAsNumber
-              }}
-              type="range"
-              min="5"
-              max="85"
-            />
-          </label>
-          <label>
-            Noise
-            <input
-              value={theme().noise}
-              onInput={e => {
-                theme().noise = e.currentTarget.valueAsNumber
-              }}
-              type="range"
-              min="0"
-              max="55"
-            />
-          </label>
+          <div class="material-controls">
+            <label class="intensity" title={`Intensity · ${theme().intensity}%`}>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 220 40"
+                preserveAspectRatio="none"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="5"
+                stroke-linecap="round"
+              >
+                <path d="M4 20q9.6-24 19.2 0t19.2 0 19.2 0 19.2 0 19.2 0 19.2 0 19.2 0 19.2 0 19.2 0 19.2 0 19.2 0" />
+              </svg>
+              <input
+                aria-label="Intensity"
+                value={theme().intensity}
+                onInput={e => {
+                  theme().intensity = e.currentTarget.valueAsNumber
+                }}
+                type="range"
+                min="5"
+                max="85"
+              />
+            </label>
+            <label
+              class="noise"
+              title={`Noise · ${theme().noise}%`}
+              style={{ '--angle': `${theme().noise * 6 - 165}deg` }}
+            >
+              <input
+                aria-label="Noise"
+                value={theme().noise}
+                onInput={e => {
+                  theme().noise = e.currentTarget.valueAsNumber
+                }}
+                type="range"
+                min="0"
+                max="55"
+              />
+            </label>
+          </div>
         </div>
       </Show>
     </div>

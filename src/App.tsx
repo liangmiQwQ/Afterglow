@@ -3,8 +3,9 @@ import { createSignal, createEffect, createMemo, onCleanup, on, For, Show } from
 import { action, escape } from './actions'
 import {
   active,
+  cancelPeek,
   current,
-  focus,
+  incognito,
   little,
   pages,
   promote,
@@ -18,6 +19,7 @@ import { CommandBar } from './CommandBar'
 import { dropSplit, stop } from './drag'
 import { Home } from './Home'
 import { Library } from './Library'
+import { watchPanes } from './motion'
 import { PageView } from './PageView'
 import { Picker } from './Picker'
 import { Settings } from './Settings'
@@ -30,11 +32,6 @@ function search(next = false, forward = true) {
     view()?.stopFindInPage('clearSelection')
     ui.matches = ''
   }
-}
-
-function cancelPeek() {
-  ui.peek = undefined
-  focus()
 }
 
 function FindBar() {
@@ -119,7 +116,8 @@ export function App() {
     <div
       class="browser"
       classList={{
-        dark: theme().mode === 'system' ? dark() : theme().mode === 'dark',
+        dark: incognito || (theme().mode === 'system' ? dark() : theme().mode === 'dark'),
+        incognito,
         hiddenSide: state.hidden,
         compact: little,
         dragging: ui.dragging,
@@ -141,12 +139,12 @@ export function App() {
           />
         </Show>
       </Show>
-      <main classList={{ vertical: active()?.vertical, peeking: Boolean(ui.peek) }}>
+      <main
+        ref={watchPanes}
+        classList={{ vertical: active()?.vertical, peeking: Boolean(ui.peek) }}
+      >
         <Show when={!active()}>
-          <Show
-            when={!little && !ui.creation && (ui.welcome || state.landscape)}
-            fallback={<div class="blank" />}
-          >
+          <Show when={!little && !ui.creation && state.landscape} fallback={<div class="blank" />}>
             <Home />
           </Show>
         </Show>
@@ -161,7 +159,20 @@ export function App() {
         </For>
         <Show when={ui.command === 'split'}>
           <div class="blank pending" style={{ order: String(ui.splitAt * 2 - 1) }}>
-            <CommandBar />
+            <header class="pagebar">
+              <div class="flex items-center">
+                <button disabled>
+                  <i class="i-ph-arrow-left-bold" />
+                </button>
+                <button disabled>
+                  <i class="i-ph-arrow-right-bold" />
+                </button>
+              </div>
+              <span class="truncate">Search or Enter URL…</span>
+              <button title="Cancel Split" onClick={escape}>
+                <i class="i-ph-x-bold" />
+              </button>
+            </header>
           </div>
         </Show>
         <Show when={ui.peek}>
@@ -214,9 +225,10 @@ export function App() {
       <Show when={ui.settings}>
         <Settings />
       </Show>
-      <Show when={ui.command && ui.command !== 'split'}>
+      <Show when={ui.command}>
         <div
-          class="shade clear"
+          class="shade clear command-layer"
+          classList={{ comparing: ui.command === 'split', starting: little && !current() }}
           onMouseDown={e => {
             if (e.currentTarget === e.target) {
               escape()
@@ -226,11 +238,19 @@ export function App() {
           <CommandBar />
         </div>
       </Show>
-      <Show when={ui.toast}>
-        <div class="toast">
-          <i class="i-ph-check-circle-fill" />
-          {ui.toast}
-        </div>
+      <Show when={ui.toast} keyed>
+        {notice => (
+          <div class="toast" role="status">
+            {notice.message}
+            <Show when={notice.shareUrl}>
+              {url => (
+                <button title="Share" onClick={() => globalThis.desktop.share(url())}>
+                  <i class="i-ph-export-bold" />
+                </button>
+              )}
+            </Show>
+          </div>
+        )}
       </Show>
     </div>
   )

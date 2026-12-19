@@ -1,6 +1,7 @@
 import { batch } from 'solid-js'
 import { render } from 'solid-js/web'
 
+import '@fontsource-variable/inter/standard.css'
 import 'virtual:uno.css'
 import './style.css'
 import { keydown, listen } from './actions'

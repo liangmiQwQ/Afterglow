@@ -29,6 +29,7 @@ export const bindings: Record<string, string> = {
   '⇧⌘L': 'Library',
   '⌘,': 'Settings',
   '⌘N': 'New Window',
+  '⇧⌘N': 'New Incognito Window',
   '⌃⌘N': 'New Blank Window',
   '⌥⌘N': 'New Little Window',
   '⇧⌘W': 'Close Window',
@@ -44,7 +45,10 @@ export const bindings: Record<string, string> = {
   '⇧⌘=': 'Zoom In',
   '⌘-': 'Zoom Out',
   '⌘0': 'Actual Size',
-  '⌥⌘I': 'Developer Tools'
+  '⌥⌘I': 'Developer Tools',
+  '⌥⌘U': 'View Source',
+  '⌥⌘J': 'JavaScript Console',
+  '⌥⌘C': 'Inspect Elements'
 }
 for (let number = 1; number <= 9; number++) {
   bindings[`⌘${number}`] = number === 9 ? 'Last Tab' : `Go to Tab ${number}`

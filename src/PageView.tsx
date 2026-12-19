@@ -16,30 +16,58 @@ import {
   command,
   copyUrl,
   current,
+  developerMode,
   focus,
   little,
   menu,
   model,
   nav,
   pane,
+  partitionPrefix,
   playing,
+  profile,
   promote,
   space,
   state,
+  toggleDeveloper,
   ui,
   views
 } from './browser'
+import { DeveloperDock } from './DeveloperDock'
 import type { Page, Tab } from './model'
-import { host, isWebUrl } from './urls'
+import { rememberLink } from './motion'
+import { host, isPageUrl, isSourceUrl, isWebUrl, linkLabel } from './urls'
+
+// Electron skips guest preloads on view-source: documents.
+// The original checkbox calls an unavailable PersistentRendererPrefsService.
+async function prepareSource(web: Electron.WebviewTag) {
+  try {
+    await web.executeJavaScript(`(() => {
+      const original = document.querySelector('.line-wrap-control input')
+      const table = document.querySelector('.source-container table')
+      if (!original || !table) return
+      const input = original.cloneNode()
+      original.replaceWith(input)
+      input.addEventListener('change', () => table.classList.toggle('line-wrap', input.checked))
+    })()`)
+  } catch {
+    // Navigation can dispose the renderer before setup finishes.
+  } finally {
+    web.inert = false
+  }
+}
 
 export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
   const page = untrack(() => props.page)
   const web = document.createElement('webview')
+  web.inert = isSourceUrl(page.url)
   // Forward link dispositions to the main process, which denies native popups.
   web.setAttribute('allowpopups', '')
-  web.setAttribute('partition', `persist:afterglow-${untrack(() => props.profile)}`)
+  web.setAttribute('partition', partitionPrefix + untrack(() => props.profile))
   web.setAttribute('src', page.url)
   const [guest, setGuest] = createSignal<number>()
+  const [tools, setTools] = createSignal(false)
+  const [link, setLink] = createSignal('')
   nav[page.id] = { back: false, forward: false, loading: true, error: '' }
   const status = nav[page.id]
   const preview = createMemo(() => ui.peek?.id === page.id)
@@ -83,8 +111,10 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
     () => Boolean(props.tab) && ((props.tab?.pages.length ?? 0) > 1 || ui.command === 'split')
   )
   const focused = createMemo(() => pane()?.id === page.id)
+  const owner = createMemo(() => state.profiles.find(p => p.id === props.profile) ?? profile())
+  const developer = createMemo(() => developerMode(page, owner()))
   const bar = createMemo(
-    () => !preview() && !floating() && (little || split() || state.toolbar || page.developer)
+    () => !preview() && !floating() && (little || split() || state.toolbar || developer())
   )
   function select() {
     if (props.tab && !focused() && !floating() && !ui.peek) {
@@ -107,8 +137,11 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
       return
     }
     const url = el.getURL()
-    if (isWebUrl(url)) {
+    if (isPageUrl(url)) {
       page.url = url
+      if (isSourceUrl(url)) {
+        page.title = host(url)
+      }
     }
     status.back = el.canGoBack()
     status.forward = el.canGoForward()
@@ -147,8 +180,24 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
   )
   onMount(() => {
     const el = web
+    el.addEventListener('update-target-url', event => setLink(linkLabel(event.url)))
+    el.addEventListener('devtools-opened', () => setTools(true))
+    el.addEventListener('devtools-closed', () => {
+      setTools(false)
+      if (focused()) {
+        focus()
+      }
+    })
     el.addEventListener('ipc-message', event => {
       const [url] = event.args
+      if (
+        event.channel === 'link-bounds' &&
+        Array.isArray(url) &&
+        url.length === 4 &&
+        url.every(Number.isFinite)
+      ) {
+        rememberLink(el, url)
+      }
       if (
         event.channel === 'open-little' &&
         state.links.little &&
@@ -158,17 +207,27 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
         launch('little', url)
       }
     })
+    const focusIfCurrent = () => {
+      if (el.isConnected && current()?.id === page.id) {
+        focus()
+      }
+    }
     el.addEventListener('dom-ready', () => {
       setGuest(el.getWebContentsId())
       syncLittle()
       views.set(page.id, el)
       el.setAudioMuted(Boolean(page.muted))
       refresh()
-      if (current()?.id === page.id) {
-        focus()
+      if (isSourceUrl(el.getURL())) {
+        void prepareSource(el).then(() => requestAnimationFrame(focusIfCurrent))
+      } else {
+        el.inert = false
+        focusIfCurrent()
       }
     })
     el.addEventListener('did-start-loading', () => {
+      setLink('')
+      el.inert = isSourceUrl(page.url)
       status.loading = true
       status.error = ''
     })
@@ -181,13 +240,13 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
     el.addEventListener('did-fail-load', e => {
       if (e.isMainFrame && e.errorCode !== -3) {
         status.error = e.errorDescription
-        if (isWebUrl(e.validatedURL)) {
+        if (isPageUrl(e.validatedURL)) {
           page.url = e.validatedURL
         }
       }
     })
     el.addEventListener('page-title-updated', e => {
-      if (e.title) {
+      if (e.title && !isSourceUrl(page.url)) {
         page.title = e.title
       }
     })
@@ -228,6 +287,7 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
   return (
     <section
       class="document"
+      data-page={page.id}
       classList={{
         preview: preview(),
         floating: floating(),
@@ -241,8 +301,96 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
       }}
       onMouseDown={select}
     >
-      <Show when={bar()}>
-        <header class="pagebar" classList={{ developer: page.developer, little }}>
+      <Show when={bar() && little}>
+        <header class="pagebar little">
+          <div class="little-address">
+            <span class="little-profile" title={profile().name}>
+              <i class="i-ph-smiley-fill" />
+              <span class="truncate">{profile().name}</span>
+            </span>
+            <button class="host" onClick={edit} title={page.url}>
+              <span class="truncate">{host(page.url)}</span>
+            </button>
+            <button title="Copy URL" onClick={() => copyUrl(false, page)}>
+              <i class="i-ph-link-bold" />
+            </button>
+          </div>
+          <div class="promotion">
+            <button class="open-in" onClick={promote}>
+              Open in <strong class="truncate">{space().name}</strong>
+              <kbd>⌘O</kbd>
+            </button>
+            <button title="Choose Space" onClick={destinations}>
+              <i class="i-ph-caret-down-bold" />
+            </button>
+          </div>
+        </header>
+      </Show>
+      <Show when={bar() && !little && developer()}>
+        <header class="pagebar developer">
+          <button class="host" onClick={edit} title={page.url}>
+            <i class={page.url.startsWith('https:') ? 'i-ph-lock-fill' : 'i-ph-info-bold'} />
+            <span class="truncate">{page.url.replace(/^(https?:\/\/[^/]+)\/$/, '$1')}</span>
+          </button>
+          <button title="Copy Link" onClick={() => copyUrl(false, page)}>
+            <i class="i-ph-link" />
+          </button>
+          <span class="tool-separator" />
+          <button
+            title="View Source"
+            onClick={() => {
+              select()
+              action('View Source')
+            }}
+          >
+            <i class="i-ph-file-code" />
+          </button>
+          <button
+            title="Toggle Console"
+            onClick={() => {
+              select()
+              action('JavaScript Console')
+            }}
+          >
+            <i class="i-ph-terminal-window" />
+          </button>
+          <button
+            title="Toggle Network Panel"
+            onClick={() => {
+              select()
+              action('Network Inspector')
+            }}
+          >
+            <i class="i-ph-globe" />
+          </button>
+          <button
+            title="Inspect Element"
+            onClick={() => {
+              select()
+              action('Inspect Elements')
+            }}
+          >
+            <i class="i-ph-crosshair" />
+          </button>
+          <span class="tool-separator" />
+          <button title="Exit Developer Mode" onClick={() => toggleDeveloper(page)}>
+            <i class="i-ph-code" />
+          </button>
+          <button
+            title="Split View Menu"
+            onClick={() => (split() ? paneMenu(index()) : command('split'))}
+          >
+            <i class="i-ph-columns" />
+          </button>
+          <Show when={split()}>
+            <button title="Close Pane" onClick={closePane}>
+              <i class="i-ph-x-bold" />
+            </button>
+          </Show>
+        </header>
+      </Show>
+      <Show when={bar() && !little && !developer()}>
+        <header class="pagebar">
           <div class="flex items-center">
             <button title="Back" disabled={!status.back} onClick={() => web.goBack()}>
               <i class="i-ph-arrow-left-bold" />
@@ -257,65 +405,49 @@ export function PageView(props: { page: Page; tab?: Tab; profile: string }) {
             </Show>
           </div>
           <button class="host" onClick={edit}>
-            <i
-              class={
-                page.developer
-                  ? page.url.startsWith('https:')
-                    ? 'i-ph-lock'
-                    : 'i-ph-lock-open'
-                  : 'i-ph-link'
-              }
-            />
-            <span class="truncate">{page.developer ? page.url : host(page.url)}</span>
+            <i class="i-ph-link" />
+            <span class="truncate">{host(page.url)}</span>
           </button>
           <div class="flex items-center justify-end">
-            {little ? (
-              <>
-                <button class="open-in" onClick={promote}>
-                  Open in {space().name} <small>⌘O</small>
-                </button>
-                <button title="Choose Space" onClick={destinations}>
-                  <i class="i-ph-caret-down" />
-                </button>
-              </>
-            ) : (
-              <>
-                <Show when={page.developer}>
-                  <button title="Open Developer Tools" onClick={() => web.openDevTools()}>
-                    <i class="i-ph-code-bold" />
-                  </button>
-                  <button
-                    title="Exit Developer Mode"
-                    onClick={() => action('Toggle Developer Mode')}
-                  >
-                    <i class="i-ph-terminal-window" />
-                  </button>
-                </Show>
-                <Show when={focused()}>
-                  <button title="Copy URL" onClick={() => copyUrl(false, page)}>
-                    <i class="i-ph-copy" />
-                  </button>
-                  <button
-                    title="Split View Menu"
-                    onClick={() => (split() ? paneMenu(index()) : command('split'))}
-                  >
-                    <i class="i-ph-columns" />
-                  </button>
-                </Show>
-                <Show when={split()}>
-                  <button title="Close Pane" onClick={closePane}>
-                    <i class="i-ph-x-bold" />
-                  </button>
-                </Show>
-              </>
-            )}
+            <Show when={focused()}>
+              <button title="Copy URL" onClick={() => copyUrl(false, page)}>
+                <i class="i-ph-copy" />
+              </button>
+              <button
+                title="Split View Menu"
+                onClick={() => (split() ? paneMenu(index()) : command('split'))}
+              >
+                <i class="i-ph-columns" />
+              </button>
+            </Show>
+            <Show when={split()}>
+              <button title="Close Pane" onClick={closePane}>
+                <i class="i-ph-x-bold" />
+              </button>
+            </Show>
           </div>
         </header>
       </Show>
       <Show when={status.loading}>
         <div class="loading" />
       </Show>
-      {web}
+      <div class="page-body">
+        <div class="viewport" onMouseLeave={() => setLink('')}>
+          {web}
+          <Show
+            when={
+              link() && (visible() || preview()) && !ui.command && !ui.settings && !ui.videoFull
+            }
+          >
+            <span class="link-status truncate" role="status" dir="ltr">
+              {link()}
+            </span>
+          </Show>
+        </div>
+        <Show when={tools() && guest()}>
+          {id => <DeveloperDock guest={id()} visible={visible() && !floating()} index={index()} />}
+        </Show>
+      </div>
       <Show when={status.error}>
         <div class="failure flex flex-col items-center justify-center gap-3">
           <i class="i-ph-cloud-slash text-4xl" />

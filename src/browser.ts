@@ -4,14 +4,23 @@ import { createMemo, batch, createEffect, on } from 'solid-js'
 import { createMutable } from 'solid-js/store'
 
 import type { Download, MenuItem } from './bridge'
-import { folders, id, makePage, makeSpace, tabs, title, workspace } from './model'
+import { folders, id, initial, makePage, makeSpace, tabs, title, workspace } from './model'
 import type { Entry, Folder, Page, Space, Tab } from './model'
+import { animatePeek } from './motion'
 import { loadSession, syncSession } from './session'
-import { cleanUrl, isWebUrl } from './urls'
+import { addressLabel, cleanUrl, isPageUrl, isWebUrl } from './urls'
 
 const query = new URLSearchParams(location.search)
 export const little = query.get('kind') === 'little'
-export const state = createMutable(loadSession())
+export const incognito = query.get('kind') === 'private'
+export const partitionPrefix = incognito
+  ? `private-${query.get('privateId')}-`
+  : 'persist:afterglow-'
+export const state = createMutable(incognito ? initial() : loadSession())
+if (incognito) {
+  state.spaces[0].name = 'Incognito'
+  state.hint = false
+}
 // Keep a relocation atomic so it cannot temporarily remove a running guest.
 function atomic<Args extends unknown[], R>(apply: (...args: Args) => R) {
   return (...args: Args) => batch(() => apply(...args))
@@ -30,20 +39,36 @@ export const model = {
 }
 export const space = createMemo(model.space)
 export const profile = createMemo(() => model.profile())
+export function developerMode(page: Page, owner = profile()) {
+  if (!isWebUrl(page.url)) {
+    return false
+  }
+  const site = addressLabel(page.url)
+  return (
+    owner.developerSites?.[site] ??
+    page.developer ??
+    /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(site)
+  )
+}
+export function toggleDeveloper(page: Page) {
+  const owner = profile()
+  const site = addressLabel(page.url)
+  if (isWebUrl(page.url)) {
+    owner.developerSites = { ...owner.developerSites, [site]: !developerMode(page) }
+    delete page.developer
+  }
+}
 export const active = createMemo(() => model.find(state.active))
 export const pane = createMemo(() => active()?.pages[active()!.focus])
 export const spaceIndex = createMemo(() => state.spaces.indexOf(space()))
 export const ui = createMutable({
-  welcome:
-    !query.has('kind') &&
-    state.archive.length === 0 &&
-    !state.spaces.some(s => model.ordered(s).length),
   selected: [] as string[],
   creation: undefined as Space | undefined,
   iconTarget: undefined as Space | Folder | undefined,
   peek: undefined as Page | undefined,
   pip: undefined as string | undefined,
   downloads: [] as Download[],
+  downloadPreview: undefined as Download | undefined,
   drag: [] as Entry[],
   over: '',
   command: '',
@@ -53,17 +78,18 @@ export const ui = createMutable({
 
   query: '',
   editing: '',
+  renameTip: '',
+  renameStarted: 0,
 
   picker: '',
   anchor: 150,
   fullscreen: false,
   videoFull: false,
-  toast: '',
+  toast: undefined as { message: string; shareUrl?: string } | undefined,
   find: false,
   findTerm: '',
   matches: '',
   unread: false,
-  direction: 1,
   dragging: false,
   edge: false
 })
@@ -111,21 +137,26 @@ export function focus() {
     }
   })
 }
-export function toast(message: string) {
-  ui.toast = message
-  setTimeout(() => {
-    if (ui.toast === message) {
-      ui.toast = ''
-    }
+let toastTimer: ReturnType<typeof setTimeout>
+export function toast(message: string, shareUrl?: string) {
+  clearTimeout(toastTimer)
+  ui.toast = { message, shareUrl }
+  toastTimer = setTimeout(() => {
+    ui.toast = undefined
   }, 1800)
 }
-export function copy(text: string, message = 'Copied Current URL') {
+export function copy(text: string, message = 'Copied Current URL', shareUrl?: string) {
   globalThis.desktop.copy(text)
-  toast(message)
+  toast(message, shareUrl)
 }
 export function copyUrl(markdown = false, page = current()) {
   if (page) {
-    copy(markdown ? `[${page.title}](${cleanUrl(page.url)})` : cleanUrl(page.url))
+    const url = cleanUrl(page.url)
+    copy(
+      markdown ? `[${page.title}](${url})` : url,
+      markdown ? 'Copied as Markdown' : 'Copied Current URL',
+      globalThis.desktop.mac && isWebUrl(url) ? url : undefined
+    )
   }
 }
 export function dismiss() {
@@ -147,12 +178,11 @@ export function choose(tab: Tab, index = tab.focus) {
 }
 export function switchSpace(s: Space) {
   dismiss()
-  ui.direction = state.spaces.indexOf(s) > spaceIndex() ? 1 : -1
   model.switchTo(s)
   focus()
 }
 export function navigate(page: Page, url: string) {
-  if (!isWebUrl(url)) {
+  if (!isPageUrl(url)) {
     return
   }
   page.url = url
@@ -164,7 +194,7 @@ export function navigate(page: Page, url: string) {
   }
 }
 export function open(url: string, background = false, s = space(), after?: Tab) {
-  if (!isWebUrl(url)) {
+  if (!isPageUrl(url)) {
     return
   }
   if (!background) {
@@ -200,6 +230,9 @@ export function split(page: Page, at = active()?.pages.length ?? 0) {
 }
 export function submit(url: string) {
   const mode = ui.command
+  if (little && !current()) {
+    globalThis.desktop.command('expandLittle')
+  }
   ui.command = ''
   if (mode === 'split') {
     split(makePage(url), ui.splitAt)
@@ -219,19 +252,59 @@ export function promote() {
     focus()
   }
 }
+export function cancelPeek() {
+  const peek = ui.peek
+  const surface = document.querySelector<HTMLElement>('main > .preview')
+  const finish = () => {
+    surface?.classList.remove('dismissing')
+    if (peek && ui.peek === peek) {
+      ui.peek = undefined
+      focus()
+    }
+  }
+  if (surface) {
+    const opening = surface.getAnimations().find(a => a.id === 'peek')
+    if (surface.classList.contains('dismissing')) {
+      return
+    }
+    if (opening && opening.playbackRate > 0) {
+      surface.classList.add('dismissing')
+      opening.reverse()
+      opening.onfinish = finish
+      return
+    }
+    const exit = animatePeek(surface, true)
+    if (exit) {
+      surface.classList.add('dismissing')
+      exit.onfinish = finish
+      return
+    }
+  }
+  finish()
+}
 export function close(list: Tab[]) {
   model.close(list)
   ui.selected = []
   ui.peek = undefined
   focus()
 }
+let renameTimer: ReturnType<typeof setTimeout>
 export function togglePin(tab: Tab) {
   const s = model.owner(tab) ?? space()
   if (tab.original) {
     model.place(tab, s, 'today', s.today[0])
   } else {
     model.place(tab, s, 'pin')
+    if (ui.renameTip !== tab.id && !tab.name) {
+      clearTimeout(renameTimer)
+      ui.renameStarted = performance.now()
+      ui.renameTip = tab.id
+      renameTimer = setTimeout(() => {
+        ui.renameTip = ''
+      }, 2650)
+    }
   }
+  scrollToTab(tab.id)
 }
 export function reset(tab: Tab) {
   if (tab.original) {
@@ -239,6 +312,7 @@ export function reset(tab: Tab) {
   }
 }
 export function edit(item: Entry | Space) {
+  ui.renameTip = ''
   ui.editing = item.id
 }
 export function folder(parent?: Folder) {
@@ -262,6 +336,13 @@ export function newSpace() {
   dismiss()
   state.hidden = false
   ui.creation = makeSpace('', profile().id)
+  const palettes = [
+    ['#8585ff', '#fbaea1'],
+    ['#46a1c6', '#74ddb5'],
+    ['#c06dac', '#ffbe78'],
+    ['#6b87de', '#b78cf3']
+  ]
+  ui.creation.theme.colors = palettes[state.spaces.length % palettes.length]
 }
 export function create() {
   const s = ui.creation
@@ -383,7 +464,7 @@ export function tabMenu(tab: Tab) {
     {},
     { label: 'Move to', children: moveActions(tab) }
   ]
-  if (!favorite) {
+  if (!favorite && !incognito) {
     items.push(
       {
         label: tab.original ? 'Unpin Tab' : 'Pin Tab',
@@ -534,6 +615,14 @@ export function spaceMenu(s = space()) {
   ])
 }
 
+async function setGlobalShortcut(enabled: boolean) {
+  const ok = await globalThis.desktop.littleShortcut(enabled).catch(() => false)
+  if (!ok && enabled && state.links.globalShortcut) {
+    state.links.globalShortcut = false
+    toast('Could not register ⌥⌘N. Another app may be using it.')
+  }
+}
+
 const destination = state.spaces.find(s => s.id === query.get('space'))
 if (destination) {
   model.switchTo(destination)
@@ -542,8 +631,18 @@ const startup = query.get('url')
 if (little || query.get('kind') === 'blank') {
   state.active = undefined
 }
-if (!little) {
+if (!little && !incognito) {
   syncSession(state, navigate, toast)
+  createEffect(
+    on(
+      () => state.links.globalShortcut,
+      (enabled, previous) => {
+        if (enabled || previous) {
+          void setGlobalShortcut(Boolean(enabled))
+        }
+      }
+    )
+  )
   setInterval(() => model.expire(playing), 60_000)
 }
 if (startup && isWebUrl(startup)) {
@@ -553,7 +652,7 @@ if (startup && isWebUrl(startup)) {
   } else {
     open(startup)
   }
-} else if (little) {
+} else if (little || incognito) {
   command()
 }
 createEffect(
@@ -564,7 +663,6 @@ createEffect(
         live.add(pageId)
       }
       if (state.active) {
-        ui.welcome = false
         scrollToTab(state.active)
       }
     }
@@ -589,7 +687,6 @@ createEffect(
   )
 )
 createEffect(() => {
-  globalThis.desktop.command(
-    !little && state.hidden && !ui.edge && !ui.fullscreen ? 'hideButtons' : 'showButtons'
-  )
+  const hide = little ? !active() : state.hidden && !ui.edge && !ui.fullscreen
+  globalThis.desktop.command(hide ? 'hideButtons' : 'showButtons')
 })
