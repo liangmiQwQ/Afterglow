@@ -1,0 +1,393 @@
+@property --start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #d9daf1;
+}
+
+@property --end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f5e7eb;
+}
+
+@property --third {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #8685ff;
+}
+
+@property --night {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+:root.ready:not(.adjusting, .space-swiping) {
+  transition:
+    --tint 180ms ease-out,
+    --night 180ms ease-out;
+}
+
+/* Only interpolate the WebUI gradient while there is a surface using it. */
+:root.ready.undocked.overlay:not(.adjusting, .space-swiping) {
+  transition:
+    --start 180ms ease-out,
+    --end 180ms ease-out,
+    --third 180ms ease-out,
+    --tint 180ms ease-out,
+    --night 180ms ease-out;
+}
+
+:root {
+  --width: 248px;
+  --sidebar-inset: var(--width);
+  --library-width: min(416px, max(300px, 56vw), 100vw);
+  --inset: var(--sidebar-inset);
+  --side: 0px;
+  --outer: 10px;
+  --radius: 6px;
+  --canvas: rgb(255 255 255 / calc(66% - 56% * var(--night)));
+  --curve: cubic-bezier(0.19, 0.57, 0.35, 1);
+  /* Normalized page travel, sampled at 120 Hz. Keep the sidebar and
+     embedded page on the same timeline at other refresh rates too. */
+  --glide: 75ms linear(0, 0.441, 0.596, 0.72, 0.821, 0.89, 0.94, 0.977, 0.995, 1);
+  --reveal: 220ms
+    linear(
+      0,
+      0.064 7.58%,
+      0.309 15.15%,
+      0.55 22.73%,
+      0.743 30.3%,
+      0.876 37.88%,
+      0.953 45.45%,
+      1.014 60%,
+      1.006 81%,
+      1
+    );
+  --retract: 100ms linear(0, 0.21 20%, 0.5 40%, 0.76 60%, 0.937 80%, 1);
+  --reset: 205ms cubic-bezier(0.22, 0.72, 0.28, 1);
+  --shadow: 0 1px 8px rgb(0 0 0 / 18%), 0 0 0 0.5px rgb(0 0 0 / 9%);
+  --frame-opacity: 0;
+  --frost: max(0, (1 - var(--frame-opacity) / 0.65) * var(--night) * 0.72);
+  --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 144 144' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 1 1 0 -1 1 1 1 0 -1 1 1 1 0 -1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)'/%3E%3C/svg%3E");
+  --material:
+    radial-gradient(ellipse at var(--origin), var(--third), transparent 76%),
+    linear-gradient(var(--angle), var(--start), var(--end));
+}
+
+/* Each list keeps its own contrast as it crosses the shared background. */
+:root,
+:root.dark:not(.dark-sidebar) aside,
+:where(.outline.outgoing) {
+  color-scheme: light;
+  --ink: color-mix(in srgb, var(--tint) 4%, #080840);
+  --secondary: rgb(20 19 39 / 72%);
+  --subtle: rgb(26 25 41 / 40%);
+  --accent: color-mix(in srgb, var(--tint) 20%, #0809f3);
+  --highlight: oklch(from var(--tint) min(l, 0.67) c h);
+  --soft: rgb(0 0 0 / 4.5%);
+  --hover: rgb(0 0 0 / 7.5%);
+  --selected: rgb(251 251 251 / 80%);
+  --panel: #fafafa;
+  --panel-ink: #212123;
+  --outline: rgb(0 0 0 / 11%);
+}
+
+:root.dark,
+:root.dark-sidebar:not(.dark) aside,
+:where(
+  .outline.outgoing[data-appearance='dark'],
+  .system-dark .outline.outgoing[data-appearance='auto']
+) {
+  color-scheme: dark;
+  --ink: #eeeeff;
+  --secondary: rgb(255 255 255 / 76%);
+  --subtle: rgb(255 255 255 / 45%);
+  --accent: color-mix(in srgb, var(--tint) 55%, white);
+  --highlight: color-mix(in srgb, var(--tint) 50%, #0a10b3);
+  --soft: rgb(255 255 255 / 9.5%);
+  --hover: rgb(255 255 255 / 13%);
+  --selected: rgb(255 255 255 / 17%);
+  --panel: #2b2a30;
+  --panel-ink: #f6f6f8;
+  --outline: rgb(255 255 255 / 14%);
+}
+
+:root.private {
+  --hover: rgb(255 255 255 / 10%);
+  --soft: rgb(255 255 255 / 14%);
+  --selected: rgb(255 255 255 / 20%);
+  --ink: #ddddef;
+  --secondary: rgb(255 255 255 / 70%);
+  --canvas: #222326;
+}
+:root.undocked:not(.overlay) {
+  --travel: clamp(75ms, (var(--width) - 10px) / 3px * 1ms, 90ms);
+  --glide: var(--travel)
+    linear(
+      0,
+      0.235 5.56%,
+      0.348 11.11%,
+      0.518 22.22%,
+      0.661 33.33%,
+      0.771 44.44%,
+      0.853 55.56%,
+      0.917 66.67%,
+      0.959 77.78%,
+      0.986 88.89%,
+      1
+    );
+}
+
+:root.redocking {
+  --glide: 76ms linear(0, 0.195, 0.38, 0.535, 0.663, 0.765, 0.846, 0.907, 0.953, 0.988, 1);
+}
+
+/* The page grows underneath the departing sidebar. */
+:root.undocking {
+  --retract: 83ms linear(0, 0.23, 0.41, 0.57, 0.704, 0.81, 0.884, 0.937, 0.974, 0.995, 1);
+}
+
+:root.undocked {
+  --sidebar-inset: 10px;
+}
+
+:root.library-open {
+  --inset: var(--library-width);
+}
+
+:root.library-swiping {
+  --inset: calc(
+    var(--sidebar-inset) + (var(--library-width) - var(--sidebar-inset)) * var(--library-progress)
+  );
+}
+
+:root.panel-open {
+  --side: min(370px, 38vw);
+}
+
+:root.fullscreen {
+  --outer: 0px;
+  --inset: 0px;
+  --side: 0px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  overflow: hidden;
+  color: var(--ink);
+  font:
+    500 14px/1.25 system-ui,
+    sans-serif;
+  letter-spacing: -0.015em;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* AppKit paints the persistent material underneath the transparent workspace. */
+:root.ready.textured body::after,
+:root.ready.textured.undocked:not(.library-open) aside::after,
+:root.ready.textured .library.departing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background-image: var(--grain);
+  background-size: var(--grain-size) var(--grain-size);
+  opacity: var(--noise, 0);
+}
+
+/* Only surfaces above page content need an in-window frost. */
+.undocked:not(.library-open) aside,
+.library.departing {
+  isolation: isolate;
+  background:
+    linear-gradient(rgb(243 243 239 / var(--frost)), rgb(243 243 239 / var(--frost))),
+    light-dark(rgb(246 246 249 / 78%), rgb(31 31 36 / 82%));
+  backdrop-filter: blur(22px) saturate(145%);
+}
+
+.undocked:not(.library-open) aside::before,
+.library.departing::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--material);
+  background-size: 100vw 100vh;
+  opacity: var(--frame-opacity);
+}
+
+/* The page can move behind solid color without needing a live blur. */
+:root.opaque.undocked:not(.library-open) aside,
+:root.opaque .library.departing {
+  backdrop-filter: none;
+}
+
+/* Continue the frame's gradient at the floating sidebar's inset. */
+.undocked:not(.library-open) aside::before {
+  background-position: -5px -5px;
+}
+
+:root.ready:not(.adjusting, .space-swiping) .library.departing::before,
+:root.ready.undocked:not(.adjusting, .space-swiping) aside::before {
+  transition: opacity 180ms ease-out;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root.ready.textured body::after,
+  :root.ready.textured.undocked:not(.library-open) aside::after,
+  :root.ready.textured .library.departing::after {
+    content: none;
+  }
+  .undocked:not(.library-open) aside,
+  .library.departing {
+    background: light-dark(#f3f3f4, #202025);
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root,
+  :root.dark,
+  :root.private,
+  :root.dark:not(.dark-sidebar) aside,
+  :root.dark-sidebar:not(.dark) aside,
+  .outline.outgoing {
+    --ink: light-dark(black, white);
+    --subtle: var(--ink);
+    --secondary: var(--ink);
+    --outline: currentColor;
+  }
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+}
+
+input {
+  outline: none;
+  user-select: text;
+}
+
+button,
+[role='button'] {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  -webkit-app-region: no-drag;
+  cursor: default;
+  -webkit-user-drag: none;
+  border-radius: 7px;
+}
+
+button:not(:disabled):hover,
+.row:hover {
+  background-color: var(--hover);
+}
+
+button:disabled {
+  opacity: 0.32;
+}
+
+button:focus-visible,
+[role='button']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+svg,
+.favicon,
+.placeholder {
+  flex: none;
+  pointer-events: none;
+}
+
+button.icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  transition:
+    background-color 85ms,
+    transform 100ms;
+}
+
+button.icon:active,
+.tile:active {
+  transform: scale(0.91);
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--outline);
+  margin: 5px;
+}
+
+.host span,
+.title,
+.address-text,
+.caption small,
+.result-title,
+.detail,
+.lift span,
+.shelf span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes show {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:root.consuming-press::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 51;
+}

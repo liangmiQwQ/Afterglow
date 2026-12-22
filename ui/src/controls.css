@@ -1,0 +1,185 @@
+.create small {
+  margin-left: auto;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.destination {
+  position: absolute;
+  z-index: 60;
+  left: 10px;
+  bottom: 10px;
+  max-width: 85%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  animation: show 130ms ease-out;
+  pointer-events: none;
+  background: rgb(22 22 26 / 82%);
+  color: white;
+  backdrop-filter: blur(14px);
+  overflow-wrap: anywhere;
+}
+
+.toast {
+  position: absolute;
+  z-index: 60;
+  top: 18.5px;
+  right: 18.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 47px;
+  min-width: 68px;
+  max-width: calc(100vw - 37px);
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 610;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(var(--ink), white);
+  background: linear-gradient(
+    light-dark(
+      oklch(from var(--tint) 0.97 min(c, 0.025) h / 94%),
+      oklch(from var(--tint) 0.28 min(c, 0.095) h / 95%)
+    ),
+    light-dark(
+      oklch(from var(--tint) 0.92 min(c, 0.048) h / 94%),
+      oklch(from var(--tint) 0.23 min(c, 0.08) h / 95%)
+    )
+  );
+  backdrop-filter: blur(26px) saturate(135%);
+  box-shadow:
+    inset 0 0 0 0.5px #fff3,
+    0 0 0 0.5px #0002,
+    0 2px 5px #0001,
+    0 10px 26px #0003;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: top right;
+  transition:
+    visibility 0s 155ms,
+    opacity 155ms,
+    transform 155ms var(--curve);
+}
+
+.toast.zoom {
+  top: calc(var(--outer) + var(--bar) + 6px);
+  right: calc(var(--outer) + var(--side));
+  min-width: 60px;
+  min-height: 42px;
+  padding: 6px 10px;
+}
+.toast.zoom:not([data-visible]) {
+  transform: scale(0.6);
+}
+
+.toast[data-visible] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.toast .icon {
+  height: 27px;
+  border-radius: 6.5px;
+  background: var(--selected);
+  box-shadow:
+    inset 0 0 0 0.5px #fff4,
+    0 0 0 0.5px #0001,
+    0 1px 3px #0002;
+}
+
+.toast[data-visible] .icon {
+  pointer-events: auto;
+}
+
+.toast .icon:hover {
+  background-color: light-dark(white, #ffffff47);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .toast {
+    background: var(--panel);
+    backdrop-filter: none;
+  }
+}
+
+.toast[data-visible] .undo {
+  pointer-events: auto;
+  color: var(--accent);
+  padding: 5px 8px;
+  background: var(--selected);
+  border-radius: 6px;
+}
+
+.toast[data-developer] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast[data-developer][data-visible] {
+    transition-delay: 0s, 32ms, 32ms;
+  }
+}
+
+.toast[data-visible] .shortcut-settings {
+  pointer-events: auto;
+  color: inherit;
+  opacity: 0.8;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.toast[data-cleared] {
+  top: 4px;
+  right: 4px;
+  gap: 4px;
+}
+
+.toast[data-cleared] .undo {
+  padding: 0;
+  gap: 6px;
+  color: inherit;
+  background: transparent;
+}
+
+.toast .undo kbd {
+  padding: 5px 8px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 13px;
+  background: var(--hover);
+}
+
+.toast .undo:hover kbd {
+  background: var(--selected);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast[data-cleared] {
+    transform: translateY(-22px) scale(0.82);
+    transition:
+      visibility 0s 190ms,
+      opacity 190ms linear,
+      transform 190ms ease-in;
+  }
+
+  .toast[data-cleared][data-visible] {
+    transform: none;
+    transition:
+      opacity 180ms ease-out 56ms,
+      transform 620ms linear(0, 0.54 17%, 1.09 43%, 0.94 75%, 1.025 93%, 1) 56ms;
+  }
+}
