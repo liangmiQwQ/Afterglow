@@ -1,0 +1,1159 @@
+diff --git a/chrome/browser/ui/views/BUILD.gn b/chrome/browser/ui/views/BUILD.gn
+index 9310ab90af0366849a2a172fc45e0f96953570c8..8e00c66503ad6f35e2e465ebf1e829b38f3ee6b6 100644
+--- a/chrome/browser/ui/views/BUILD.gn
++++ b/chrome/browser/ui/views/BUILD.gn
+@@ -80,6 +80,7 @@ source_set("bubble_anchor_util_views") {
+   public = [ "bubble_anchor_util_views.h" ]
+   public_deps = [
+     "//chrome/browser/ui:bubble_anchor_util",
++    "//ui/actions:actions_headers",
+     "//ui/views",
+   ]
+ }
+@@ -99,6 +100,7 @@ source_set("bubble_anchor_util_views_impl") {
+     "//chrome/browser/ui/location_bar",
+     "//chrome/browser/ui/views/frame:browser_view_header",
+     "//chrome/browser/ui/views/frame:picture_in_picture_browser_frame_view",
++    "//chrome/browser/ui/views/frame:toolbar_button_provider",
+     "//chrome/browser/ui/views/location_bar",
+     "//chrome/browser/ui/views/payments",
+     "//chrome/browser/ui/views/permissions/chip",
+@@ -2077,6 +2079,7 @@ source_set("unit_tests") {
+     "//chrome/browser/ui/webui",
+     "//chrome/browser/web_applications:features",
+     "//chrome/test/base:chrome_render_view_host_test_harness",
++    "//chrome/test/base:test_browser_window",
+     "//chrome/test/base:testing_profile",
+     "//chrome/test/views",
+     "//components/permissions:test_support",
+diff --git a/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.cc b/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.cc
+index 7afe3769f3ef16624e61ff2486b17dfb61763bb0..f07c8c2d66eff61d5440ee7b376caa99c8ec4141 100644
+--- a/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.cc
++++ b/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.cc
+@@ -35,7 +35,6 @@
+ #include "chrome/browser/ui/views/autofill/save_address_profile_view.h"
+ #include "chrome/browser/ui/views/autofill/update_address_profile_view.h"
+ #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "components/autofill/core/browser/foundations/autofill_client.h"
+ #include "components/autofill/core/browser/payments/virtual_card_enrollment_manager.h"
+ #include "components/autofill/core/browser/ui/payments/virtual_card_enroll_bubble_controller.h"
+@@ -53,13 +52,13 @@ namespace {
+ 
+ template <typename View, typename... Args>
+   requires(std::derived_from<View, AutofillLocationBarBubble>)
+-View* ShowBubble(ToolbarButtonProvider* toolbar_button_provider,
++View* ShowBubble(BrowserWindowInterface* browser,
+                  std::optional<actions::ActionId> action_id,
+                  ui::ElementIdentifier highlight_element,
+                  bool is_user_gesture,
+                  Args&&... args) {
+   views::BubbleAnchor const anchor_view =
+-      toolbar_button_provider->GetBubbleAnchor(action_id);
++      bubble_anchor_util::GetToolbarBubbleAnchor(browser, action_id);
+   auto bubble =
+       std::make_unique<View>(anchor_view, std::forward<Args>(args)...);
+   // Handle anchors for icon highlighting.
+@@ -84,11 +83,10 @@ View* ShowBubble(ToolbarButtonProvider* toolbar_button_provider,
+ 
+ template <typename View, typename... Args>
+   requires std::derived_from<View, AutofillLocationBarBubble>
+-View* ShowAddressProfileBubble(ToolbarButtonProvider* toolbar_button_provider,
++View* ShowAddressProfileBubble(BrowserWindowInterface* browser,
+                                bool is_user_gesture,
+                                Args&&... args) {
+-  return ShowBubble<View>(toolbar_button_provider,
+-                          kActionShowAddressesBubbleOrPage,
++  return ShowBubble<View>(browser, kActionShowAddressesBubbleOrPage,
+                           kAutofillAddressPageActionElementId, is_user_gesture,
+                           std::forward<Args>(args)...);
+ }
+@@ -96,9 +94,8 @@ View* ShowAddressProfileBubble(ToolbarButtonProvider* toolbar_button_provider,
+ }  // namespace
+ 
+ AutofillBubbleHandlerImpl::AutofillBubbleHandlerImpl(
+-    BrowserWindowInterface* browser,
+-    ToolbarButtonProvider* toolbar_button_provider)
+-    : toolbar_button_provider_(toolbar_button_provider),
++    BrowserWindowInterface* browser)
++    : browser_(browser),
+       scoped_user_data_(browser->GetUnownedUserDataHost(), *this) {}
+ 
+ AutofillBubbleHandlerImpl::~AutofillBubbleHandlerImpl() = default;
+@@ -115,12 +112,12 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveCreditCardBubble(
+     case PaymentsBubbleType::kUploadCardholderNameUpdate:
+     case PaymentsBubbleType::kUploadInProgress:
+       return ShowBubble<SaveCardOfferBubbleViews>(
+-          toolbar_button_provider_, kActionShowPaymentsBubbleOrPage,
++          browser_, kActionShowPaymentsBubbleOrPage,
+           kAutofillSavePaymentsPageActionElementId, is_user_gesture,
+           web_contents, controller);
+     case PaymentsBubbleType::kManageCards:
+       return ShowBubble<SaveCardManageCardsBubbleViews>(
+-          toolbar_button_provider_, kActionShowPaymentsBubbleOrPage,
++          browser_, kActionShowPaymentsBubbleOrPage,
+           kAutofillSavePaymentsPageActionElementId, is_user_gesture,
+           web_contents, controller);
+     case PaymentsBubbleType::kUploadComplete:
+@@ -140,12 +137,12 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowIbanBubble(
+     case IbanBubbleType::kUploadSave:
+     case IbanBubbleType::kUploadInProgress:
+       return ShowBubble<SaveIbanBubbleView>(
+-          toolbar_button_provider_, kActionShowPaymentsBubbleOrPage,
++          browser_, kActionShowPaymentsBubbleOrPage,
+           kAutofillSavePaymentsPageActionElementId, is_user_gesture,
+           web_contents, controller);
+     case IbanBubbleType::kManageSavedIban:
+       return ShowBubble<ManageSavedIbanBubbleView>(
+-          toolbar_button_provider_, kActionShowPaymentsBubbleOrPage,
++          browser_, kActionShowPaymentsBubbleOrPage,
+           kAutofillSavePaymentsPageActionElementId, is_user_gesture,
+           web_contents, controller);
+     case IbanBubbleType::kUploadCompleted:
+@@ -160,9 +157,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowOfferNotificationBubble(
+     OfferNotificationBubbleController* controller,
+     bool is_user_gesture) {
+   return ShowBubble<OfferNotificationBubbleViews>(
+-      toolbar_button_provider_, kActionOffersAndRewardsForPage,
+-      kOfferNotificationChipElementId, is_user_gesture, web_contents,
+-      controller);
++      browser_, kActionOffersAndRewardsForPage, kOfferNotificationChipElementId,
++      is_user_gesture, web_contents, controller);
+ }
+ 
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveAddressProfileBubble(
+@@ -170,16 +166,15 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveAddressProfileBubble(
+     std::unique_ptr<SaveAddressBubbleController> controller,
+     bool is_user_gesture) {
+   return ShowAddressProfileBubble<SaveAddressProfileView>(
+-      toolbar_button_provider_, is_user_gesture, std::move(controller),
+-      web_contents);
++      browser_, is_user_gesture, std::move(controller), web_contents);
+ }
+ 
+ #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowAddressSignInPromo(
+     content::WebContents* web_contents,
+     const AutofillProfile& autofill_profile) {
+-  views::BubbleAnchor anchor = toolbar_button_provider_->GetBubbleAnchor(
+-      kActionShowAddressesBubbleOrPage);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionShowAddressesBubbleOrPage);
+   AddressSignInPromoView* bubble =
+       new AddressSignInPromoView(anchor, web_contents, autofill_profile);
+   if (!bubble_anchor_util::IsHighlightable(anchor)) {
+@@ -196,7 +191,7 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveAutofillAiDataBubble(
+     content::WebContents* web_contents,
+     AutofillAiImportDataController* controller) {
+   return ShowBubble<AutofillAiImportDataBubbleView>(
+-      toolbar_button_provider_, kActionShowAddressesBubbleOrPage,
++      browser_, kActionShowAddressesBubbleOrPage,
+       kAutofillAddressPageActionElementId, /*is_user_gesture=*/false,
+       web_contents, controller);
+ }
+@@ -206,7 +201,7 @@ AutofillBubbleHandlerImpl::ShowAutofillAiLocalSaveNotification(
+     content::WebContents* web_contents,
+     AutofillAiImportDataController* controller) {
+   return ShowBubble<AutofillAiLocalSaveNotificationView>(
+-      toolbar_button_provider_, kActionShowAddressesBubbleOrPage,
++      browser_, kActionShowAddressesBubbleOrPage,
+       kAutofillAddressPageActionElementId, /*is_user_gesture=*/false,
+       web_contents, controller);
+ }
+@@ -216,8 +211,7 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowUpdateAddressProfileBubble(
+     std::unique_ptr<UpdateAddressBubbleController> controller,
+     bool is_user_gesture) {
+   return ShowAddressProfileBubble<UpdateAddressProfileView>(
+-      toolbar_button_provider_, is_user_gesture, std::move(controller),
+-      web_contents);
++      browser_, is_user_gesture, std::move(controller), web_contents);
+ }
+ 
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowFilledCardInformationBubble(
+@@ -225,7 +219,7 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowFilledCardInformationBubble(
+     FilledCardInformationBubbleController* controller,
+     bool is_user_gesture) {
+   return ShowBubble<FilledCardInformationBubbleViews>(
+-      toolbar_button_provider_, kActionFilledCardInformation,
++      browser_, kActionFilledCardInformation,
+       kAutofillFilledCardInformationPageActionElementId, is_user_gesture,
+       web_contents, controller);
+ }
+@@ -234,8 +228,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowVirtualCardEnrollBubble(
+     content::WebContents* web_contents,
+     VirtualCardEnrollBubbleController* controller,
+     bool is_user_gesture) {
+-  views::BubbleAnchor anchor =
+-      toolbar_button_provider_->GetBubbleAnchor(kActionVirtualCardEnroll);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionVirtualCardEnroll);
+   VirtualCardEnrollBubbleViews* bubble =
+       new VirtualCardEnrollBubbleViews(anchor, web_contents, controller);
+ 
+@@ -263,8 +257,8 @@ AutofillBubbleBase*
+ AutofillBubbleHandlerImpl::ShowVirtualCardEnrollConfirmationBubble(
+     content::WebContents* web_contents,
+     VirtualCardEnrollBubbleController* controller) {
+-  views::BubbleAnchor anchor =
+-      toolbar_button_provider_->GetBubbleAnchor(kActionVirtualCardEnroll);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionVirtualCardEnroll);
+   base::OnceCallback<void(PaymentsUiClosedReason)> callback =
+       controller->GetOnBubbleClosedCallback();
+   const SavePaymentMethodAndVirtualCardEnrollConfirmationUiParams& ui_params =
+@@ -280,8 +274,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowMandatoryReauthBubble(
+     MandatoryReauthBubbleController* controller,
+     bool is_user_gesture,
+     MandatoryReauthBubbleType bubble_type) {
+-  auto anchor =
+-      toolbar_button_provider_->GetBubbleAnchor(kActionAutofillMandatoryReauth);
++  auto anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionAutofillMandatoryReauth);
+ 
+   switch (bubble_type) {
+     case MandatoryReauthBubbleType::kOptIn: {
+@@ -313,8 +307,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowMandatoryReauthBubble(
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveCardConfirmationBubble(
+     content::WebContents* web_contents,
+     SaveCardBubbleController* controller) {
+-  views::BubbleAnchor anchor = toolbar_button_provider_->GetBubbleAnchor(
+-      kActionShowPaymentsBubbleOrPage);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionShowPaymentsBubbleOrPage);
+   base::OnceCallback<void(PaymentsUiClosedReason)> callback =
+       controller->GetOnBubbleClosedCallback();
+ 
+@@ -329,8 +323,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveCardConfirmationBubble(
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowSaveIbanConfirmationBubble(
+     content::WebContents* web_contents,
+     IbanBubbleController* controller) {
+-  views::BubbleAnchor anchor = toolbar_button_provider_->GetBubbleAnchor(
+-      kActionShowPaymentsBubbleOrPage);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionShowPaymentsBubbleOrPage);
+   base::OnceCallback<void(PaymentsUiClosedReason)> callback =
+       controller->GetOnBubbleClosedCallback();
+ 
+@@ -344,9 +338,8 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowOmniboxAutofillBubble(
+     content::WebContents* web_contents,
+     OmniboxAutofillBubbleController* controller) {
+   return ShowBubble<OmniboxAutofillBubbleView>(
+-      toolbar_button_provider_, kActionAutofillPayment,
+-      kAutofillPaymentIconElementId, /*is_user_gesture=*/true, web_contents,
+-      controller);
++      browser_, kActionAutofillPayment, kAutofillPaymentIconElementId,
++      /*is_user_gesture=*/true, web_contents, controller);
+ }
+ 
+ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowPaymentsChurnedUsersBubble(
+@@ -354,7 +347,7 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowPaymentsChurnedUsersBubble(
+     PaymentsChurnedUsersBubbleController* controller,
+     bool is_user_gesture) {
+   return ShowBubble<PaymentsChurnedUsersBubbleView>(
+-      toolbar_button_provider_, kActionShowPaymentsChurnedUsersBubble,
++      browser_, kActionShowPaymentsChurnedUsersBubble,
+       kPaymentsChurnedUsersBubbleId, is_user_gesture, web_contents, controller);
+ }
+ 
+@@ -362,8 +355,8 @@ AutofillBubbleBase*
+ AutofillBubbleHandlerImpl::ShowPaymentsChurnedUsersConfirmationBubble(
+     content::WebContents* web_contents,
+     PaymentsChurnedUsersBubbleController* controller) {
+-  views::BubbleAnchor anchor = toolbar_button_provider_->GetBubbleAnchor(
+-      kActionShowPaymentsChurnedUsersBubble);
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser_, kActionShowPaymentsChurnedUsersBubble);
+   base::OnceCallback<void(PaymentsUiClosedReason)> callback =
+       controller->GetConfirmationBubbleClosedCallback();
+ 
+@@ -377,7 +370,7 @@ AutofillBubbleBase* AutofillBubbleHandlerImpl::ShowWalletReminderNoticeBubble(
+     WalletReminderNoticeBubbleController* controller,
+     bool is_user_gesture) {
+   return ShowBubble<WalletReminderNoticeBubbleView>(
+-      toolbar_button_provider_, kActionWalletReminderNotice,
++      browser_, kActionWalletReminderNotice,
+       kPageActionWalletReminderNoticeElementId, is_user_gesture, web_contents,
+       controller);
+ }
+diff --git a/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.h b/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.h
+index ccc8c38791edc1b3399f6cc1f98f10e8a45c50a5..80c5b4d3997caefd01afa19adca0e02c7aa1497d 100644
+--- a/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.h
++++ b/chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.h
+@@ -15,7 +15,6 @@
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ 
+ class BrowserWindowInterface;
+-class ToolbarButtonProvider;
+ 
+ namespace content {
+ class WebContents;
+@@ -33,8 +32,7 @@ enum class IbanBubbleType;
+ 
+ class AutofillBubbleHandlerImpl : public AutofillBubbleHandler {
+  public:
+-  AutofillBubbleHandlerImpl(BrowserWindowInterface* browser,
+-                            ToolbarButtonProvider* toolbar_button_provider);
++  explicit AutofillBubbleHandlerImpl(BrowserWindowInterface* browser);
+ 
+   AutofillBubbleHandlerImpl(const AutofillBubbleHandlerImpl&) = delete;
+   AutofillBubbleHandlerImpl& operator=(const AutofillBubbleHandlerImpl&) =
+@@ -121,7 +119,7 @@ class AutofillBubbleHandlerImpl : public AutofillBubbleHandler {
+       ui::ElementIdentifier highlight_element,
+       SavePaymentMethodAndVirtualCardEnrollConfirmationUiParams ui_params);
+ 
+-  raw_ptr<ToolbarButtonProvider> toolbar_button_provider_ = nullptr;
++  const raw_ptr<BrowserWindowInterface> browser_;
+ 
+   ui::ScopedUnownedUserData<AutofillBubbleHandler> scoped_user_data_;
+ };
+diff --git a/chrome/browser/ui/views/autofill/popup/BUILD.gn b/chrome/browser/ui/views/autofill/popup/BUILD.gn
+index 07d6001684a57edcbea46fde9815096a3cf9b34b..2229eed7258d2fe0c1524e2f471c73a896bf361c 100644
+--- a/chrome/browser/ui/views/autofill/popup/BUILD.gn
++++ b/chrome/browser/ui/views/autofill/popup/BUILD.gn
+@@ -80,7 +80,6 @@ source_set("popup_impl") {
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/views:layout_provider",
+     "//chrome/browser/ui/views/extensions:extension_popup",
+-    "//chrome/browser/ui/views/frame:browser_view_header",
+     "//chrome/browser/ui/views/interaction",
+     "//chrome/browser/ui/views/permissions",
+     "//components/autofill/core/browser",
+@@ -165,8 +164,9 @@ source_set("popup_view_views_impl") {
+     "//chrome/browser/ui/autofill",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/passwords",
++    "//chrome/browser/ui/user_education",
+     "//chrome/browser/ui/views:layout_provider",
+-    "//chrome/browser/ui/views/frame:browser_view_header",
++    "//chrome/browser/ui/views/interaction",
+     "//chrome/common:constants",
+     "//components/autofill/content/browser",
+     "//components/autofill/core/browser",
+diff --git a/chrome/browser/ui/views/autofill/popup/popup_base_view.cc b/chrome/browser/ui/views/autofill/popup/popup_base_view.cc
+index 60cc2bd11d1a6debe0ccada6c2841d21487eac39..25be9270ee5e30b50856ed06d20ecc40c87ad4be 100644
+--- a/chrome/browser/ui/views/autofill/popup/popup_base_view.cc
++++ b/chrome/browser/ui/views/autofill/popup/popup_base_view.cc
+@@ -19,7 +19,7 @@
+ #include "chrome/browser/ui/views/autofill/popup/custom_cursor_suppressor.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_view_utils.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+ #include "components/autofill/core/common/autofill_features.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "content/public/browser/web_contents.h"
+@@ -167,26 +167,18 @@ class PopupBaseView::Widget : public views::Widget {
+ 
+   // views::Widget:
+   const ui::ThemeProvider* GetThemeProvider() const override {
+-    if (!popup_base_view() || popup_base_view()->GetBrowser()) {
+-      return nullptr;
+-    }
+-
+-    return &ThemeService::GetThemeProviderForProfile(
+-        popup_base_view()->GetBrowser()->GetProfile());
++    auto* browser =
++        popup_base_view() ? popup_base_view()->GetBrowser() : nullptr;
++    return browser ? &ThemeService::GetThemeProviderForProfile(
++                         browser->GetProfile())
++                   : nullptr;
+   }
+ 
+   views::Widget* GetPrimaryWindowWidget() override {
+-    if (!popup_base_view() || !popup_base_view()->GetBrowser()) {
+-      return nullptr;
+-    }
+-
+-    BrowserView* browser_view =
+-        BrowserView::GetBrowserViewForBrowser(popup_base_view()->GetBrowser());
+-    if (!browser_view) {
+-      return nullptr;
+-    }
+-
+-    return browser_view->GetWidget()->GetPrimaryWindowWidget();
++    auto* browser =
++        popup_base_view() ? popup_base_view()->GetBrowser() : nullptr;
++    auto* elements = browser ? BrowserElementsViews::From(browser) : nullptr;
++    return elements ? elements->GetPrimaryWindowWidget() : nullptr;
+   }
+ 
+   void OnMouseEvent(ui::MouseEvent* event) override {
+diff --git a/chrome/browser/ui/views/autofill/popup/popup_view_utils.cc b/chrome/browser/ui/views/autofill/popup/popup_view_utils.cc
+index 791e2855a7c1220bcaf248ab59914208001611d2..0731048199303939822da9a30e6663f9f399bf36 100644
+--- a/chrome/browser/ui/views/autofill/popup/popup_view_utils.cc
++++ b/chrome/browser/ui/views/autofill/popup/popup_view_utils.cc
+@@ -17,7 +17,6 @@
+ #include "chrome/browser/ui/views/autofill/popup/popup_base_view.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_view_views.h"
+ #include "chrome/browser/ui/views/extensions/extension_popup.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+ #include "chrome/browser/ui/views/permissions/embedded_permission_prompt_base_view.h"
+ #include "chrome/browser/ui/views/permissions/permission_prompt_bubble_base_view.h"
+@@ -118,11 +117,10 @@ gfx::Size GetExpandedPopupSize(const gfx::Rect& visible_content_area_bounds,
+ // Returns whether there is a visible view with `view_id` that overlaps
+ // `screen_bounds`.
+ bool BoundsOverlapWithView(const gfx::Rect& screen_bounds,
+-                           BrowserView* browser_view,
++                           BrowserElementsViews& elements,
+                            ui::ElementIdentifier view_id) {
+-  auto* const view =
+-      BrowserElementsViews::From(browser_view->browser())->GetView(view_id);
+-  return view &&
++  auto* const view = elements.GetView(view_id, /*require_visible=*/true);
++  return view && view->GetWidget() &&
+          view->GetWidget()->GetWindowBoundsInScreen().Intersects(screen_bounds);
+ }
+ 
+@@ -286,14 +284,14 @@ bool BoundsOverlapWithOpenPermissionsPrompt(
+     return false;
+   }
+ 
+-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  if (!browser_view) {
++  auto* elements = BrowserElementsViews::From(browser);
++  if (!elements || !elements->GetContext()) {
+     return false;
+   }
+ 
+-  return BoundsOverlapWithView(screen_bounds, browser_view,
++  return BoundsOverlapWithView(screen_bounds, *elements,
+                                PermissionPromptBubbleBaseView::kMainViewId) ||
+-         BoundsOverlapWithView(screen_bounds, browser_view,
++         BoundsOverlapWithView(screen_bounds, *elements,
+                                EmbeddedPermissionPromptBaseView::kMainViewId);
+ }
+ 
+diff --git a/chrome/browser/ui/views/autofill/popup/popup_view_views.cc b/chrome/browser/ui/views/autofill/popup/popup_view_views.cc
+index 51dbb2ca4592526f61b27a1f48e8874818e02500..a3ddb672181803f5eae566e8d83cb90e309b608f 100644
+--- a/chrome/browser/ui/views/autofill/popup/popup_view_views.cc
++++ b/chrome/browser/ui/views/autofill/popup/popup_view_views.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/chrome_pages.h"
+ #include "chrome/browser/ui/passwords/ui_utils.h"
++#include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_base_view.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_bnpl_footnote_view.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_centered_text_view.h"
+@@ -60,7 +61,7 @@
+ #include "chrome/browser/ui/views/autofill/popup/popup_view_utils.h"
+ #include "chrome/browser/ui/views/autofill/popup/popup_warning_view.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "components/autofill/content/browser/content_autofill_client.h"
+ #include "components/autofill/core/browser/data_model/payments/credit_card.h"
+@@ -209,15 +210,18 @@ void DefaultA11yAnnouncer(const std::u16string& message, bool polite) {
+   if (!browser) {
+     return;
+   }
+-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  if (!browser_view) {
++  auto* elements = BrowserElementsViews::From(browser);
++  auto* widget = elements ? elements->GetPrimaryWindowWidget() : nullptr;
++  auto* content =
++      widget && !widget->IsClosed() ? widget->GetContentsView() : nullptr;
++  if (!content) {
+     return;
+   }
+ 
+   if (polite) {
+-    browser_view->GetViewAccessibility().AnnouncePolitely(message);
++    content->GetViewAccessibility().AnnouncePolitely(message);
+   } else {
+-    browser_view->GetViewAccessibility().AnnounceText(message);
++    content->GetViewAccessibility().AnnounceText(message);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/bubble_anchor_util_views.cc b/chrome/browser/ui/views/bubble_anchor_util_views.cc
+index 97995fe36d6860cf9cacb5667ad5398185afc167..801ea9363249d0b3f1a36c29f097b782938bdabd 100644
+--- a/chrome/browser/ui/views/bubble_anchor_util_views.cc
++++ b/chrome/browser/ui/views/bubble_anchor_util_views.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/views/frame/app_menu_button.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h"
++#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/browser/ui/views/payments/payment_handler_web_flow_view_controller.h"
+ #include "chrome/browser/ui/views/permissions/chip/chip_controller.h"
+@@ -83,11 +84,8 @@ BrowserWindowInterface* GetBrowserForWebContents(
+              : webui::GetBrowserWindowInterface(web_contents);
+ }
+ 
+-// Returns a zero-size rect, in screen coordinates, at the top edge of
+-// `web_contents`, inset from its leading edge like `GetPageInfoAnchorRect()`
+-// is from the window's.
+-gfx::Rect GetContentsTopLeadingRect(content::WebContents* web_contents) {
+-  const gfx::Rect bounds = web_contents->GetContainerBounds();
++// A zero-size rect at the window or content area's top leading edge.
++gfx::Rect GetTopLeadingRect(const gfx::Rect& bounds) {
+   const int x = base::i18n::IsRTL() ? bounds.right() - kNoToolbarLeftOffset
+                                     : bounds.x() + kNoToolbarLeftOffset;
+   return gfx::Rect(x, bounds.y(), 0, 0);
+@@ -95,12 +93,33 @@ gfx::Rect GetContentsTopLeadingRect(content::WebContents* web_contents) {
+ 
+ }  // namespace
+ 
++views::BubbleAnchor GetToolbarBubbleAnchor(
++    BrowserWindowInterface* browser,
++    std::optional<actions::ActionId> action_id) {
++  if (auto* provider = ToolbarButtonProvider::From(browser)) {
++    return provider->GetBubbleAnchor(action_id);
++  }
++  return GetPageInfoAnchorConfiguration(browser).anchor;
++}
++
+ AnchorConfiguration GetPageInfoAnchorConfiguration(
+     BrowserWindowInterface* browser,
+     Anchor anchor) {
++  if (!browser) {
++    return {};
++  }
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  auto* location_bar_view =
+-      browser_view ? browser_view->GetLocationBarView() : nullptr;
++  if (!browser_view) {
++    auto* window = BrowserWindow::FromBrowser(browser);
++    auto* bar = window ? window->GetLocationBar() : nullptr;
++    if (bar && anchor == Anchor::kLocationBar) {
++      if (auto chip = bar->GetChipAnchor()) {
++        return *chip;
++      }
++    }
++    return {};
++  }
++  auto* location_bar_view = browser_view->GetLocationBarView();
+ 
+   if (location_bar_view) {
+     auto* permission_dashboard_view =
+@@ -119,17 +138,10 @@ AnchorConfiguration GetPageInfoAnchorConfiguration(
+               PermissionChipView::kPermissionRequestChipElementId,
+               views::BubbleBorder::TOP_LEFT};
+     }
+-  } else {
+-    auto chip_anchor =
+-        BrowserWindow::FromBrowser(browser)->GetLocationBar()->GetChipAnchor();
+-    if (anchor == Anchor::kLocationBar && chip_anchor) {
+-      return *chip_anchor;
+-    }
+   }
+ 
+   if (anchor == Anchor::kLocationBar) {
+-    LocationBar* location_bar =
+-        browser_view ? browser_view->GetLocationBar() : nullptr;
++    LocationBar* location_bar = browser_view->GetLocationBar();
+     if (location_bar && location_bar->IsDrawn()) {
+       if (ui::TrackedElement* element = location_bar->GetAnchorOrNull()) {
+         return {views::BubbleAnchor(element), kLocationIconElementId,
+@@ -255,7 +267,7 @@ gfx::Rect GetPermissionPromptBubbleAnchorRect(
+   // prompt for an overridden location bar relative to the hosting window's
+   // toolbar.
+   if (location_bar::LocationBarOverrideData::FromWebContents(web_contents)) {
+-    return GetContentsTopLeadingRect(web_contents);
++    return GetTopLeadingRect(web_contents->GetContainerBounds());
+   }
+ 
+   // `GetPageInfoAnchorRect()` requires a browser window. A `WebContents` that
+@@ -263,7 +275,7 @@ gfx::Rect GetPermissionPromptBubbleAnchorRect(
+   // browser window) is positioned relative to its own bounds instead.
+   BrowserWindowInterface* browser = GetBrowserForWebContents(web_contents);
+   if (!browser) {
+-    return GetContentsTopLeadingRect(web_contents);
++    return GetTopLeadingRect(web_contents->GetContainerBounds());
+   }
+   return GetPageInfoAnchorRect(browser);
+ }
+@@ -274,12 +286,19 @@ AnchorConfiguration GetAppMenuAnchorConfiguration(
+ }
+ 
+ gfx::Rect GetPageInfoAnchorRect(BrowserWindowInterface* browser) {
++  if (!browser) {
++    return {};
++  }
+   // GetPageInfoAnchorConfiguration()'s anchor should be preferred if
+   // available.
+   CHECK(GetPageInfoAnchorConfiguration(browser).anchor.IsNull(),
+         base::NotFatalUntil::M162);
+ 
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
++  if (!browser_view) {
++    auto* window = BrowserWindow::FromBrowser(browser);
++    return window ? GetTopLeadingRect(window->GetBounds()) : gfx::Rect();
++  }
+   // Get position in view (taking RTL UI into account).
+   int x_within_browser_view = browser_view->GetMirroredXInView(
+       bubble_anchor_util::kNoToolbarLeftOffset);
+diff --git a/chrome/browser/ui/views/bubble_anchor_util_views.h b/chrome/browser/ui/views/bubble_anchor_util_views.h
+index 657cdf813a590fa23560eed205b46d6a657901c8..be61999694a5f2bdc5c17cda622b56d4e87591ed 100644
+--- a/chrome/browser/ui/views/bubble_anchor_util_views.h
++++ b/chrome/browser/ui/views/bubble_anchor_util_views.h
+@@ -8,6 +8,7 @@
+ #include <optional>
+ 
+ #include "chrome/browser/ui/bubble_anchor_util.h"
++#include "ui/actions/action_id.h"
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+@@ -43,6 +44,12 @@ AnchorConfiguration GetPageInfoAnchorConfiguration(
+     BrowserWindowInterface* browser,
+     Anchor = Anchor::kLocationBar);
+ 
++// Use the window's toolbar button if there is one. WebUI windows present
++// password and autofill bubbles at the site control instead.
++views::BubbleAnchor GetToolbarBubbleAnchor(
++    BrowserWindowInterface* browser,
++    std::optional<actions::ActionId> action_id);
++
+ // Returns the anchor configuration for the permission bubble. `web_contents`
+ // must not be null.
+ AnchorConfiguration GetPermissionPromptBubbleAnchorConfiguration(
+diff --git a/chrome/browser/ui/views/bubble_anchor_util_views_unittest.cc b/chrome/browser/ui/views/bubble_anchor_util_views_unittest.cc
+index 1b97de9521585170a74ef6ad8c355ec2f9c62398..c713030da9ea2e9d2c7fd38e00cb47b79c1c4397 100644
+--- a/chrome/browser/ui/views/bubble_anchor_util_views_unittest.cc
++++ b/chrome/browser/ui/views/bubble_anchor_util_views_unittest.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/browser/ui/views/permissions/chip/webui_permission_chip.h"
+ #include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "chrome/test/base/chrome_render_view_host_test_harness.h"
++#include "chrome/test/base/test_browser_window.h"
+ #include "chrome/test/views/chrome_views_test_base.h"
+ #include "components/permissions/permission_request.h"
+ #include "components/permissions/permission_request_manager.h"
+@@ -197,6 +198,35 @@ class BubbleAnchorUtilOverrideTest : public ChromeRenderViewHostTestHarness {
+       ui::ElementContext::CreateFakeContextForTesting(1)};
+ };
+ 
++TEST_F(BubbleAnchorUtilOverrideTest, WindowWithoutToolbarUsesSiteControl) {
++  class Window final : public TestBrowserWindow {
++   public:
++    LocationBar* GetLocationBar() const override { return &location; }
++    gfx::Rect GetBounds() const override { return gfx::Rect(128, 98, 950, 740); }
++    mutable FakeOverrideLocationBar location;
++  } window;
++  testing::NiceMock<MockBrowserWindowInterface> browser;
++  ON_CALL(testing::Const(browser), GetWindow())
++      .WillByDefault(testing::Return(&window));
++  window.location.set_chip_anchor(
++      AnchorConfiguration{views::BubbleAnchor(&chip_element_), std::nullopt,
++                          views::BubbleBorder::TOP_LEFT});
++  EXPECT_EQ(GetToolbarBubbleAnchor(&browser, std::nullopt).GetIfElement(),
++            &chip_element_);
++  EXPECT_TRUE(GetAppMenuAnchorConfiguration(&browser).anchor.IsNull());
++
++  window.location.set_chip_anchor(std::nullopt);
++  EXPECT_TRUE(GetToolbarBubbleAnchor(&browser, std::nullopt).IsNull());
++  EXPECT_EQ(GetPageInfoAnchorRect(&browser),
++            gfx::Rect(128 + kNoToolbarLeftOffset, 98, 0, 0));
++}
++
++TEST_F(BubbleAnchorUtilOverrideTest, ClosingWindowHasNoToolbarAnchor) {
++  testing::NiceMock<MockBrowserWindowInterface> browser;
++  EXPECT_TRUE(GetToolbarBubbleAnchor(&browser, std::nullopt).IsNull());
++  EXPECT_EQ(GetPageInfoAnchorRect(&browser), gfx::Rect());
++}
++
+ TEST_F(BubbleAnchorUtilOverrideTest, AnchorsToOverrideLocationBar) {
+   FakeOverrideLocationBar location_bar;
+   location_bar.set_anchor_element(&anchor_element_);
+diff --git a/chrome/browser/ui/views/extensions/extension_popup.cc b/chrome/browser/ui/views/extensions/extension_popup.cc
+index be3944ca440dae6ea46fd2e39a678a1b4233dd21..ab19d7cded2d8bad293ccc9ac354ada726d206e1 100644
+--- a/chrome/browser/ui/views/extensions/extension_popup.cc
++++ b/chrome/browser/ui/views/extensions/extension_popup.cc
+@@ -8,6 +8,7 @@
+ #include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "build/build_config.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/extensions/extension_view_host.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -270,7 +271,13 @@ ExtensionPopup::ExtensionPopup(
+       deferred_close_weak_ptr_factory_(this) {
+   g_last_popup_for_testing = this;
+   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
++#if BUILDFLAG(IS_MAC)
++  // AddedToWidget applies the frame radii to the extension's native web view.
++  set_use_round_corners(true);
++  set_corner_radius(10);
++#else
+   set_use_round_corners(false);
++#endif
+ 
+   set_margins(gfx::Insets());
+   SetLayoutManager(std::make_unique<views::FillLayout>());
+diff --git a/chrome/browser/ui/views/find_bar_host.cc b/chrome/browser/ui/views/find_bar_host.cc
+index bd058a133b5e32da2f9b965d32b6243458b0e703..53a4fb09ee1ec79770e60e1bcb91a04eecbd5117 100644
+--- a/chrome/browser/ui/views/find_bar_host.cc
++++ b/chrome/browser/ui/views/find_bar_host.cc
+@@ -90,7 +90,7 @@ gfx::Rect GetLocationForFindBarView(gfx::Rect view_location,
+   view_location.set_width(
+       std::min(view_location.width(), clipping_box.width()));
+   if (base::i18n::IsRTL()) {
+-    int boundary = clipping_box.width() - view_location.width();
++    int boundary = clipping_box.right() - view_location.width();
+     view_location.set_x(std::min(view_location.x(), boundary));
+   } else {
+     view_location.set_x(std::max(view_location.x(), clipping_box.x()));
+@@ -113,7 +113,7 @@ gfx::Rect GetLocationForFindBarView(gfx::Rect view_location,
+                     (2 * kMinFindWndDistanceFromSelection));
+ 
+       // If we moved it to be clipped on the right, we won't move it at all.
+-      if (new_pos.x() + new_pos.width() > clipping_box.width()) {
++      if (new_pos.right() > clipping_box.right()) {
+         new_pos = view_location;  // Reset.
+       }
+     } else {
+@@ -121,7 +121,7 @@ gfx::Rect GetLocationForFindBarView(gfx::Rect view_location,
+                     kMinFindWndDistanceFromSelection);
+ 
+       // If we moved it off-screen to the left, we won't move it at all.
+-      if (new_pos.x() < 0) {
++      if (new_pos.x() < clipping_box.x()) {
+         new_pos = view_location;  // Reset.
+       }
+     }
+@@ -191,7 +191,8 @@ FindBarHost::FindBarHost(FindBarOwner* find_bar_owner)
+   focus_manager_observation_.Observe(focus_manager_.get());
+ 
+   animation_ = std::make_unique<gfx::SlideAnimation>(this);
+-  if (!gfx::Animation::ShouldRenderRichAnimation()) {
++  if (find_bar_owner->UseCompactLayout() ||
++      !gfx::Animation::ShouldRenderRichAnimation()) {
+     animation_->SetSlideDuration(base::TimeDelta());
+   }
+ 
+diff --git a/chrome/browser/ui/views/find_bar_owner.cc b/chrome/browser/ui/views/find_bar_owner.cc
+index cb65a1a1d821ae7070a64a22b63380cbe86432f1..4e785f82ed8f528cce389317ace1b8fe0c823bef 100644
+--- a/chrome/browser/ui/views/find_bar_owner.cc
++++ b/chrome/browser/ui/views/find_bar_owner.cc
+@@ -17,3 +17,7 @@ FindBarOwner::~FindBarOwner() = default;
+ FindBarOwner* FindBarOwner::From(BrowserWindowInterface* browser) {
+   return Get(browser->GetUnownedUserDataHost());
+ }
++
++bool FindBarOwner::UseCompactLayout() const {
++  return false;
++}
+diff --git a/chrome/browser/ui/views/find_bar_owner.h b/chrome/browser/ui/views/find_bar_owner.h
+index 09f732c2cdcbf59434e5e97ea1eb16c520244929..95a26c94bbfcef6f6ec789b9ee5ba71d80ed608e 100644
+--- a/chrome/browser/ui/views/find_bar_owner.h
++++ b/chrome/browser/ui/views/find_bar_owner.h
+@@ -51,6 +51,7 @@ class FindBarOwner {
+   // box it should be laid out within. This is only a soft limit, see "Find Bar
+   // Layout" above.
+   virtual gfx::Rect GetFindBarBoundingBox() = 0;
++  virtual bool UseCompactLayout() const;
+ 
+   // Returns the clipping box for the find bar, in the owner widget's
+   // coordinates.
+diff --git a/chrome/browser/ui/views/find_bar_view.cc b/chrome/browser/ui/views/find_bar_view.cc
+index 4f006792e1fc851d3038e60f71ac646ed9c4e6d6..dd5034145ed81b46c6056aeab0f5982882738688 100644
+--- a/chrome/browser/ui/views/find_bar_view.cc
++++ b/chrome/browser/ui/views/find_bar_view.cc
+@@ -55,6 +55,7 @@
+ #include "ui/views/controls/button/image_button_factory.h"
+ #include "ui/views/controls/button/md_text_button.h"
+ #include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/controls/image_view.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/separator.h"
+ #include "ui/views/layout/box_layout.h"
+@@ -180,6 +181,7 @@ FindBarView::FindBarView(FindBarHost* host) {
+   // we place views directly adjacent, with horizontal margins on each view
+   // that will add up to the right spacing amounts.
+ 
++  const bool compact = host && host->find_bar_owner()->UseCompactLayout();
+   ChromeLayoutProvider* layout_provider = ChromeLayoutProvider::Get();
+   const auto horizontal_margin =
+       gfx::Insets::VH(0, layout_provider->GetDistanceMetric(
+@@ -191,9 +193,15 @@ FindBarView::FindBarView(FindBarHost* host) {
+       gfx::Insets::TLBR(0, horizontal_margin.left() - vector_button.left(), 0,
+                         horizontal_margin.right() - vector_button.right());
+   const auto toast_control_vertical_margin = gfx::Insets::VH(
+-      layout_provider->GetDistanceMetric(DISTANCE_TOAST_CONTROL_VERTICAL), 0);
++      compact
++          ? 0
++          : layout_provider->GetDistanceMetric(DISTANCE_TOAST_CONTROL_VERTICAL),
++      0);
+   const auto toast_label_vertical_margin = gfx::Insets::VH(
+-      layout_provider->GetDistanceMetric(DISTANCE_TOAST_LABEL_VERTICAL), 0);
++      compact
++          ? 0
++          : layout_provider->GetDistanceMetric(DISTANCE_TOAST_LABEL_VERTICAL),
++      0);
+   const auto image_button_margins =
+       toast_control_vertical_margin + vector_button_horizontal_margin;
+ 
+@@ -215,8 +223,10 @@ FindBarView::FindBarView(FindBarHost* host) {
+       views::Builder<views::BoxLayoutView>()
+           .SetOrientation(views::BoxLayout::Orientation::kHorizontal)
+           .SetInsideBorderInsets(
+-              gfx::Insets(layout_provider->GetInsetsMetric(INSETS_TOAST) -
+-                          horizontal_margin))
++              compact
++                  ? gfx::Insets::VH(0, 6)
++                  : gfx::Insets(layout_provider->GetInsetsMetric(INSETS_TOAST) -
++                                horizontal_margin))
+           .AddChildren(
+               views::Builder<views::Textfield>()
+                   .CopyAddressTo(&find_text_)
+@@ -336,6 +346,19 @@ FindBarView::FindBarView(FindBarHost* host) {
+                   .SetProperty(views::kMarginsKey, image_button_margins))
+           .Build();
+ 
++  if (compact) {
++    match_count_text_->SetFontList(match_count_text_->font_list().Derive(
++        -2, gfx::Font::NORMAL, gfx::Font::Weight::MEDIUM));
++    match_count_text_->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, 3));
++    separator_->SetProperty(views::kMarginsKey, gfx::Insets::VH(8, 2));
++    auto icon = std::make_unique<views::ImageView>();
++    icon->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kSearchIcon,
++                                                  kColorFindBarButtonIcon, 16));
++    icon->SetCanProcessEventsWithinSubtree(false);
++    main_container->AddChildViewAt(std::move(icon), 0);
++    main_container->SetPreferredSize(gfx::Size(300, 33));
++  }
++
+   main_container->SetFlexForView(find_text_, 1, true);
+ 
+   SetOrientation(views::BoxLayout::Orientation::kVertical);
+@@ -531,6 +554,9 @@ FindBarView::GetFindBarMatchCountLabelViewAccessibilityForTesting() {
+ gfx::Size FindBarView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+   gfx::Size size = views::View::CalculatePreferredSize(available_size);
++  if (find_bar_host_ && find_bar_host_->find_bar_owner()->UseCompactLayout()) {
++    return size;
++  }
+   // Ignore the preferred size for the match count label, and just let it take
+   // up part of the space for the input textfield. This prevents the overall
+   // width from changing every time the match count text changes.
+@@ -698,6 +724,17 @@ void FindBarView::EndFindSession() {
+ }
+ 
+ void FindBarView::UpdateMatchCountAppearance(bool no_match) {
++  if (find_bar_host_ && find_bar_host_->find_bar_owner()->UseCompactLayout()) {
++    if (no_match) {
++      match_count_text_->SetText(u"NOT FOUND");
++      match_count_text_->SetEnabledColor(SkColorSetRGB(0xe0, 0x49, 0x45));
++    } else {
++      match_count_text_->SetEnabledColor(kColorFindBarMatchCount);
++    }
++    find_previous_button_->SetVisible(!no_match);
++    find_next_button_->SetVisible(!no_match);
++    separator_->SetVisible(!no_match);
++  }
+   bool enable_buttons = !find_text_->GetText().empty() && !no_match;
+   find_previous_button_->SetEnabled(enable_buttons);
+   find_next_button_->SetEnabled(enable_buttons);
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index bac0151e6196b9606e0fd5ddd58e67f81aea6662..ce8086905e565569532a3c1ad933e4c180aa4da1 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -5233,11 +5233,8 @@ void BrowserView::AddedToWidget() {
+   auto* toolbar_button_provider = ToolbarButtonProvider::From(browser_);
+   CHECK(toolbar_button_provider);
+ 
+-  // `AutofillBubbleHandlerImpl` depends on the ToolbarButtonProvider so it must
+-  // be constructed following the check above.
+   autofill_bubble_handler_ =
+-      std::make_unique<autofill::AutofillBubbleHandlerImpl>(
+-          browser_.get(), toolbar_button_provider);
++      std::make_unique<autofill::AutofillBubbleHandlerImpl>(browser_.get());
+ 
+   auto* const frame_view = GetFrameView();
+   frame_view->OnBrowserViewInitViewsComplete();
+diff --git a/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc b/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc
+index 7c39cff1a24b7eb55ba5611dd06205e12b295a55..fd5d76ce3ac2a2aad40e8e1822d189b26a9ec26d 100644
+--- a/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc
++++ b/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc
+@@ -4,11 +4,13 @@
+ 
+ #include "chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.h"
+ 
++#include "base/feature_list.h"
+ #include "base/functional/callback.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/javascript_dialogs/javascript_tab_modal_dialog_manager_delegate_desktop.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/title_origin_label.h"
++#include "chrome/common/chrome_features.h"
+ #include "components/constrained_window/constrained_window_views.h"
+ #include "content/public/browser/javascript_dialog_manager.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -17,11 +19,16 @@
+ #include "ui/base/mojom/ui_base_types.mojom-shared.h"
+ #include "ui/strings/grit/ui_strings.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/border.h"
+ #include "ui/views/bubble/bubble_frame_view.h"
++#include "ui/views/controls/button/md_text_button.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/message_box_view.h"
++#include "ui/views/controls/scroll_view.h"
+ #include "ui/views/controls/textfield/textfield.h"
+ #include "ui/views/layout/fill_layout.h"
++#include "ui/views/style/typography.h"
++#include "ui/views/view_utils.h"
+ 
+ JavaScriptTabModalDialogViewViews::~JavaScriptTabModalDialogViewViews() =
+     default;
+@@ -137,6 +144,66 @@ JavaScriptTabModalDialogViewViews::JavaScriptTabModalDialogViewViews(
+ 
+   message_box_view_ = new views::MessageBoxView(
+       message_text, /* detect_directionality = */ true);
++  if (base::FeatureList::IsEnabled(features::kWebium)) {
++    // Keep the site identity, accessible description and native actions.
++    set_fixed_width(
++        dialog_type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT ? 312 : 260);
++    set_corner_radius(24);
++    set_title_margins(gfx::Insets::TLBR(18, 20, 0, 20));
++    message_box_view_->SetMessageWidth(fixed_width());
++    message_box_view_->SetBorder(
++        views::CreateEmptyBorder(gfx::Insets::TLBR(6, 0, 14, 0)));
++    RegisterWidgetInitializedCallback(base::BindOnce(
++        [](JavaScriptTabModalDialogViewViews* dialog) {
++          dialog->SetButtonRowInsets(gfx::Insets::TLBR(0, 16, 16, 16));
++          auto* ok = dialog->GetOkButton();
++          ok->SetCustomPadding(gfx::Insets::VH(4, 12));
++          const int width = dialog->fixed_width() - 32;
++          auto* cancel = dialog->GetCancelButton();
++          const gfx::Size size_hint(cancel ? (width - 8) / 2 : width, 28);
++          ok->SetMinSize(size_hint);
++          if (cancel) {
++            cancel->SetCustomPadding(gfx::Insets::VH(4, 12));
++            cancel->SetMinSize(size_hint);
++          }
++          auto* frame = dialog->GetBubbleFrameView();
++          if (auto* title = views::AsViewClass<views::Label>(frame->title())) {
++            title->SetTextStyle(views::style::STYLE_BODY_3_BOLD);
++          }
++          auto* widget = dialog->GetWidget();
++          if (widget->GetForcedColors() ==
++                  ui::ColorProviderKey::ForcedColors::kNone &&
++              widget->GetColorMode() ==
++                  ui::ColorProviderKey::ColorMode::kDark) {
++            constexpr SkColor kPanel = SkColorSetRGB(46, 46, 46);
++            frame->SetBackgroundColor(kPanel);
++            for (views::View* child : dialog->message_box_view_->children()) {
++              if (auto* scroll = views::AsViewClass<views::ScrollView>(child)) {
++                scroll->SetBackgroundColor(kPanel);
++              }
++            }
++            ok->SetBgColorOverride(SkColorSetRGB(45, 113, 238));
++            ok->SetEnabledTextColors(SK_ColorWHITE);
++          }
++          // Views normally snaps dialogs with buttons to at least 320 pt.
++          // Measure the origin at the available width so longer origins
++          // still wrap to their full height on a compact alert.
++          auto size = frame->GetPreferredSize({});
++          auto* title = frame->title();
++          const int padding = dialog->frame_margins().title.width();
++          size.set_height(
++              size.height() +
++              title->GetHeightForWidth(dialog->fixed_width() - padding) -
++              title->GetHeightForWidth(size.width() - padding));
++          size.set_width(dialog->fixed_width());
++          frame->SetPreferredSize(size);
++          widget->non_client_view()->SetPreferredSize(size);
++        },
++        base::Unretained(this)));
++    if (is_alert) {
++      SetCancelCallbackWithClose(base::BindRepeating([] { return false; }));
++    }
++  }
+   if (dialog_type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT) {
+     message_box_view_->SetPromptField(default_prompt_text);
+   }
+diff --git a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
+index eaa797c6a1f61441a763c06ab20ca9136fa64a39..80a5b26ba562bb204f10125884a1de2a72758e39 100644
+--- a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
++++ b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
+@@ -63,13 +63,11 @@ void PasswordBubbleViewBase::ShowBubble(content::WebContents* web_contents,
+   DCHECK(!g_manage_passwords_bubble_ ||
+          !g_manage_passwords_bubble_->GetWidget()->IsVisible());
+ 
+-  auto* button_provider = ToolbarButtonProvider::From(browser);
+-  if (!button_provider) {
+-    // TODO(crbug.com/520672542): Support password bubble in WebUI Browser.
++  views::BubbleAnchor anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser, kActionShowPasswordsBubbleOrPage);
++  if (anchor.IsNull()) {
+     return;
+   }
+-  views::BubbleAnchor anchor =
+-      button_provider->GetBubbleAnchor(kActionShowPasswordsBubbleOrPage);
+ 
+   PasswordBubbleViewBase* bubble = CreateBubble(web_contents, anchor, reason);
+   CHECK(bubble, base::NotFatalUntil::M162);
+@@ -246,7 +244,26 @@ PasswordBubbleViewBase::PasswordBubbleViewBase(
+   if (tabs::TabInterface* const tab =
+           tabs::TabInterface::MaybeGetFromContents(web_contents)) {
+     browser_ = tab->GetBrowserWindowInterface();
++    sidebar_anchor_ = browser_ && !ToolbarButtonProvider::From(browser_);
++    if (sidebar_anchor_) {
++      SetArrowWithoutResizing(views::BubbleBorder::TOP_LEFT);
++    }
++  }
++}
++
++gfx::Rect PasswordBubbleViewBase::GetAnchorRect() const {
++  gfx::Rect anchor = LocationBarBubbleDelegateView::GetAnchorRect();
++  if (!sidebar_anchor_ || !anchor_widget()) {
++    return anchor;
++  }
++  // The tracked icon can move after the bubble has been created. Do not
++  // follow a partially clipped icon out of the window.
++  const gfx::Rect bounds = anchor_widget()->GetWindowBoundsInScreen();
++  if (anchor.IsEmpty() || !bounds.Contains(anchor) ||
++      anchor.height() >= bounds.height() / 2) {
++    return gfx::Rect(bounds.x() + 36, bounds.y() + 16, 1, 1);
+   }
++  return anchor;
+ }
+ 
+ PasswordBubbleViewBase::~PasswordBubbleViewBase() {
+diff --git a/chrome/browser/ui/views/passwords/password_bubble_view_base.h b/chrome/browser/ui/views/passwords/password_bubble_view_base.h
+index 5dfb50d6209a1f60bfbbcbd0b555aa1919f879fb..e8cce179995e80c6f5c31cfac881d21b20c4a83d 100644
+--- a/chrome/browser/ui/views/passwords/password_bubble_view_base.h
++++ b/chrome/browser/ui/views/passwords/password_bubble_view_base.h
+@@ -88,6 +88,9 @@ class PasswordBubbleViewBase : public LocationBarBubbleDelegateView {
+  private:
+   // views::BubbleDialogDelegateView:
+   void Init() override;
++  gfx::Rect GetAnchorRect() const override;
++
++  bool sidebar_anchor_ = false;
+ 
+   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
+ 
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view_base.cc b/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
+index 4a3d9746005e64a49138af819aaeac56efa77254..ee2f850348c4087013bfa92309e909851bb147c5 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
+@@ -418,7 +418,12 @@ class ProfileMenuViewBase::AXMenuWidgetObserver : public views::WidgetObserver {
+ 
+ ProfileMenuViewBase::ProfileMenuViewBase(views::BubbleAnchor anchor_element,
+                                          BrowserWindowInterface* browser)
+-    : BubbleDialogDelegateView(anchor_element, views::BubbleBorder::TOP_RIGHT),
++    : BubbleDialogDelegateView(anchor_element,
++                               anchor_element.GetIfElement() &&
++                                       !anchor_element.GetIfElement()
++                                            ->IsA<views::TrackedElementViews>()
++                                   ? views::BubbleBorder::TOP_LEFT
++                                   : views::BubbleBorder::TOP_RIGHT),
+       profile_(raw_ref<Profile>::from_ptr(browser->GetProfile())),
+       close_bubble_helper_(this, browser->GetTabStripModel()) {
+   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
+index 424636e5c013cc3ae90385e53add0621d31ffce6..c755a000d7cb1bedde50dcaf0b22ced11ae6afe0 100644
+--- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
++++ b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
+@@ -277,19 +277,20 @@ void AuthenticatorRequestDialogView::UpdateUIForCurrentSheet() {
+ 
+   // The |dialog_manager| might temporarily be unavailable while the tab is
+   // being dragged from one browser window to the other.
+-  auto* dialog_manager =
+-      web_modal::WebContentsModalDialogManager::FromWebContents(
+-          constrained_window::GetTopLevelWebContents(web_contents()));
+-  if (!dialog_manager) {
++  auto* owner = constrained_window::GetTopLevelWebContents(web_contents());
++  auto* manager =
++      web_modal::WebContentsModalDialogManager::FromWebContents(owner);
++  if (!manager || !manager->delegate()) {
++    return;
++  }
++  auto* host = manager->delegate()->GetWebContentsModalDialogHost(owner);
++  if (!host) {
+     return;
+   }
+ 
+   // Update the dialog size and position, as the preferred size of the sheet
+   // might have changed.
+-  constrained_window::UpdateWebContentsModalDialogPosition(
+-      GetWidget(),
+-      dialog_manager->delegate()->GetWebContentsModalDialogHost(
+-          constrained_window::GetTopLevelWebContents(web_contents())));
++  constrained_window::UpdateWebContentsModalDialogPosition(GetWidget(), host);
+ 
+   // Reset focus to the highest priority control on the new/updated sheet.
+   if (GetInitiallyFocusedView()) {
+diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+index 427ded25ec4543b07d552b8b5e04b7e84d6fa700..3af678f7c21ad6ea7b4ecdc96aa738ab03cfda76 100644
+--- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
++++ b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+@@ -15,6 +15,7 @@
+ #include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
+ #include "components/constrained_window/constrained_window_views.h"
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
++#include "components/web_modal/web_contents_modal_dialog_manager_delegate.h"
+ #include "ui/views/widget/widget.h"
+ 
+ // static
+@@ -32,9 +33,13 @@ AuthenticatorRequestDialogViewController::Create(
+   // destroyed. The request may be able to still run to completion if it does
+   // not require any user input, otherwise it will be blocked and time out. We
+   // should audit this.
+-  auto* manager = web_modal::WebContentsModalDialogManager::FromWebContents(
+-      constrained_window::GetTopLevelWebContents(web_contents));
+-  if (!manager) {
++  // A tab in transit between windows keeps its manager but temporarily
++  // loses its delegate. Never present authentication in another window.
++  auto* owner = constrained_window::GetTopLevelWebContents(web_contents);
++  auto* manager =
++      web_modal::WebContentsModalDialogManager::FromWebContents(owner);
++  if (!manager || !manager->delegate() ||
++      !manager->delegate()->GetWebContentsModalDialogHost(owner)) {
+     return nullptr;
+   }
+ 
+diff --git a/chrome/browser/ui/webauthn/sheet_models.cc b/chrome/browser/ui/webauthn/sheet_models.cc
+index f1fe13b92776e28f8cd68f09aba02e1be1a1142a..7f41deae3b2778faacb41ac0479de2de92b5fde1 100644
+--- a/chrome/browser/ui/webauthn/sheet_models.cc
++++ b/chrome/browser/ui/webauthn/sheet_models.cc
+@@ -42,6 +42,7 @@
+ #include "ui/views/style/typography.h"
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "device/fido/mac/icloud_keychain.h"
+ #include "device/fido/mac/util.h"
+ #endif
+ 
+@@ -353,6 +354,14 @@ std::u16string AuthenticatorNoPasskeysErrorModel::GetStepTitle() const {
+ }
+ 
+ std::u16string AuthenticatorNoPasskeysErrorModel::GetStepDescription() const {
++#if BUILDFLAG(IS_MAC)
++  // An unprovisioned browser cannot tell whether the device holds a passkey.
++  if (!device::fido::icloud_keychain::IsSupported()) {
++    return u"This build of Afterglow can’t access Apple Passwords on this Mac. "
++           u"Try another sign-in method for " +
++           GetRelyingPartyIdStringLabel(dialog_model()) + u".";
++  }
++#endif
+   return l10n_util::GetStringFUTF16(
+       IDS_WEBAUTHN_ERROR_NO_PASSKEYS_DESCRIPTION,
+       GetRelyingPartyIdStringLabel(dialog_model()));
+@@ -1525,6 +1534,18 @@ std::u16string AuthenticatorMultiSourcePickerSheetModel::GetStepTitle() const {
+ 
+ std::u16string AuthenticatorMultiSourcePickerSheetModel::GetStepDescription()
+     const {
++#if BUILDFLAG(IS_MAC)
++  if (primary_passkey_indices_.empty() &&
++      dialog_model()->request_type == device::FidoRequestType::kGetAssertion &&
++      !device::fido::icloud_keychain::IsSupported() &&
++      std::ranges::any_of(dialog_model()->mechanisms, [](const auto& option) {
++        return std::holds_alternative<
++            AuthenticatorRequestDialogModel::Mechanism::Hybrid>(option.type);
++      })) {
++    return u"To use Apple Passwords, choose a phone or tablet and scan the "
++           u"code with your iPhone.";
++  }
++#endif
+   return u"";
+ }
+ 

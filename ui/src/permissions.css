@@ -1,0 +1,83 @@
+.permission-chips {
+  display: flex;
+  gap: 4px;
+  position: fixed;
+  top: calc(var(--outer) + 5px);
+  left: calc(var(--inset) + 8px);
+  max-width: calc(100vw - var(--inset) - 24px);
+  z-index: 15;
+  -webkit-app-region: no-drag;
+}
+
+.permission-chips button.permission-chip {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 4px;
+  min-width: 28px;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--chip-surface, var(--panel));
+  box-shadow: var(--shadow);
+  color: var(--accent);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    filter 140ms,
+    transform 120ms var(--curve);
+}
+
+.permission-chip[data-collapsed] {
+  width: 28px;
+}
+
+.permission-chip svg,
+.permission-chip cr-icon {
+  flex: none;
+  --iron-icon-width: 16px;
+  --iron-icon-height: 16px;
+}
+
+.permission-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline-end: 4px;
+  transition: opacity 150ms;
+}
+
+.permission-chip[data-collapsed] span {
+  opacity: 0;
+}
+
+button.permission-chip[data-chip='indicator'] {
+  --chip-surface: light-dark(#d6f6e5, #153d31);
+  color: light-dark(#075538, #aaefcc);
+}
+
+button.permission-chip[data-blocked] {
+  --chip-surface: light-dark(#ffe3df, #592d29);
+  color: light-dark(#913323, #ffccc2);
+}
+
+button.permission-chip[data-quiet] {
+  color: var(--secondary);
+}
+
+.permission-chip:hover,
+.permission-chip[data-bubble] {
+  filter: brightness(0.94);
+}
+
+.permission-chip:active {
+  transform: scale(0.965);
+}
+
+:root.undocked .permission-chips,
+:root.little .permission-chips {
+  left: 92px;
+  max-width: calc(100vw - 108px);
+}

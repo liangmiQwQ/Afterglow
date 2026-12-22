@@ -1,0 +1,935 @@
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index 4d70dcc51931db85172aa7c2d0f196eec5c1cec1..77853719db8df32f5f3d22269735bd9908631610 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -2115,6 +2115,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+   AccessibilityLabelsService::RegisterProfilePrefs(registry);
+   registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
+   AccessibilityUIMessageHandler::RegisterProfilePrefs(registry);
++#if BUILDFLAG(IS_MAC)
++  registry->RegisterDictionaryPref("afterglow.window_material");
++  registry->RegisterBooleanPref("afterglow.workspace_migrated", false);
++#endif
+ #if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)  // nocheck
+   ttc::AiOverlayDialogController::RegisterProfilePrefs(registry);
+ #endif
+diff --git a/chrome/browser/ui/webui_browser/private_suggestions.cc b/chrome/browser/ui/webui_browser/private_suggestions.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d26c4c7c59fbd1c332423984d88a094f570bd8e6
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/private_suggestions.cc
+@@ -0,0 +1,153 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <optional>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/i18n/case_conversion.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/common/pref_names.h"
++#include "components/omnibox/browser/omnibox_field_trial.h"
++#include "components/omnibox/browser/on_device_head_model.h"
++#include "components/omnibox/browser/on_device_model_update_listener.h"
++#include "components/omnibox/browser/search_suggestion_parser.h"
++#include "components/prefs/pref_service.h"
++#include "components/search/search.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
++#include "content/public/browser/storage_partition.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "net/base/load_flags.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++
++namespace {
++
++std::vector<std::string> DeviceSuggestions(const std::string& filename,
++                                           const std::string& query) {
++  const auto prefix =
++      base::UTF16ToUTF8(base::i18n::ToLower(base::UTF8ToUTF16(query)));
++  std::vector<std::string> texts;
++  for (const auto& item :
++       OnDeviceHeadModel::GetSuggestionsForPrefix(filename, 5, prefix)) {
++    texts.push_back(item.first);
++  }
++  return texts;
++}
++
++// Accept only the text list in an OpenSearch response. Ignore navigation,
++// answer cards, images, metadata and alternate search destinations.
++std::vector<std::string> SuggestionTexts(const std::string& query,
++                                         const network::SimpleURLLoader* loader,
++                                         std::optional<std::string> body) {
++  // Use the same response encoding and anti-XSSI handling as the omnibox.
++  auto response = SearchSuggestionParser::DeserializeJsonData(
++      SearchSuggestionParser::ExtractJsonData(loader, std::move(body)));
++  if (!response || response->size() < 2 || (*response)[0] != query ||
++      !(*response)[1].is_list()) {
++    return {};
++  }
++  std::vector<std::string> texts;
++  for (const auto& value : (*response)[1].GetList()) {
++    if (const auto* text = value.GetIfString();
++        text && !text->empty() && text->size() <= 256 &&
++        text->find_first_of("\r\n\t") == std::string::npos) {
++      texts.push_back(*text);
++      if (texts.size() == 5) {
++        break;
++      }
++    }
++  }
++  return texts;
++}
++
++constexpr auto kTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("afterglow_private_suggestions", R"(
++      semantics {
++        sender: "Afterglow Incognito command bar"
++        description: "Offers text completions from the default search provider."
++        trigger: "After enabling suggestions in this Incognito window, the user "
++                 "types a search prefix and pauses."
++        data: "The typed prefix and the configured search template parameters."
++        destination: OTHER
++        destination_other: "The selected default search provider"
++      }
++      policy {
++        cookies_allowed: NO
++        setting: "Off by default. Enabled in Settings, Profiles for this "
++                 "Incognito window only."
++        chrome_policy {
++          SearchSuggestEnabled { SearchSuggestEnabled: false }
++        }
++      })");
++
++}  // namespace
++
++void WebUIBrowserPageHandler::GetPrivateSuggestions(
++    const std::string& query,
++    GetPrivateSuggestionsCallback callback) {
++  private_suggest_request_.reset();
++  auto* browser = GetBrowser();
++  auto* profile = browser ? browser->GetProfile() : nullptr;
++  if (!profile || !profile->IsIncognitoProfile() ||
++      !profile->GetPrefs()->GetBoolean(prefs::kSearchSuggestEnabled) ||
++      query.size() < 2 || query.size() > 240 ||
++      query.find_first_of(":/\\@.?#=\r\n\t") != std::string::npos) {
++    std::move(callback).Run({});
++    return;
++  }
++
++  auto* service = TemplateURLServiceFactory::GetForProfile(profile);
++  const auto* engine = service ? service->GetDefaultSearchProvider() : nullptr;
++  auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++      std::move(callback), std::vector<std::string>());
++  if (!engine || private_suggest_provider_.empty() ||
++      private_suggest_provider_ != engine->suggestions_url() ||
++      !engine->suggestions_url_post_params().empty()) {
++    private_suggest_provider_.clear();
++    auto* model = OnDeviceModelUpdateListener::GetInstance();
++    if (model && engine && search::DefaultSearchProviderIsGoogle(service) &&
++        OmniboxFieldTrial::IsOnDeviceHeadSuggestEnabledForIncognito() &&
++        !model->head_model_filename().empty()) {
++      base::ThreadPool::PostTaskAndReplyWithResult(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++          base::BindOnce(&DeviceSuggestions, model->head_model_filename(),
++                         query),
++          std::move(reply));
++    }
++    return;
++  }
++
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = GURL(engine->suggestions_url_ref().ReplaceSearchTerms(
++      TemplateURLRef::SearchTermsArgs(base::UTF8ToUTF16(query)),
++      service->search_terms_data()));
++  if (!request->url.is_valid() || !request->url.SchemeIs("https") ||
++      request->url.has_username() || request->url.has_password()) {
++    return;
++  }
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  private_suggest_request_ =
++      network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
++  private_suggest_request_->SetTimeoutDuration(base::Seconds(3));
++  private_suggest_request_->DownloadToString(
++      profile->GetDefaultStoragePartition()
++          ->GetURLLoaderFactoryForBrowserProcess()
++          .get(),
++      // The loader owns the callback and cancels it on destruction.
++      base::BindOnce(&SuggestionTexts, query,
++                     base::Unretained(private_suggest_request_.get()))
++          .Then(std::move(reply)),
++      64 * 1024);
++}
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc
+index 4840e84f61d9d034b5e41b6fe602415f1aa3ee49..12fe5b8e8f5c256ddfa82b9b875055f9af8ab915 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc
+@@ -4,14 +4,89 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h"
+ 
++#include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "chrome/common/chrome_render_frame.mojom.h"
++#include "chrome/common/webui_url_constants.h"
++#include "content/public/browser/context_menu_params.h"
++#include "content/public/browser/invalidate_type.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+ #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
++#include "ui/display/screen.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_delegate.h"
++#include "url/url_constants.h"
++
++// An independent, standard framed window. Its initial empty document shares
++// the shell's origin and can use the existing workspace and Mojo controller.
++// No new browser, tab strip, guest contents or profile is created.
++class WebUIBrowserWebContentsDelegate::SettingsWindow
++    : public content::WebContentsDelegate {
++ public:
++  SettingsWindow(std::unique_ptr<content::WebContents> contents,
++                 const gfx::Rect& browser_bounds) {
++    auto view = std::make_unique<views::WebView>(contents->GetBrowserContext());
++    auto* page = contents.get();
++    view->SetOwnedWebContents(std::move(contents));
++    page->SetDelegate(this);
++    delegate_.SetTitle(u"Settings");
++    delegate_.SetCanResize(false);
++    delegate_.SetCanMinimize(false);
++    delegate_.SetCanMaximize(false);
++    delegate_.SetCanFullscreen(false);
++    delegate_.SetInitiallyFocusedView(view.get());
++    // A client-owned Widget outlives a click on the native close button.
++    // Release the document on close so the opener sees window.closed.
++    delegate_.RegisterWindowClosingCallback(
++        base::BindOnce(&views::WebView::SetWebContents,
++                       base::Unretained(view.get()), nullptr));
++    delegate_.SetContentsView(std::move(view));
++
++    views::Widget::InitParams params(
++        views::Widget::InitParams::CLIENT_OWNS_WIDGET);
++    params.name = "AfterglowSettings";
++    params.delegate = &delegate_;
++    params.bounds = gfx::Rect(684, 650);
++    params.bounds.Offset(browser_bounds.CenterPoint() -
++                         params.bounds.CenterPoint());
++    params.bounds.AdjustToFit(
++        display::Screen::Get()->GetDisplayMatching(browser_bounds).work_area());
++    widget_.Init(std::move(params));
++#if BUILDFLAG(IS_MAC)
++    ConfigureSettingsWindow(&widget_);
++#endif
++    widget_.Show();
++  }
++
++  views::Widget* active_widget() {
++    return !widget_.IsClosed() && widget_.IsActive() ? &widget_ : nullptr;
++  }
++
++  void ActivateContents(content::WebContents*) override {
++    if (!widget_.IsClosed()) {
++      widget_.Activate();
++    }
++  }
++
++  void CloseContents(content::WebContents*) override { widget_.Close(); }
++
++  void NavigationStateChanged(content::WebContents* source,
++                              content::InvalidateTypes changed) override {
++    if ((changed & content::INVALIDATE_TYPE_TITLE) &&
++        !source->GetTitle().empty()) {
++      delegate_.SetTitle(source->GetTitle());
++    }
++  }
++
++ private:
++  views::WidgetDelegate delegate_;
++  views::Widget widget_;
++};
+ 
+ WebUIBrowserWebContentsDelegate::WebUIBrowserWebContentsDelegate(
+     WebUIBrowserWindow* window)
+@@ -19,6 +94,55 @@ WebUIBrowserWebContentsDelegate::WebUIBrowserWebContentsDelegate(
+ 
+ WebUIBrowserWebContentsDelegate::~WebUIBrowserWebContentsDelegate() = default;
+ 
++views::Widget* WebUIBrowserWebContentsDelegate::GetActiveSettingsWidget()
++    const {
++  return settings_ ? settings_->active_widget() : nullptr;
++}
++
++void WebUIBrowserWebContentsDelegate::PrimaryPageChanged(content::Page&) {
++  settings_.reset();
++}
++
++void WebUIBrowserWebContentsDelegate::WebContentsDestroyed() {
++  settings_.reset();
++}
++
++bool WebUIBrowserWebContentsDelegate::HandleContextMenu(
++    content::RenderFrameHost& render_frame_host,
++    const content::ContextMenuParams& params) {
++  // Workspace controls provide their own menus. Don't fall back to a web
++  // page menu on the empty canvas or window frame.
++  return &render_frame_host == web_contents()->GetPrimaryMainFrame() &&
++         !params.is_editable && params.selection_text.empty() &&
++         params.link_url.is_empty();
++}
++
++content::WebContents* WebUIBrowserWebContentsDelegate::AddNewContents(
++    content::WebContents* source,
++    std::unique_ptr<content::WebContents> new_contents,
++    const GURL& target_url,
++    WindowOpenDisposition disposition,
++    const blink::mojom::WindowFeatures&,
++    bool,
++    bool* was_blocked) {
++  // Guest tabs have their own delegate. Only accept a blank popup from the
++  // browser's own top-level document and never host an arbitrary destination.
++  if (source != web_contents() ||
++      source->GetLastCommittedURL() != GURL(chrome::kChromeUIWebuiBrowserURL) ||
++      disposition != WindowOpenDisposition::kNewPopup ||
++      (!target_url.is_empty() && target_url != GURL(url::kAboutBlankURL)) ||
++      new_contents->GetOpener() != source->GetPrimaryMainFrame()) {
++    if (was_blocked) {
++      *was_blocked = true;
++    }
++    return nullptr;
++  }
++  auto* page = new_contents.get();
++  settings_ = std::make_unique<SettingsWindow>(std::move(new_contents),
++                                               window_->GetBounds());
++  return page;
++}
++
+ void WebUIBrowserWebContentsDelegate::SetUIWebContents(
+     content::WebContents* ui_web_contents) {
+   CHECK(!web_contents());
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
+index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38296f4f58 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
++++ b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
+ #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
+ 
++#include <memory>
+ #include <vector>
+ 
+ #include "base/memory/raw_ptr.h"
+@@ -13,6 +14,10 @@
+ #include "content/public/browser/web_contents_observer.h"
+ #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
+ 
++namespace views {
++class Widget;
++}
++
+ class WebUIBrowserWindow;
+ 
+ // The delegate for the WebContents managing the UI in WebUI-based browser.
+@@ -34,9 +39,29 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
+   void RemoveObserver(Observer* observer);
+ 
+   WebUIBrowserWindow* window() { return window_; }
++  views::Widget* GetActiveSettingsWidget() const;
+ 
+  private:
++  class SettingsWindow;
++#if BUILDFLAG(IS_MAC)
++  static void ConfigureSettingsWindow(views::Widget* widget);
++#endif
++
++  // WebContentsObserver implementation.
++  void PrimaryPageChanged(content::Page& page) override;
++  void WebContentsDestroyed() override;
++
+   // WebContentsDelegate implementation.
++  bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
++                         const content::ContextMenuParams& params) override;
++  content::WebContents* AddNewContents(
++      content::WebContents* source,
++      std::unique_ptr<content::WebContents> new_contents,
++      const GURL& target_url,
++      WindowOpenDisposition disposition,
++      const blink::mojom::WindowFeatures& window_features,
++      bool user_gesture,
++      bool* was_blocked) override;
+   void DraggableRegionsChanged(
+       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
+       content::WebContents* contents) override;
+@@ -58,6 +83,7 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
+ 
+   raw_ptr<WebUIBrowserWindow> window_;
+   base::ObserverList<Observer> observers_;
++  std::unique_ptr<SettingsWindow> settings_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
+diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e859169116345fc0
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
+@@ -0,0 +1,544 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <algorithm>
++#include <optional>
++#include <utility>
++
++#include "base/base64.h"
++#include "base/containers/flat_set.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/uuid.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/sessions/session_restore.h"
++#include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/sessions/session_service_factory.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "chrome/browser/ui/webui_browser/workspace_service.h"
++#include "chrome/browser/ui/webui_browser/workspace_session.h"
++#include "chrome/common/pref_names.h"
++#include "components/browser_apis/tab_strip/types/node_id.h"
++#include "components/prefs/pref_service.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/version_info/version_info.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "ui/base/webui/web_ui_util.h"
++
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/webui_browser/workspace_material_mac.h"
++#include "device/fido/mac/icloud_keychain.h"
++#include "ui/native_theme/os_settings_provider.h"
++#endif
++
++namespace {
++
++using webui_browser::mojom::BrowserPreference;
++using webui_browser::mojom::BrowserPreferences;
++using webui_browser::mojom::SpaceDesignPtr;
++using webui_browser::mojom::SpacePackagePtr;
++using webui_browser::mojom::WorkspaceDestination;
++
++bool Editable(PrefService* service, const char* name) {
++  const auto* pref = service ? service->FindPreference(name) : nullptr;
++  return pref && pref->IsUserModifiable();
++}
++
++// A private window never mutates the profile preference. Only an HTTPS GET
++// provider can receive private prefixes, after a separate window-local opt-in.
++std::string PrivateSuggestProvider(Profile* profile) {
++  if (!profile->IsIncognitoProfile() ||
++      !profile->GetPrefs()->GetBoolean(prefs::kSearchSuggestEnabled)) {
++    return {};
++  }
++  auto* service = TemplateURLServiceFactory::GetForProfile(profile);
++  const auto* engine = service ? service->GetDefaultSearchProvider() : nullptr;
++  if (!engine || !engine->suggestions_url_post_params().empty()) {
++    return {};
++  }
++  const auto& ref = engine->suggestions_url_ref();
++  const auto& data = service->search_terms_data();
++  if (!ref.SupportsReplacement(data)) {
++    return {};
++  }
++  const GURL url(
++      ref.ReplaceSearchTerms(TemplateURLRef::SearchTermsArgs(u""), data));
++  if (!url.is_valid() || !url.SchemeIs("https") || url.has_username() ||
++      url.has_password()) {
++    return {};
++  }
++  return engine->suggestions_url();
++}
++
++std::vector<ProfileAttributesEntry*> AvailableProfiles() {
++  auto* manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return {};
++  }
++  auto entries =
++      manager->GetProfileAttributesStorage()
++          .GetAllProfilesAttributesSortedByLocalProfileNameWithCheck();
++  std::erase_if(entries, [](ProfileAttributesEntry* entry) {
++    return entry->IsOmitted() || entry->IsSigninRequired();
++  });
++  return entries;
++}
++
++bool ValidDesign(const webui_browser::mojom::SpaceDesign& design) {
++  return !design.name.empty() && design.name.size() <= 256 &&
++         design.icon.size() <= 128 && design.intensity <= 100 &&
++         design.noise <= 100 && design.texture <= 2 &&
++         (design.appearance == "auto" || design.appearance == "light" ||
++          design.appearance == "dark") &&
++         !design.colors.empty() && design.colors.size() <= 3 &&
++         std::ranges::all_of(design.colors,
++                             [](const std::string& color) {
++                               return color.size() == 7 && color[0] == '#' &&
++                                      std::ranges::all_of(
++                                          color.substr(1), [](char c) {
++                                            return base::IsHexDigit(c);
++                                          });
++                             }) &&
++         (design.positions.empty() ||
++          design.positions.size() == design.colors.size()) &&
++         std::ranges::all_of(design.positions, [](const auto& point) {
++           return point->x >= 0 && point->x <= 100 && point->y >= 0 &&
++                  point->y <= 100;
++         });
++}
++
++base::flat_set<std::string> OpenWorkspaceIds(
++    Profile* profile,
++    std::optional<std::string>* most_recent = nullptr) {
++  base::flat_set<std::string> ids;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* browser) {
++        if (browser->GetProfile() == profile && !browser->IsDeleteScheduled()) {
++          auto* window = WebUIBrowserWindow::FromBrowser(browser);
++          if (window && window->workspace_id()) {
++            ids.insert(*window->workspace_id());
++            if (most_recent && !*most_recent) {
++              *most_recent = window->workspace_id();
++            }
++          }
++        }
++        return true;
++      });
++  return ids;
++}
++
++using OpenCallback = base::OnceCallback<void(bool)>;
++
++void OpenInWorkspace(base::FilePath path,
++                     SpaceDesignPtr design,
++                     SpacePackagePtr transfer,
++                     bool downloads,
++                     OpenCallback reply,
++                     BrowserWindowInterface* browser) {
++  if (!browser || browser->GetProfile()->GetPath() != path ||
++      browser->GetProfile()->IsOffTheRecord()) {
++    std::move(reply).Run(false);
++    return;
++  }
++
++  // Switch back to the most recent workspace. Only the primary workspace
++  // saves a new Space, and a Little window is never a destination.
++  WebUIBrowserWindow* window = nullptr;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* candidate) {
++        if (candidate->GetProfile() == browser->GetProfile() &&
++            !candidate->IsDeleteScheduled() &&
++            candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
++          auto* other = WebUIBrowserWindow::FromBrowser(candidate);
++          if (other && !other->little_parent() &&
++              (!design || other->is_primary_workspace())) {
++            window = other;
++            return false;
++          }
++        }
++        return true;
++      });
++  if (!window) {
++    // A newly launched profile can still be waiting for its first WebUI.
++    window = WebUIBrowserWindow::FromBrowser(browser);
++  }
++  if (!window || window->little_parent()) {
++    std::move(reply).Run(false);
++    return;
++  }
++  window->Show();
++  if (downloads) {
++    // The other profile renders its own Library. Neither names nor paths
++    // cross the profile boundary.
++    window->WhenWorkspaceReady(base::BindOnce(
++        [](OpenCallback reply, WebUIBrowserUI* ui) {
++          if (!ui || !ui->page()) {
++            std::move(reply).Run(false);
++            return;
++          }
++          ui->page()->ShowProfileDownloads(std::move(reply));
++        },
++        std::move(reply)));
++    return;
++  }
++  if (!design) {
++    std::move(reply).Run(true);
++    return;
++  }
++  window->WhenWorkspaceReady(base::BindOnce(
++      [](SpaceDesignPtr design, SpacePackagePtr transfer, OpenCallback reply,
++         WebUIBrowserUI* ui) {
++        if (!ui || !ui->page() || !ui->browser_window() ||
++            !ui->browser_window()->is_primary_workspace()) {
++          std::move(reply).Run(false);
++          return;
++        }
++        if (transfer) {
++          ui->page()->ReceiveProfileSpace(
++              std::move(design), std::move(transfer), std::move(reply));
++        } else {
++          ui->page()->CreateProfileSpace(std::move(design), std::move(reply));
++        }
++      },
++      std::move(design), std::move(transfer), std::move(reply)));
++}
++
++}  // namespace
++
++std::optional<std::string> afterglow::WorkspaceWindowId(
++    BrowserWindowInterface* browser) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  return window ? window->workspace_id() : std::nullopt;
++}
++
++void afterglow::RestoreWorkspaceWindowId(BrowserWindowInterface* browser,
++                                         const std::string& id) {
++  if (!browser || browser->GetProfile()->IsOffTheRecord() ||
++      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      (!id.empty() && !base::Uuid::ParseLowercase(id).is_valid()) ||
++      OpenWorkspaceIds(browser->GetProfile()).contains(id)) {
++    return;
++  }
++  if (auto* window = WebUIBrowserWindow::FromBrowser(browser);
++      window && !window->workspace_id() && !window->little_parent()) {
++    window->SetWorkspaceId(id);
++#if BUILDFLAG(IS_MAC)
++    webui_browser::RestoreWindowMaterial(window, id);
++#endif
++  }
++}
++
++#if BUILDFLAG(IS_MAC)
++std::string webui_browser::InitialMaterialId(BrowserWindowInterface* browser) {
++  if (browser->GetProfile()->IsOffTheRecord() ||
++      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      browser->CreatedBySessionRestore()) {
++    return {};
++  }
++  std::optional<std::string> source;
++  const auto open = OpenWorkspaceIds(browser->GetProfile(), &source);
++  return open.contains("") && source ? *source : std::string();
++}
++#endif
++
++void WebUIBrowserPageHandler::GetBrowserPreferences(
++    GetBrowserPreferencesCallback callback) {
++  auto state = BrowserPreferences::New();
++  state->version = version_info::GetVersionNumber();
++  auto* browser = GetBrowser();
++  if (auto* profile = browser ? browser->GetProfile() : nullptr) {
++    if (!profile->IsOffTheRecord()) {
++      for (auto* entry : AvailableProfiles()) {
++        bool current = entry->GetPath() == profile->GetPath();
++        auto name = base::UTF16ToUTF8(entry->GetLocalProfileName());
++        if (current) {
++          state->profile = name;
++        }
++        state->profiles.push_back(WorkspaceDestination::New(
++            entry->GetPath().BaseName().AsUTF8Unsafe(), name, current));
++      }
++      auto* prefs = profile->GetPrefs();
++      state->search_suggestions =
++          prefs->GetBoolean(prefs::kSearchSuggestEnabled);
++      state->can_change_suggestions =
++          Editable(prefs, prefs::kSearchSuggestEnabled);
++    } else {
++      const auto provider = PrivateSuggestProvider(profile);
++      if (private_suggest_provider_ != provider) {
++        private_suggest_provider_.clear();
++        private_suggest_request_.reset();
++      }
++      state->can_change_suggestions = !provider.empty();
++      state->search_suggestions = !private_suggest_provider_.empty();
++    }
++    auto* service = TemplateURLServiceFactory::GetForProfile(profile);
++    if (const auto* engine =
++            service ? service->GetDefaultSearchProvider() : nullptr) {
++      state->search_engine = base::UTF16ToUTF8(engine->short_name());
++    }
++#if BUILDFLAG(IS_MAC)
++    state->apple_passkeys = device::fido::icloud_keychain::IsSupported();
++    if (state->apple_passkeys) {
++      state->apple_passkey_suggestions =
++          device::fido::icloud_keychain::HasPermission();
++    }
++    if (auto* local = g_browser_process->local_state()) {
++      state->confirm_quit = local->GetBoolean(prefs::kConfirmToQuitEnabled);
++      state->can_change_quit = Editable(local, prefs::kConfirmToQuitEnabled);
++    }
++#endif
++  }
++  std::move(callback).Run(std::move(state));
++}
++
++void WebUIBrowserPageHandler::GetWorkspaceWindow(
++    GetWorkspaceWindowCallback callback) {
++  auto* window = GetBrowserWindow();
++  auto* browser = window ? window->browser() : nullptr;
++  const bool little = window && window->little_parent();
++  std::optional<bool> system_dark;
++#if BUILDFLAG(IS_MAC)
++  system_dark = webui_browser::SystemUsesDarkAppearance();
++  appearance_changed_ =
++      ui::OsSettingsProvider::RegisterOsSettingsChangedCallback(
++          base::BindRepeating(
++              [](base::WeakPtr<WebUIBrowserUI> ui, bool) {
++                if (ui && ui->page()) {
++                  ui->page()->SystemAppearanceChanged(
++                      webui_browser::SystemUsesDarkAppearance());
++                }
++              },
++              controller_));
++#endif
++  if (!browser || little || browser->GetProfile()->IsOffTheRecord() ||
++      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    std::move(callback).Run(little, std::nullopt, std::nullopt, system_dark);
++    return;
++  }
++  std::optional<std::string> source;
++  if (!window->workspace_id()) {
++    // Reserve the primary snapshot on the UI thread, before any renderer
++    // starts its asynchronous tab recovery. A restored child already has an ID.
++    const bool primary =
++        !OpenWorkspaceIds(browser->GetProfile(), &source).contains("");
++    if (primary) {
++      source.reset();
++    }
++    window->SetWorkspaceId(
++        primary ? "" : base::Uuid::GenerateRandomV4().AsLowercaseString());
++  }
++  if (auto* sessions =
++          SessionServiceFactory::GetForProfile(browser->GetProfile())) {
++    sessions->AddWindowExtraData(browser->GetSessionID(),
++                                 afterglow::kWorkspaceWindow,
++                                 *window->workspace_id());
++  }
++  workspace_source_ = source;
++  std::move(callback).Run(false, window->workspace_id(), source, system_dark);
++}
++
++void WebUIBrowserPageHandler::WorkspaceReady() {
++  auto* window = GetBrowserWindow();
++  if (!window) {
++    return;
++  }
++  auto* browser = window->browser();
++  auto* profile = browser->GetProfile();
++  const bool primary =
++      window->workspace_id() && window->workspace_id()->empty();
++  const bool first_load = !window->is_primary_workspace();
++  window->OnWorkspaceReady(primary);
++  if (!primary || !first_load ||
++      profile->IsOffTheRecord() || browser->CreatedBySessionRestore() ||
++      SessionRestore::IsRestoring(profile) ||
++      browser_shutdown::IsTryingToQuit()) {
++    return;
++  }
++
++  // The database supplies the allowlist. The renderer signals readiness
++  // without choosing which native identities to assign.
++  auto* service = afterglow::WorkspaceService::Get(profile);
++  if (!service) {
++    return;
++  }
++  auto other_windows = service->TakeRestorableWindows();
++  auto open = OpenWorkspaceIds(profile);
++  size_t opened = 0;
++  for (const auto& id : other_windows) {
++    if (opened >= 32 || profile->ShutdownStarted()) {
++      break;
++    }
++    if (!base::Uuid::ParseLowercase(id).is_valid() || !open.insert(id).second) {
++      continue;
++    }
++    auto* child = chrome::OpenEmptyWindow(
++        profile, /*should_trigger_session_restore=*/false);
++    if (!child) {
++      break;
++    }
++    if (auto* target = WebUIBrowserWindow::FromBrowser(child)) {
++      target->SetWorkspaceId(id);
++#if BUILDFLAG(IS_MAC)
++      webui_browser::RestoreWindowMaterial(target, id);
++#endif
++      ++opened;
++    }
++  }
++}
++
++void WebUIBrowserPageHandler::OpenWorkspaceProfile(
++    const std::string& id,
++    SpaceDesignPtr design,
++    SpacePackagePtr transfer,
++    OpenWorkspaceProfileCallback callback) {
++  SwitchToWorkspaceProfile(id, std::move(design), std::move(transfer),
++                           /*downloads=*/false, std::move(callback));
++}
++
++void WebUIBrowserPageHandler::OpenProfileDownloads(
++    const std::string& id,
++    OpenProfileDownloadsCallback callback) {
++  SwitchToWorkspaceProfile(id, nullptr, nullptr, /*downloads=*/true,
++                           std::move(callback));
++}
++
++void WebUIBrowserPageHandler::SwitchToWorkspaceProfile(
++    const std::string& id,
++    SpaceDesignPtr design,
++    SpacePackagePtr transfer,
++    bool downloads,
++    OpenWorkspaceProfileCallback callback) {
++  if (transfer) {
++    // Never copy a session or replay a local file, a special scheme or a
++    // credential-bearing URL into another profile.
++    if (!design || transfer->links.size() > 5000 ||
++        transfer->folders.size() > 1000 ||
++        !std::ranges::all_of(transfer->links, [](const auto& item) {
++          GURL url(item->url);
++          return url.is_valid() && url.SchemeIsHTTPOrHTTPS() &&
++                 !url.has_username() && !url.has_password();
++        })) {
++      std::move(callback).Run(false);
++      return;
++    }
++  }
++  auto* browser = GetBrowser();
++  if (!browser || browser->GetProfile()->IsOffTheRecord() ||
++      (design && !ValidDesign(*design))) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Resolve against the live list again. Never interpret an ID from WebUI as
++  // a filesystem path, or switch into an omitted or locked profile.
++  for (auto* entry : AvailableProfiles()) {
++    const auto path = entry->GetPath();
++    if (path != browser->GetProfile()->GetPath() &&
++        path.BaseName().AsUTF8Unsafe() == id) {
++      profiles::SwitchToProfile(
++          path, /*always_create=*/false,
++          base::BindOnce(&OpenInWorkspace, path, std::move(design),
++                         std::move(transfer), downloads,
++                         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++                             std::move(callback), false)));
++      return;
++    }
++  }
++  std::move(callback).Run(false);
++}
++
++void WebUIBrowserPageHandler::SetBrowserPreference(
++    BrowserPreference name,
++    bool enabled,
++    SetBrowserPreferenceCallback callback) {
++  auto* browser = GetBrowser();
++  auto* profile = browser ? browser->GetProfile() : nullptr;
++  if (profile) {
++    switch (name) {
++      case BrowserPreference::kSearchSuggestions:
++        if (profile->IsOffTheRecord()) {
++          private_suggest_request_.reset();
++          private_suggest_provider_ =
++              enabled ? PrivateSuggestProvider(profile) : std::string();
++        } else if (Editable(profile->GetPrefs(),
++                            prefs::kSearchSuggestEnabled)) {
++          profile->GetPrefs()->SetBoolean(prefs::kSearchSuggestEnabled,
++                                          enabled);
++        }
++        break;
++      case BrowserPreference::kConfirmQuit:
++#if BUILDFLAG(IS_MAC)
++        if (auto* local = g_browser_process->local_state();
++            Editable(local, prefs::kConfirmToQuitEnabled)) {
++          local->SetBoolean(prefs::kConfirmToQuitEnabled, enabled);
++        }
++#endif
++        break;
++    }
++  }
++  GetBrowserPreferences(std::move(callback));
++}
++
++void WebUIBrowserPageHandler::GetTabPreview(const tabs_api::NodeId& id,
++                                            GetTabPreviewCallback callback) {
++  auto* browser = GetBrowser();
++  auto handle = id.ToTabHandle();
++  auto* tab = handle ? handle->Get() : nullptr;
++  auto* contents = tab ? tab->GetContents() : nullptr;
++  if (!browser || !contents || browser->GetProfile()->IsOffTheRecord() ||
++      !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
++      browser->GetTabStripModel()->GetIndexOfWebContents(contents) ==
++          TabStripModel::kNoTab) {
++    std::move(callback).Run({});
++    return;
++  }
++
++  // Ask only while the switcher is visible. Never wake a discarded tab,
++  // persist image bytes or snapshot a different window's contents.
++  auto* view = contents->GetRenderWidgetHostView();
++  if (!view || contents->GetVisibility() != content::Visibility::VISIBLE) {
++    auto* helper = ThumbnailTabHelper::From(tab);
++    auto bytes = helper ? helper->thumbnail()->data() : nullptr;
++    std::move(callback).Run(bytes && !bytes->data.empty()
++                                ? "data:image/jpeg;base64," +
++                                      base::Base64Encode(bytes->data)
++                                : std::string());
++    return;
++  }
++  auto size = view->GetViewBounds().size();
++  if (size.IsEmpty()) {
++    std::move(callback).Run({});
++    return;
++  }
++  const auto scale = 320.0f / std::max(size.width(), size.height());
++  view->CopyFromSurface(
++      gfx::Rect(), gfx::ScaleToCeiledSize(size, scale), base::Milliseconds(200),
++      base::BindOnce(
++          [](GetTabPreviewCallback reply,
++             const content::CopyFromSurfaceResult& result) {
++            std::move(reply).Run(result && !result->bitmap.drawsNothing()
++                                     ? webui::GetBitmapDataUrl(result->bitmap)
++                                     : std::string());
++          },
++          std::move(callback)));
++}

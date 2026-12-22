@@ -1,0 +1,558 @@
+.settings-window body {
+  margin: 0;
+  color: var(--panel-ink);
+  background: light-dark(#f7f7f8, #242426);
+}
+.settings-window body::before,
+.settings-window body::after {
+  content: none;
+}
+.preferences {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+}
+.preferences nav {
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 1px;
+  padding: 1px 10px 3px;
+  color: light-dark(#555558, #b4b4ba);
+}
+.preferences nav button[role='tab'] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 56px;
+  width: auto;
+  flex: none;
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 9px;
+  transition:
+    color 105ms ease-out,
+    background-color 95ms;
+}
+.preferences nav .tool-symbol {
+  font-size: 20px;
+}
+.preferences nav button:active :is(svg, .tool-symbol) {
+  transform: scale(0.94);
+}
+.preferences .options {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 26px clamp(12px, 6vw, 64px) 32px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.preferences .options[data-pane='Shortcuts'] {
+  padding: 20px 26px;
+}
+.preferences .options[data-pane='Profiles'] {
+  padding: 24px clamp(16px, 5vw, 46px);
+}
+.preferences:has(.routes) {
+  padding: 16px;
+}
+.preferences button:focus-visible,
+.preferences select:focus-visible {
+  outline: 2px solid #378bf3;
+  outline-offset: -2px;
+}
+.preferences nav button:focus:not(:focus-visible) {
+  outline: none;
+}
+.preferences [role='switch']:disabled {
+  opacity: 0.46;
+}
+.preferences .option-group > label {
+  gap: 9px;
+}
+.preferences .option-group > button:has(.preference-icon) {
+  justify-content: flex-start;
+  gap: 9px;
+}
+.preferences .option-group > button:has(.preference-icon) > svg:last-child,
+.preferences .trailing {
+  margin-inline-start: auto;
+  color: var(--secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.preference-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4.5px;
+  color: white;
+  background: linear-gradient(white -225%, transparent 85%), var(--color);
+  box-shadow:
+    0 0 0 0.5px #0001,
+    inset 0 0.5px #fff4;
+}
+.profile-heading {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.profile-heading h3 {
+  font-size: 14px;
+  margin: 0;
+}
+.preferences .profile-back {
+  width: auto;
+  min-height: 28px;
+  justify-content: flex-start;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-self: start;
+  color: light-dark(#086ac6, #71b6ff);
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+.profile-back:hover {
+  background: light-dark(#0000000a, #ffffff12);
+}
+.profile-layout {
+  display: grid;
+  grid-template-columns: minmax(148px, 0.58fr) minmax(0, 1fr);
+  gap: 26px;
+}
+.profile-layout h3 {
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 0 0 9px 4px;
+  overflow-wrap: anywhere;
+}
+.profile-layout p {
+  color: var(--secondary);
+  font-size: 12px;
+  margin: 12px 4px;
+}
+.preferences .profile-spaces > button {
+  gap: 8px;
+  justify-content: flex-start;
+}
+.preferences .profile-spaces .title {
+  text-align: left;
+  flex: 1;
+}
+.profile-spaces > button[aria-current='true'] {
+  color: light-dark(#0964c8, #8bc2fe);
+  font-weight: 580;
+}
+.profile-spaces .space-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--swatch);
+  flex: none;
+}
+.profile-spaces .space-mark:not(:empty) {
+  background: none;
+}
+@media (max-width: 565px) {
+  .profile-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+.preferences label,
+.preferences button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.preferences select {
+  background-color: var(--soft);
+  padding: 4px;
+  border-radius: 6px;
+}
+
+.preferences .icon {
+  width: 28px;
+  min-height: 28px;
+  padding: 4px;
+}
+
+.preferences nav button[aria-selected='true'] {
+  background: light-dark(#0000000d, #00000030);
+  color: light-dark(#0669d6, #479dff);
+  box-shadow: inset 0 0 0 0.75px light-dark(#0000000a, #ffffff14);
+}
+
+.option-group {
+  border-radius: 7px;
+  padding: 0 4px;
+  background: light-dark(#fbfbfb, rgb(255 255 255 / 4.8%));
+  box-shadow: 0 0 0 0.7px var(--outline);
+}
+
+.option-group + .option-group {
+  margin-top: 14px;
+}
+
+.option-group > * + * {
+  position: relative;
+}
+.option-group > * + *::before {
+  position: absolute;
+  content: '';
+  top: 0;
+  inset-inline: 7px;
+  height: 0.5px;
+  background: var(--outline);
+  pointer-events: none;
+}
+
+.preferences [role='switch'] {
+  appearance: none;
+  width: 36px;
+  height: 16px;
+  flex: none;
+  border-radius: 10px;
+  padding: 1.5px;
+  margin: 0 0 0 auto;
+  background: light-dark(#cdcdcf, #616164);
+  transition: background-color 140ms;
+}
+
+.preferences [role='switch']:checked {
+  background: #007aff;
+}
+
+.preferences [role='switch']:focus-visible {
+  outline: 3px solid rgb(0 122 255 / 40%);
+  outline-offset: 1px;
+}
+
+.preferences [role='switch']::before {
+  content: '';
+  display: block;
+  width: 21px;
+  height: 13px;
+  background: white;
+  border-radius: 9px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
+  transition: transform 155ms cubic-bezier(0.2, 0.85, 0.33, 1.04);
+}
+
+.preferences [role='switch']:checked::before {
+  transform: translateX(12px);
+}
+
+.preferences p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 16px 8px;
+}
+
+.preferences .passkey-access {
+  margin: 0 6px 20px;
+  color: light-dark(#535356, #c6c6cb);
+  text-wrap: pretty;
+}
+
+.little-example {
+  background: linear-gradient(105deg, #f8a2c5, #ffafa0);
+  padding: 36px 24px 0;
+  overflow: hidden;
+}
+
+.little-example div {
+  border-radius: 9px 9px 0 0;
+  background: #eeeef5;
+  color: #383840;
+  text-align: center;
+  font-size: 12px;
+  padding: 9px 8px;
+  box-shadow: 0 3px 15px rgb(0 0 0 / 18%);
+}
+
+.little-example span {
+  float: right;
+  padding-inline: 4px;
+  background: white;
+  border-radius: 4px;
+}
+
+.learn-keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 22px;
+  background: light-dark(white, var(--panel));
+  box-shadow: var(--shadow);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.learn-keys button {
+  width: auto;
+  min-height: 24px;
+  padding: 3px 10px;
+  color: white;
+  background: #007aff;
+}
+
+.learn-keys button:not(:disabled):hover {
+  background: #006aea;
+}
+
+.key-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+  height: clamp(300px, 60vh, 438px);
+  font-size: 13px;
+}
+
+.commands,
+.key-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.commands {
+  background-color: light-dark(white, rgb(255 255 255 / 2%));
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.commands label,
+.commands small {
+  padding: 6px 14px;
+  gap: 8px;
+  border-bottom: 1px solid var(--outline);
+  color: var(--secondary);
+}
+
+.commands input,
+.route input {
+  flex: 1;
+  color: var(--panel-ink);
+}
+
+.commands small {
+  font-weight: 650;
+}
+
+.command-scroll {
+  padding: 10px 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--subtle) transparent;
+}
+
+.command-scroll button {
+  margin: 6px 0;
+  position: relative;
+  gap: 5px;
+}
+
+.command-scroll button + button::before {
+  position: absolute;
+  content: '';
+  inset: -3px 8px auto;
+  height: 1px;
+  background: var(--outline);
+}
+
+.command-scroll button[aria-pressed='true'] {
+  background: light-dark(#eaf1fe, #34435d);
+  color: var(--panel-ink);
+}
+
+.command-scroll kbd {
+  flex: none;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: inherit;
+  min-width: 57px;
+  color: var(--secondary);
+}
+
+.key-detail {
+  overflow-y: auto;
+  align-items: flex-start;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+
+.key-caps {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 15px;
+  align-self: stretch;
+}
+
+.key-caps kbd {
+  color: #0873f3;
+  text-align: center;
+  flex: 0 1 62px;
+  padding: 9px 0;
+  font: 650 25px/1.2 system-ui;
+  background: linear-gradient(#dceaff, #b8d3f9);
+  border-radius: 12px;
+  border: 3px solid #2782f8;
+  box-shadow:
+    inset 0 0 0 1px white,
+    0 4px #0d74fc;
+}
+
+.key-detail hr {
+  align-self: stretch;
+  margin: 12px 0 6px;
+}
+
+.key-detail h3,
+.key-detail p {
+  margin: 0;
+}
+
+.key-detail p {
+  color: var(--secondary);
+  line-height: 1.25;
+}
+
+.shortcut-recorder {
+  width: 100%;
+  padding: 7px;
+  border-radius: 6px;
+  background: var(--soft);
+  font-size: 12px;
+  color: inherit;
+  border: 0;
+}
+
+.key-detail .shortcut-warning {
+  color: light-dark(#bc3327, #ff9e8a);
+}
+
+.shortcut-warning:empty {
+  display: none;
+}
+
+.key-detail button {
+  background: var(--soft);
+  min-height: 26px;
+  width: fit-content;
+  margin-top: auto;
+}
+
+.routes {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  gap: 12px;
+}
+
+.routes > div:first-child,
+.route > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.routes > div:first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.routes > div:first-child button:not(.icon) {
+  background-color: var(--soft);
+  margin-left: auto;
+  width: auto;
+}
+
+.routes > div:nth-child(2) {
+  overflow-y: auto;
+}
+
+.empty-routes {
+  margin: 21px auto;
+  text-align: center;
+  color: var(--secondary);
+  max-width: 40ch;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+.route {
+  padding: 12px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.routes label {
+  justify-content: flex-start;
+  gap: 14px;
+  padding-left: 52px;
+}
+
+.route input {
+  border: 1px solid var(--outline);
+  padding: 6px;
+  border-radius: 7px;
+  user-select: text;
+}
+.preferences .brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px 17px;
+  font-size: 13px;
+}
+.preferences .brand span {
+  opacity: 0.62;
+  overflow-wrap: anywhere;
+}
+.preferences .brand img,
+.preferences .brand button {
+  flex: none;
+}
+.preferences .brand button {
+  margin-left: auto;
+  width: auto;
+  min-height: 26px;
+  background: light-dark(#fff, #ffffff1c);
+  box-shadow: 0 0.5px 2px #0002;
+  padding: 5px 12px;
+}
+.preferences .brand h2 {
+  font-size: 20px;
+  letter-spacing: -0.6px;
+}
+.options > h3 {
+  font-size: 13px;
+  margin: 0 0 8px 6px;
+  font-weight: 640;
+}
+.option-group + h3 {
+  margin-top: 20px;
+}
