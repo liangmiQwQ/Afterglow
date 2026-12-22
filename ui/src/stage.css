@@ -1,0 +1,976 @@
+#stage,
+aside,
+.library {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+}
+
+.window-grip {
+  position: fixed;
+  inset: 0 0 auto var(--inset);
+  height: var(--outer);
+  -webkit-app-region: drag;
+}
+
+#stage {
+  /* AV's divider returns to center slowly at first, then coasts to rest. */
+  --equalize: 210ms
+    linear(
+      0,
+      0.053 8.7%,
+      0.118 16.7%,
+      0.25 25.4%,
+      0.364 33.3%,
+      0.475 41.3%,
+      0.58 49.2%,
+      0.762 59.5%,
+      0.836 67.5%,
+      0.899 76.2%,
+      0.95 84.1%,
+      0.985 92%,
+      1
+    );
+  --resize: 0s;
+  --pane-motion:
+    left var(--resize), top var(--resize), width var(--resize), height var(--resize),
+    transform 180ms var(--curve), opacity 160ms ease;
+  --focus-stroke: color-mix(in srgb, var(--accent) 18%, #292dff);
+  left: var(--inset);
+  /* Slide the page with Library without reflowing it on every swipe sample. */
+  right: calc(var(--outer) + var(--side) - max(0px, var(--inset) - var(--sidebar-inset)));
+  top: var(--outer);
+  bottom: var(--outer);
+  isolation: isolate;
+}
+
+#stage.equalizing {
+  --resize: var(--equalize);
+}
+
+.ready #stage,
+.ready aside {
+  transition:
+    left var(--glide),
+    right var(--glide),
+    transform var(--glide),
+    opacity var(--glide);
+}
+
+#pages,
+#page-chrome {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+cr-tab-webview,
+.pane,
+.canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 100%;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+cr-tab-webview {
+  visibility: hidden;
+  background: var(--panel);
+  pointer-events: auto;
+}
+
+cr-tab-webview.visible {
+  visibility: visible;
+}
+
+/* The native dialog sits above the entire browser window. */
+:root:has(cr-tab-webview.visible.blocked)::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+  background: rgb(0 0 0 / 56.5%);
+}
+
+/* Resize the trailing document once and move it with the divider. */
+#stage.equalizing cr-tab-webview.snap-extent {
+  transition:
+    left var(--resize),
+    top var(--resize);
+}
+
+cr-tab-webview.positioned {
+  transition: var(--pane-motion);
+}
+
+.icon.reload {
+  display: grid;
+  place-items: center;
+}
+
+.icon.reload svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 80ms linear,
+    scale 80ms ease-out;
+}
+
+.icon.reload[data-stop] svg:first-child,
+.icon.reload:not([data-stop]) svg:last-child {
+  opacity: 0;
+  scale: 0.78;
+}
+
+.pane,
+.canvas {
+  box-shadow: var(--shadow);
+}
+
+.canvas {
+  pointer-events: auto;
+  background: var(--canvas);
+}
+
+/* Keep the canvas hidden until we know whether a page will be restored. */
+:root:not(.ready) .canvas {
+  visibility: hidden;
+}
+
+.pane {
+  container: pane / inline-size;
+  transition: var(--pane-motion);
+  overflow: visible;
+  z-index: 2;
+}
+
+.page-bounds {
+  position: absolute;
+  inset: var(--bar, 0px) 0 0;
+  pointer-events: none;
+}
+
+.pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--focus-stroke);
+  transition: opacity 100ms ease-out;
+  opacity: 0;
+}
+
+.pane.focused::after {
+  opacity: 1;
+}
+
+.choosing .pane.focused::after {
+  opacity: 0.16;
+}
+
+.bar,
+.bar > div {
+  display: flex;
+  align-items: center;
+}
+
+.bar {
+  border-radius: var(--radius) var(--radius) 0 0;
+  height: var(--bar);
+  padding: 0 7px;
+  color: light-dark(rgb(0 0 0 / 60%), rgb(255 255 255 / 72%));
+  background: light-dark(
+    color-mix(in srgb, var(--page-color, #ededf0) 35%, #f4f4f6),
+    color-mix(in srgb, var(--page-color, #343439) 50%, #242427)
+  );
+  pointer-events: auto;
+  box-shadow: 0 1px light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%));
+  overflow: hidden;
+}
+
+.bar button {
+  height: 26px;
+  border-radius: 5px;
+}
+
+.standard button:not(:disabled):hover {
+  background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 11%));
+}
+
+.bar button.icon {
+  width: 28px;
+  height: 26px;
+}
+
+.standard .nav {
+  gap: 9px;
+  margin-right: auto;
+}
+
+.standard .site-info {
+  margin-right: 8px;
+}
+
+.standard .close-pane {
+  margin-left: 4px;
+}
+
+.standard button:disabled {
+  opacity: 0.42;
+}
+
+.pane-address {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  max-width: calc(100% - 262px);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pane-address .host {
+  padding: 0 6px;
+}
+
+.pane-address .compact-address {
+  display: none;
+}
+
+.pane-address .icon {
+  position: absolute;
+  right: calc(100% - 4px);
+}
+
+.bar .pane-actions,
+.standard .nav button:last-child,
+.standard .site-info {
+  transition:
+    opacity 120ms,
+    visibility 120ms,
+    background-color 85ms,
+    transform 100ms;
+}
+
+.standard:not(.selected) .nav button:last-child,
+.standard:not(.selected) .site-info {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@container pane (width < 360px) {
+  /* In tight splits prioritize the host and port over a clipped scheme. */
+  .pane-address .compact-address {
+    display: block;
+    font-size: 12px;
+  }
+
+  .pane-address span:has(+ .compact-address) {
+    display: none;
+  }
+
+  .standard .nav button:last-child {
+    display: none;
+  }
+
+  .pane-address {
+    max-width: calc(100% - 206px);
+  }
+}
+
+@container pane (width < 288px) {
+  .standard {
+    padding: 0 3px;
+  }
+
+  .standard .site-info,
+  .pane-address .icon {
+    display: none;
+  }
+
+  .pane-address {
+    max-width: calc(100% - 142px);
+  }
+}
+
+@container pane (width < 195px) {
+  .standard .nav {
+    gap: 0;
+  }
+
+  .standard .nav button:nth-child(2),
+  .standard .pane-actions {
+    display: none;
+  }
+
+  .pane-address {
+    max-width: calc(100% - 70px);
+  }
+}
+
+.bar.dev {
+  padding: 0 5px 0 8px;
+  color: light-dark(#272aff, rgb(255 255 255 / 88%));
+  background:
+    repeating-linear-gradient(
+      45deg,
+      light-dark(rgb(36 36 255 / 1.2%), rgb(255 255 255 / 2.4%)) 0 16px,
+      transparent 16px 32px
+    ),
+    light-dark(#f9f9ff, #4145d3);
+  box-shadow: inset 0 -1px light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 18%));
+}
+
+.dev .host {
+  flex: 1;
+  margin-right: 10px;
+  padding: 0 5px;
+  justify-content: flex-start;
+  font:
+    600 11px/1.25 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+  letter-spacing: -0.1px;
+  opacity: 0.91;
+}
+
+.dev .host span {
+  font: inherit;
+}
+
+.dev :is(.capture, .inspector, .extensions)::before {
+  content: '';
+  width: 1px;
+  height: 20px;
+  margin: 0 8px;
+  background: currentColor;
+  opacity: 0.19;
+}
+
+.dev .capture::before {
+  margin: 0 13px;
+}
+
+@container pane (width < 480px) {
+  .dev .host,
+  .dev > button:first-child,
+  .dev .close-pane,
+  .dev .extension-toolbar {
+    display: none;
+  }
+  .bar.dev {
+    justify-content: space-evenly;
+    padding-inline: 2px;
+  }
+  .dev :is(.capture, .inspector, .extensions)::before {
+    margin-inline: 3px;
+  }
+}
+
+@container pane (width < 264px) {
+  .dev > button[title^='Copy'],
+  .dev .extensions {
+    display: none;
+  }
+}
+
+@container pane (width < 165px) {
+  .dev .inspector,
+  .dev .capture {
+    display: none;
+  }
+}
+
+.devtools-frame {
+  visibility: hidden;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: var(--radius);
+}
+
+.devtools-frame.visible {
+  visibility: visible;
+  transition: var(--pane-motion);
+}
+
+.devtools-frame cr-webview {
+  position: absolute;
+  top: var(--bar);
+  left: 0;
+  right: 0;
+  height: calc(100% - var(--bar));
+  width: 100%;
+  pointer-events: auto;
+}
+
+cr-tab-webview.inspected {
+  z-index: 2;
+  transition: none;
+  border-radius: 0;
+  clip-path: inset(var(--bar) 0 0 0);
+}
+
+.divider,
+.seam,
+.edge {
+  pointer-events: auto;
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.divider {
+  z-index: 3;
+  transition: var(--pane-motion);
+}
+
+.divider.horizontal {
+  left: 0;
+  height: 10px;
+  width: 100%;
+  cursor: row-resize;
+}
+
+.divider::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 12px) 4px;
+  background: light-dark(rgb(0 0 0 / 20%), rgb(255 255 255 / 17%));
+  border-radius: 3px;
+  transition: background-color 100ms;
+}
+
+.divider.horizontal::before {
+  inset: 4px calc(50% - 32px);
+}
+
+.divider:hover::before {
+  background: var(--subtle);
+}
+
+.divider:active::before,
+.divider:focus-visible::before {
+  background: var(--accent);
+}
+
+.sizing *,
+.dragging * {
+  transition: none !important;
+}
+
+/* Cover the embedded surface while a shell control owns the pointer. */
+.sizing #stage::after,
+.dragging #stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.sizing cr-tab-webview,
+.dragging cr-tab-webview,
+.sizing .devtools-frame cr-webview,
+.dragging .devtools-frame cr-webview {
+  pointer-events: none;
+}
+
+.fullscreen aside,
+.fullscreen .edge,
+.fullscreen side-panel,
+.fullscreen .load-meter,
+.fullscreen .little-bar {
+  display: none;
+}
+
+.fullscreen cr-tab-webview,
+.fullscreen .pane {
+  border-radius: 0;
+}
+
+side-panel {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: calc(var(--side) - 10px);
+  overflow: hidden;
+  border-radius: var(--radius);
+}
+
+:root:not(.panel-open) side-panel {
+  display: none;
+}
+
+/* The short pulse changes to a moving highlight on sustained loads. */
+.load-meter {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  translate: -50%;
+  width: 42px;
+  height: 4px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 170ms ease-out,
+    width 220ms var(--curve);
+  color: light-dark(#17171a, #fff);
+  overflow: hidden;
+}
+
+.load-meter.loading {
+  animation:
+    load-pulse 1600ms ease-in-out 2,
+    load-expand 700ms 3200ms var(--curve) forwards;
+}
+
+.load-meter.loading::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translateX(-100%);
+  background: currentColor;
+  animation: load-sweep 1130ms 3200ms linear infinite;
+}
+
+@keyframes load-pulse {
+  0%,
+  100% {
+    opacity: 0;
+    width: 42px;
+  }
+
+  50% {
+    opacity: 0.78;
+    width: 48px;
+  }
+}
+
+@keyframes load-expand {
+  to {
+    opacity: 0.82;
+    width: min(128px, 80%);
+    background: color-mix(in srgb, currentColor 28%, transparent);
+  }
+}
+
+@keyframes load-sweep {
+  68%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .load-meter.loading {
+    opacity: 0.75;
+  }
+}
+
+#page-chrome .destination {
+  height: 24px;
+  padding: 0 9px;
+  gap: 0;
+  --available: calc(100% - var(--tools, 0px) - 20px);
+  max-width: min(400px, var(--available));
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: light-dark(#3b3b46, #bbbbcd);
+  background: light-dark(
+    color-mix(in srgb, var(--focus-stroke) 12%, white),
+    color-mix(in srgb, var(--focus-stroke) 28%, black)
+  );
+  box-shadow:
+    inset 0 0 0 1px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%)),
+    0 2px 10px rgb(0 0 0 / 16%);
+  animation:
+    label-in 150ms ease-out,
+    widen-label 0s 1000ms forwards;
+  transition: opacity 200ms;
+}
+
+#page-chrome .destination[data-leaving] {
+  opacity: 0;
+}
+
+.destination bdi {
+  white-space: nowrap;
+  flex: none;
+  max-width: 52%;
+  overflow: hidden;
+}
+
+.destination svg {
+  margin-right: 6px;
+}
+
+@keyframes widen-label {
+  to {
+    max-width: var(--available);
+  }
+}
+
+.destination span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@keyframes label-in {
+  from {
+    transform: translateY(3px);
+    opacity: 0;
+  }
+}
+
+.backdrop {
+  position: absolute;
+  z-index: 11;
+  inset: 0;
+  pointer-events: auto;
+  border-radius: var(--radius);
+}
+
+cr-tab-webview.dimmed,
+.pane.dimmed,
+.devtools-frame.dimmed {
+  transform: scale(0.985, 0.98);
+  opacity: 0.21;
+}
+
+cr-tab-webview.preview,
+.peek-controls {
+  --margin: max(58px, calc(10% + 1.5px));
+  position: absolute;
+  top: 2px;
+  left: var(--margin);
+  width: calc(100% - 2 * var(--margin) + 10px);
+  height: calc(100% - 4px);
+  z-index: 12;
+  translate: var(--peek-offset, 0 0);
+  scale: var(--peek-scale, 1);
+  animation: peek-open 345ms
+    linear(0, 0.13 4%, 0.36 11%, 0.66 22%, 0.82 29%, 0.92 37%, 0.98 47%, 1.004 60%, 1.004 74%, 1);
+}
+
+#stage:not(.pulling-peek) :is(cr-tab-webview.preview, .peek-controls) {
+  transition:
+    translate 150ms var(--curve),
+    scale 150ms var(--curve);
+}
+
+cr-tab-webview.preview {
+  box-shadow: 0 1px 11px rgb(0 0 0 / 26%);
+}
+
+.peek-controls {
+  z-index: 13;
+  container-name: pane;
+  container-type: inline-size;
+}
+
+.peek-controls .load-meter {
+  top: -9px;
+  height: 3px;
+}
+
+.peek-tools {
+  position: absolute;
+  top: 7.5px;
+  left: calc(100% + 13px);
+  display: grid;
+  grid-template-columns: 34px;
+  gap: 9.5px;
+  color: light-dark(var(--accent), var(--ink));
+  pointer-events: auto;
+  animation: peek-tools 105ms 75ms ease-out backwards;
+}
+
+.peek-tools button.icon {
+  height: 34px;
+  width: 34px;
+  border-radius: 17px;
+  background: light-dark(#fcfcfe, #060724);
+  box-shadow: 0 2px 9px rgb(0 0 0 / 21%);
+}
+
+.peek-tools svg {
+  stroke-width: 2.35;
+}
+
+.peek-tools button.icon:not(:disabled):hover {
+  color: var(--panel);
+  background: var(--accent);
+}
+
+.peek-tools button.peek-close {
+  overflow: hidden;
+  justify-content: start;
+  padding-left: 8.5px;
+  transition:
+    width 165ms var(--curve),
+    translate 165ms var(--curve),
+    background-color 100ms,
+    transform 100ms;
+}
+
+.peek-close span {
+  margin-left: 5px;
+  font-weight: 600;
+  font-size: 13px;
+  opacity: 0;
+  transition: opacity 90ms;
+}
+
+.peek-tools button.peek-close[data-confirm],
+.peek-tools button.peek-close[data-confirm]:hover {
+  width: 88px;
+  /* The right gutter is about one eighth of the card. Grow inward if needed. */
+  translate: clamp(-54px, 12.5cqw - 106px, 0px);
+  color: white;
+  background: #e64427;
+}
+
+.peek-close[data-confirm] span {
+  opacity: 1;
+}
+
+@keyframes peek-tools {
+  from {
+    transform: translateX(-18px);
+    opacity: 0;
+  }
+}
+
+/* The surface starts at the originating link, then settles just past its
+   final bounds. The source remains alive and regains focus on dismissal. */
+@keyframes peek-open {
+  from {
+    transform: translate(var(--peek-x, 0), var(--peek-y, 15%)) scale(0.06, 0.025);
+    opacity: 0;
+  }
+
+  to {
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes peek-close {
+  from {
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+
+  to {
+    transform: translate(var(--peek-x, 0), var(--peek-y, 15%)) scale(0.06, 0.025);
+    opacity: 0;
+  }
+}
+
+cr-tab-webview.preview.dismissing,
+#stage:has(.dismissing) .peek-controls {
+  animation: peek-close 160ms cubic-bezier(0.51, 0, 0.85, 0.5) both;
+  pointer-events: none;
+}
+
+#stage:has(.dismissing) .dimmed {
+  transform: scale(1);
+  opacity: 1;
+}
+
+#stage:has(.dismissing) .peek-tools {
+  pointer-events: none;
+}
+
+.little aside,
+.little .edge {
+  display: none;
+}
+
+.little:not(.fullscreen) #stage {
+  inset: 47px 0 0;
+}
+
+.little .pane,
+.little cr-tab-webview {
+  border-radius: 0;
+}
+
+.little-bar,
+.little-address,
+.little-destination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.little-bar {
+  height: 47px;
+  padding: 0 8px 0 83px;
+  font-size: 13px;
+  color: var(--panel-ink);
+  -webkit-app-region: drag;
+}
+
+.little-address,
+.little-destination {
+  height: 31px;
+  min-width: 0;
+  border-radius: 5.5px;
+  -webkit-app-region: no-drag;
+}
+
+.little-address {
+  background: var(--hover);
+  flex: 1;
+  padding: 0 3px 0 8px;
+  position: relative;
+  justify-content: space-between;
+}
+
+.little-profile {
+  flex: none;
+  gap: 3px;
+  background: var(--selected);
+  border-radius: 12px;
+  height: 22px;
+  padding: 0 7px 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  max-width: min(40%, 160px);
+}
+
+.little-profile span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.little-profile svg {
+  padding: 2px;
+  background: var(--hover);
+  border-radius: 50%;
+  stroke-width: 2.8;
+}
+
+.little-address .host {
+  flex: 1;
+  height: 100%;
+}
+
+.little-address .icon {
+  height: 26px;
+  width: 26px;
+  color: var(--subtle);
+}
+
+.little-destination {
+  gap: 0;
+  background: light-dark(rgb(255 255 255 / 88%), rgb(255 255 255 / 12%));
+  color: var(--secondary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+}
+
+.little-destination button {
+  height: 100%;
+  padding: 0 7px;
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.little-destination button:last-child {
+  color: var(--subtle);
+  position: relative;
+  padding: 0 8px;
+  flex: none;
+}
+
+.little-destination button:last-child::before {
+  content: '';
+  position: absolute;
+  inset: 6px auto 6px 0;
+  width: 1px;
+  background: var(--outline);
+}
+
+.little-destination button:last-child svg {
+  stroke-width: 2.5;
+}
+
+.little-destination b {
+  font-weight: inherit;
+  color: var(--accent);
+  max-width: 20vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.little-destination kbd {
+  background: var(--hover);
+  font: inherit;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+@media (width < 680px) {
+  .little-profile {
+    padding-inline: 4px;
+  }
+  .little-profile span,
+  .little-destination kbd {
+    display: none;
+  }
+}
+
+.empty-bar {
+  justify-content: flex-end;
+  gap: 8px;
+  background: transparent;
+}
+
+.empty-bar .host {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  width: min(55%, 380px);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.canvas .resume {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  padding: 9px 14px;
+  max-width: 60%;
+  background: var(--soft);
+  color: var(--secondary);
+  border-radius: 9px;
+}
+
+.canvas .resume:hover {
+  background: var(--hover);
+}
+
+.little-input :is(.little-bar, .canvas) {
+  visibility: hidden;
+}

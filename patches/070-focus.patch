@@ -1,0 +1,365 @@
+diff --git a/components/browser_apis/tab_strip/types/BUILD.gn b/components/browser_apis/tab_strip/types/BUILD.gn
+index 15be985e46d564819ae95fe90a55b88f4dcafb1a..944c8df25c70d8be086f2ee28fed8404a18fff78 100644
+--- a/components/browser_apis/tab_strip/types/BUILD.gn
++++ b/components/browser_apis/tab_strip/types/BUILD.gn
+@@ -40,5 +40,7 @@ source_set("unit_tests") {
+     "//base/test:test_support",
+     "//components/browser_apis/tab_strip:mojom",
+     "//testing/gtest",
++    "//ui/base",
++    "//ui/gfx",
+   ]
+ }
+diff --git a/components/browser_apis/tab_strip/types/image_mojom_traits.cc b/components/browser_apis/tab_strip/types/image_mojom_traits.cc
+index a040c6925de2c17ebec8585832b30dd420147320..c2d5995b6a7f317d9798e2f188ec9620ca616118 100644
+--- a/components/browser_apis/tab_strip/types/image_mojom_traits.cc
++++ b/components/browser_apis/tab_strip/types/image_mojom_traits.cc
+@@ -6,17 +6,28 @@
+ 
+ #include "base/base64.h"
+ #include "base/containers/span.h"
++#include "build/build_config.h"
+ #include "net/base/data_url.h"
+ #include "skia/ext/codec_utils.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
+ #include "ui/gfx/codec/png_codec.h"
+ #include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/image/image_skia_rep.h"
+ 
+ GURL mojo::StructTraits<MojoImageView, NativeImage>::data_url(
+     const NativeImage& native) {
+   if (native.isNull()) {
+     return GURL();
+   }
++#if BUILDFLAG(IS_MAC)
++  // Request the Retina image even if a lazy PNG source has not decoded
++  // that scale yet. ImageSkia also returns the closest available bitmap
++  // for sites that only supplied a single size.
++  const auto& rep = native.GetRepresentation(2.f);
++  if (!rep.is_null()) {
++    return GURL(skia::EncodePngAsDataUri(rep.GetBitmap().pixmap()));
++  }
++#endif
+   const SkBitmap* bitmap = native.bitmap();
+   if (!bitmap || bitmap->isNull()) {
+     return GURL();
+diff --git a/components/browser_apis/tab_strip/types/tab_strip_service_mojom_traits_unittest.cc b/components/browser_apis/tab_strip/types/tab_strip_service_mojom_traits_unittest.cc
+index ceaf218fe790a85e734903c6b9d29233a759df88..f76bd22463465718838fec8d51e89e38b2bc1c3a 100644
+--- a/components/browser_apis/tab_strip/types/tab_strip_service_mojom_traits_unittest.cc
++++ b/components/browser_apis/tab_strip/types/tab_strip_service_mojom_traits_unittest.cc
+@@ -2,6 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include <memory>
++
++#include "build/build_config.h"
+ #include "components/browser_apis/tab_strip/tab_strip_api.mojom.h"
+ #include "components/browser_apis/tab_strip/types/image_mojom_traits.h"
+ #include "components/browser_apis/tab_strip/types/node_id_mojom_traits.h"
+@@ -13,6 +16,9 @@
+ #include "components/tab_groups/tab_group_visual_data.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/base/resource/resource_scale_factor.h"
++#include "ui/gfx/image/image_skia_rep.h"
++#include "ui/gfx/image/image_skia_source.h"
+ 
+ namespace tabs_api {
+ namespace {
+@@ -79,6 +85,32 @@ TEST(TabsStripServiceMojoTraitsTest, ConvertSplitTabVisualData) {
+   ASSERT_TRUE(original == deserialized);
+ }
+ 
++#if BUILDFLAG(IS_MAC)
++// PNG-backed favicons can supply the 2x bitmap before ImageSkia has cached it.
++TEST(TabsStripServiceMojoTraitsTest, LazyRetinaFavicon) {
++  ui::test::ScopedSetSupportedResourceScaleFactors scales(
++      {ui::k100Percent, ui::k200Percent});
++  class IconSource : public gfx::ImageSkiaSource {
++   public:
++    gfx::ImageSkiaRep GetImageForScale(float scale) override {
++      SkBitmap bitmap;
++      const int size = scale == 2.f ? 32 : 16;
++      bitmap.allocN32Pixels(size, size);
++      bitmap.eraseColor(scale == 2.f ? SK_ColorBLUE : SK_ColorRED);
++      return gfx::ImageSkiaRep(bitmap, scale);
++    }
++  };
++  gfx::ImageSkia icon(std::make_unique<IconSource>(), gfx::Size(16, 16));
++  ASSERT_FALSE(icon.HasRepresentation(2.f));
++  auto serialized = mojom::Image::Serialize(&icon);
++  gfx::ImageSkia result;
++  ASSERT_TRUE(mojom::Image::Deserialize(serialized, &result));
++  ASSERT_FALSE(result.isNull());
++  EXPECT_EQ(32, result.bitmap()->width());
++  EXPECT_EQ(SK_ColorBLUE, result.bitmap()->getColor(0, 0));
++}
++#endif
++
+ TEST(TabsStripServiceMojoTraitsTest, ConvertImage) {
+   SkBitmap bitmap;
+   bitmap.allocN32Pixels(1, 1);
+@@ -91,6 +123,7 @@ TEST(TabsStripServiceMojoTraitsTest, ConvertImage) {
+   ASSERT_TRUE(mojom::Image::Deserialize(serialized, &deserialized));
+ 
+   ASSERT_FALSE(deserialized.isNull());
++  EXPECT_EQ(original.bitmap()->width(), deserialized.bitmap()->width());
+   ASSERT_EQ(original.bitmap()->getColor(0, 0),
+             deserialized.bitmap()->getColor(0, 0));
+ }
+diff --git a/components/surface_embed/browser/surface_embed_host.cc b/components/surface_embed/browser/surface_embed_host.cc
+index a3284db5b1c63a432c46d4b942eefd50fde06758..9a578a3e6776a7a2788e7cc6e7b10375f4fbd37f 100644
+--- a/components/surface_embed/browser/surface_embed_host.cc
++++ b/components/surface_embed/browser/surface_embed_host.cc
+@@ -223,8 +223,13 @@ void SurfaceEmbedHost::OnEmbedElementFocused(
+   }
+ 
+   if (!focused) {
+-    // TODO(crbug.com/508638062): the <embed> element in the parent frame lost
+-    // focus. Should we remove the page focus from the embedded page?
++    // Keep document focus across window deactivation. Moving to an input
++    // in the embedder must also redirect keyboard events to its frame tree.
++    if (focus_type != blink::mojom::FocusType::kPage) {
++      if (auto* connector = GetConnector()) {
++        connector->ClearFocusOnInnerWebContents();
++      }
++    }
+     return;
+   }
+ 
+diff --git a/components/surface_embed/renderer/surface_embed_web_plugin.cc b/components/surface_embed/renderer/surface_embed_web_plugin.cc
+index 5f4b9c69387b8f58359a80c5e9b6219e6861dca0..27b0b2df120f37669a6c0f6afe3a52e267e83e85 100644
+--- a/components/surface_embed/renderer/surface_embed_web_plugin.cc
++++ b/components/surface_embed/renderer/surface_embed_web_plugin.cc
+@@ -214,13 +214,16 @@ void SurfaceEmbedWebPlugin::UpdateGeometry(const gfx::Rect& window_rect,
+   // Note: Layer bounds are set by WebPluginContainerImpl::Paint()
+   // so we don't need to set them here for the time being.
+ 
+-  if (last_window_rect_ == window_rect && last_clip_rect_ == clip_rect &&
++  const gfx::Size layout_size = container_->GetLayoutSize();
++  if (last_layout_size_ == layout_size && last_window_rect_ == window_rect &&
++      last_clip_rect_ == clip_rect &&
+       last_unobscured_rect_ == unobscured_rect &&
+       last_is_visible_ == is_visible && !frame_sink_id_changed_) {
+     return;
+   }
+ 
+   last_window_rect_ = window_rect;
++  last_layout_size_ = layout_size;
+   last_clip_rect_ = clip_rect;
+   last_unobscured_rect_ = unobscured_rect;
+   last_is_visible_ = is_visible;
+@@ -401,8 +404,9 @@ void SurfaceEmbedWebPlugin::SynchronizeVisualProperties(
+   pending_visual_properties.root_widget_viewport_segments.assign(
+       viewport_segments.begin(), viewport_segments.end());
+   pending_visual_properties.rect_in_local_root = last_window_rect_;
+-  pending_visual_properties.local_frame_size =
+-      gfx::Size(last_window_rect_.width(), last_window_rect_.height());
++  // The compositor already scales the surface during Peek. Using its window
++  // bounds as the guest viewport also reflows the document at every scale.
++  pending_visual_properties.local_frame_size = last_layout_size_;
+   pending_visual_properties.compositor_viewport = last_clip_rect_;
+   pending_visual_properties.compositing_scale_factor = 1.0f;
+   pending_visual_properties.cursor_accessibility_scale_factor = 1.0f;
+diff --git a/components/surface_embed/renderer/surface_embed_web_plugin.h b/components/surface_embed/renderer/surface_embed_web_plugin.h
+index d1d14cdb5a21f82da87a82b607f7eb9e91694161..14199df66d02f1c5f57ad60906df7eb8e8563657 100644
+--- a/components/surface_embed/renderer/surface_embed_web_plugin.h
++++ b/components/surface_embed/renderer/surface_embed_web_plugin.h
+@@ -21,6 +21,7 @@
+ #include "mojo/public/cpp/bindings/associated_remote.h"
+ #include "third_party/blink/public/web/web_plugin.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
+ 
+ namespace blink {
+ struct WebPluginParams;
+@@ -131,6 +132,7 @@ class SurfaceEmbedWebPlugin : public blink::WebPlugin,
+   std::optional<bool> sent_last_is_visible_;
+ 
+   gfx::Rect last_window_rect_;
++  gfx::Size last_layout_size_;
+   gfx::Rect last_clip_rect_;
+   gfx::Rect last_unobscured_rect_;
+   bool last_is_visible_ = false;
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+index 71d681df0897272027b3e152dff023b0f1f3b308..cec406deddcb3aecc7e3bf72cd4263d5b48f6810 100644
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -4219,6 +4219,23 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
+   }
+ 
+   render_accessibility_->PerformAction(action_data);
++
++  // A press or focus from assistive technology goes straight to the renderer.
++  // Sibling SurfaceEmbeds share a native view. Like a pointer press, move
++  // keyboard routing to the targeted visible page, even if the view already
++  // has focus. Never let a hidden page or fenced frame take it this way.
++  if ((action_data.action == ax::mojom::Action::kFocus ||
++       action_data.action == ax::mojom::Action::kDoDefault) &&
++      delegate_->GetSurfaceEmbedConnector() &&
++      delegate_->GetVisibility() == Visibility::VISIBLE &&
++      !GetRenderWidgetHost()->IsHidden() &&
++      !frame_tree_node()->IsInFencedFrameTree()) {
++    auto* contents = WebContents::FromRenderFrameHost(this);
++    if (contents && !contents->IsBeingDestroyed() &&
++        !contents->ContainsOrIsFocusedWebContents()) {
++      contents->Focus();
++    }
++  }
+ }
+ 
+ bool RenderFrameHostImpl::AccessibilityViewHasFocus() {
+diff --git a/content/browser/surface_embed/surface_embed_connector_impl.cc b/content/browser/surface_embed/surface_embed_connector_impl.cc
+index b5ae3f2ecaab5d712e999877c927d54d7f2540d9..f917224b50633a4e206ac4fedad3ebae6d72e595 100644
+--- a/content/browser/surface_embed/surface_embed_connector_impl.cc
++++ b/content/browser/surface_embed/surface_embed_connector_impl.cc
+@@ -187,6 +187,11 @@ SurfaceEmbedConnectorImpl::SurfaceEmbedConnectorImpl(
+            current_child_frame_host());
+   screen_infos_ =
+       current_child_frame_host()->GetRenderWidgetHost()->GetScreenInfos();
++  // SetView can send visual properties before the first layout IPC arrives.
++  // Retain the previous viewport without claiming an embedder-provided size.
++  local_frame_size_in_dip_ = child_web_contents->GetSize();
++  local_frame_size_in_pixels_ = gfx::ScaleToCeiledSize(
++      local_frame_size_in_dip_, screen_infos_.current().device_scale_factor);
+ }
+ 
+ SurfaceEmbedConnectorImpl::~SurfaceEmbedConnectorImpl() {
+@@ -810,7 +815,11 @@ void SurfaceEmbedConnectorImpl::OnVisibilityChanged(
+     return;
+   }
+ 
+-  if (current_child_frame_host()) {
++  // After an embedder crash the performance graph no longer contains the
++  // embedding edge. Detach still needs to hide the view, but dispatching a
++  // frame-intersection update then would target an outermost main frame.
++  if (embedder_rfh_ && embedder_rfh_->IsRenderFrameLive() &&
++      current_child_frame_host()) {
+     current_child_frame_host()->VisibilityChanged(visibility_);
+   }
+ 
+diff --git a/content/browser/surface_embed/surface_embed_connector_impl.h b/content/browser/surface_embed/surface_embed_connector_impl.h
+index 89b5be2381eb1eb7a9ac0614c225be916d54cda1..2e21e4cf2ff2c4f37691910a7aac27cbe5f75c93 100644
+--- a/content/browser/surface_embed/surface_embed_connector_impl.h
++++ b/content/browser/surface_embed/surface_embed_connector_impl.h
+@@ -168,7 +168,7 @@ class CONTENT_EXPORT SurfaceEmbedConnectorImpl
+   // WebContents.
+   FrameTree* GetFocusFrameTreeIfContainsFocus();
+   void SetFocusedFrameTree(FrameTree* frame_tree_to_focus);
+-  void ClearFocusOnInnerWebContents();
++  void ClearFocusOnInnerWebContents() override;
+ 
+   // Returns true if any WebContents in the parent chain has a pointer lock
+   // widget.
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index cc09f29d95d07215189fcd7f3cc9d7d4ca41f5ff..b35d3e275b1d395f1c4a12f1864b49dc9fe2a704 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -3770,6 +3770,8 @@ void WebContentsImpl::SetSurfaceEmbedConnector(
+ void WebContentsImpl::ClearSurfaceEmbedConnector() {
+   CHECK(surface_embed_connector_);
+ 
++  const gfx::Size embedded_size =
++      surface_embed_connector_->GetLocalFrameSizeInDip();
+   surface_embed_connector_->OnDetachedFromParent();
+ 
+   surface_embed_connector_->ClearFocusOnInnerWebContents();
+@@ -3816,8 +3818,11 @@ void WebContentsImpl::ClearSurfaceEmbedConnector() {
+   // this point and cannot have a stale embedder parent tree id.
+   const bool had_embed_parent_ax_tree_id =
+       surface_embed_connector_->GetParentAXTreeID() != ui::AXTreeIDUnknown();
+-  if (had_embed_parent_ax_tree_id) {
+-    primary_frame_tree_.root()->current_frame_host()->ClearEmbedderAXTreeData();
++  // Cached documents can still name the old embedder even after the primary
++  // document has changed or detached. Clear each manager before the connector
++  // goes away, including entries awaiting teardown in the back-forward cache.
++  for (auto* frame : GetOutermostMainFramesForViewChange()) {
++    frame->ClearEmbedderAXTreeData();
+   }
+ 
+   surface_embed_connector_.reset();
+@@ -3836,6 +3841,11 @@ void WebContentsImpl::ClearSurfaceEmbedConnector() {
+         this, GetContentClient()->browser()->GetWebContentsViewDelegate(this),
+         &render_view_host_delegate_view_);
+     view_->CreateView(gfx::NativeView());
++    // A live page may be reparented into another embedder. Preserve the
++    // viewport while it briefly has a platform view between attachments.
++    if (!embedded_size.IsEmpty()) {
++      view_->Resize(gfx::Rect(embedded_size));
++    }
+ 
+     for (RenderViewHostImpl* rvh : list_of_rvh_with_rwhv) {
+       CreateRenderWidgetHostViewForRenderManager(rvh);
+@@ -12115,7 +12125,14 @@ gfx::Size WebContentsImpl::GetSizeForMainFrame() {
+     return device_emulation_size_;
+   }
+ 
+-  return GetContainerBounds().size();
++  gfx::Size size = GetContainerBounds().size();
++  // During a SurfaceEmbed view swap the new child widget exists before
++  // SetFrameConnector(). Its container still reports an empty rect, but
++  // the connector already knows the viewport of the previous view.
++  if (size.IsEmpty() && surface_embed_connector_) {
++    return surface_embed_connector_->GetLocalFrameSizeInDip();
++  }
++  return size;
+ }
+ 
+ void WebContentsImpl::OnFrameTreeNodeDestroyed(FrameTreeNode* node) {
+diff --git a/content/public/browser/surface_embed_connector.h b/content/public/browser/surface_embed_connector.h
+index 95b2b18de74ed26e725b4dde62d31e912abec5d1..f2aa26c3f6b353d22b3b844c89bdaef2fb9ed647 100644
+--- a/content/public/browser/surface_embed_connector.h
++++ b/content/public/browser/surface_embed_connector.h
+@@ -97,6 +97,9 @@ class CONTENT_EXPORT SurfaceEmbedConnector {
+ 
+   virtual Delegate* GetDelegate() = 0;
+ 
++  // Return focus to the root when focus leaves this embedded page.
++  virtual void ClearFocusOnInnerWebContents() = 0;
++
+   // Called when the visibility of the parent frame changes.
+   virtual void OnVisibilityChanged(
+       blink::mojom::FrameVisibility visibility) = 0;
+diff --git a/third_party/blink/public/web/web_plugin_container.h b/third_party/blink/public/web/web_plugin_container.h
+index 1e1315fdfdfc2a6b99de934734f39bfe2f4ae992..bc8bf8ee9ae52d0b9b8ce56d6dec636c4764a97d 100644
+--- a/third_party/blink/public/web/web_plugin_container.h
++++ b/third_party/blink/public/web/web_plugin_container.h
+@@ -62,6 +62,9 @@ class WebPluginContainer {
+   // Returns the element containing this plugin.
+   virtual WebElement GetElement() = 0;
+ 
++  // The size used for painting, in physical pixels before CSS transforms.
++  virtual gfx::Size GetLayoutSize() const = 0;
++
+   // Returns the owning document for the plugin.
+   virtual WebDocument GetDocument() = 0;
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_plugin_container_impl.h b/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
+index d94f824c7fe0fbe6ab85e466604cb6ec26e4cac6..8ca9623a2b027eac8533f66f765bfa76f16843f7 100644
+--- a/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
++++ b/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
+@@ -116,6 +116,7 @@ class CORE_EXPORT WebPluginContainerImpl final
+ 
+   // WebPluginContainer methods
+   WebElement GetElement() override;
++  gfx::Size GetLayoutSize() const override { return Size(); }
+   WebDocument GetDocument() override;
+   void DispatchProgressEvent(const WebString& type,
+                              bool length_computable,
+diff --git a/third_party/blink/renderer/modules/accessibility/ax_object.cc b/third_party/blink/renderer/modules/accessibility/ax_object.cc
+index 94e79972babc42adca58ca9e59761ddf790cc5a1..a8f920cfe52775a4c138bca4b0f10a21dd8e7268 100644
+--- a/third_party/blink/renderer/modules/accessibility/ax_object.cc
++++ b/third_party/blink/renderer/modules/accessibility/ax_object.cc
+@@ -1468,6 +1468,11 @@ void AXObject::SerializeChildTreeID(ui::AXNodeData* node_data) const {
+   // coming from HTML.
+   if (auto child_tree_id =
+           AXObjectCache().GetAXObjectChildAXTreeID(AXObjectID())) {
++    // A surface embed keeps its stitched tree when a tab is hidden or
++    // covered by a modal. Respect visibility just as for ordinary frames.
++    if (IsA<HTMLFrameOwnerElement>(GetNode()) && !IsVisible()) {
++      return;
++    }
+     node_data->AddChildTreeId(*child_tree_id);
+     return;
+   }
