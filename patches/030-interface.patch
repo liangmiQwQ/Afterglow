@@ -1,0 +1,113 @@
+diff --git a/chrome/browser/resources/webui_browser/BUILD.gn b/chrome/browser/resources/webui_browser/BUILD.gn
+index 8b36341119b51c8a7e8a0227fe17b7207a66e8d7..f0a731be55ae2ebf5b2dcec5f497d78946d16224 100644
+--- a/chrome/browser/resources/webui_browser/BUILD.gn
++++ b/chrome/browser/resources/webui_browser/BUILD.gn
+@@ -6,7 +6,20 @@ import("//ui/webui/resources/tools/build_webui.gni")
+ 
+ assert(!is_android)
+ 
++generate_grd("afterglow_resources") {
++  grd_prefix = "afterglow"
++  out_grd = "$target_gen_dir/afterglow.grdp"
++  input_files_base_dir = "out/AfterglowUI"
++  input_files = read_file("//out/AfterglowUI/resources.json", "json")
++  public_inputs = []
++  foreach(file, input_files) {
++    public_inputs += [ "//out/AfterglowUI/$file" ]
++  }
++}
++
+ build_webui("build") {
++  extra_grdp_deps = [ ":afterglow_resources" ]
++  extra_grdp_files = [ "$target_gen_dir/afterglow.grdp" ]
+   grd_prefix = "webui_browser"
+ 
+   static_files = [ "webui_browser.html" ]
+diff --git a/chrome/browser/resources/webui_browser/webui_browser.html b/chrome/browser/resources/webui_browser/webui_browser.html
+index ee0269e0ba709ed3c7bf05e4b671c0e687160f89..a5bc0dc4ad436078d8339eef72a94e5082dd3d46 100644
+--- a/chrome/browser/resources/webui_browser/webui_browser.html
++++ b/chrome/browser/resources/webui_browser/webui_browser.html
+@@ -13,6 +13,12 @@
+   </style>
+   <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+   <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+-  <webui-browser-app></webui-browser-app>
+-  <script type="module" src="webui_browser.js"></script>
++  <link rel="stylesheet" href="afterglow.css">
++  <main id="stage">
++    <div id="pages"></div>
++    <div id="page-chrome"></div>
++  </main>
++  <side-panel></side-panel>
++  <div id="chrome"></div>
++  <script type="module" src="afterglow.js"></script>
+ </html>
+diff --git a/chrome/browser/resources/webui_browser/webview.ts b/chrome/browser/resources/webui_browser/webview.ts
+index 74a33e586d3bda7af1c3f8a149b79452dfc336df..259dace95b0d0b606ba0e81ab1051d0a6d4598cf 100644
+--- a/chrome/browser/resources/webui_browser/webview.ts
++++ b/chrome/browser/resources/webui_browser/webview.ts
+@@ -145,11 +145,64 @@ export class TabWebviewElement extends WebviewElement {
+         .getGuestIdForTabId(
+             this.tabId, this.guestHandler.$.bindNewPipeAndPassReceiver())
+         .then(({guestId}) => {
++          if (!guestId) {
++            this.dispatchEvent(new Event('guest-unavailable'));
++            return;
++          }
+           this.guestId = guestId;
+           this.tryToAttach();
+         });
+   }
+ 
++  navigate(url: string) {
++    this.guestHandler.navigate(url);
++  }
++
++  setPresented(visible: boolean) {
++    this.guestHandler.setPresented(visible);
++  }
++
++  async canResumeEditor(x: number, y: number): Promise<boolean> {
++    const {resume} = await this.guestHandler.canResumeEditor(x, y);
++    return resume;
++  }
++
++  openNavigationTab(historyOffset: -1|0|1) {
++    this.guestHandler.openNavigationTab(historyOffset);
++  }
++
++  setPeekEnabled(enabled: boolean) {
++    this.guestHandler.setPeekEnabled(enabled);
++  }
++
++  setLinkGestures(shiftPeek: boolean, littleLinks: boolean, littleBar = 0) {
++    this.guestHandler.setLinkGestures(shiftPeek, littleLinks, littleBar);
++  }
++
++  setBoost(origin: string, style: string) {
++    this.guestHandler.setBoost(origin, style);
++  }
++
++  setAutomaticPictureInPicture(enabled: boolean) {
++    this.guestHandler.setAutomaticPictureInPicture(enabled);
++  }
++
++  setPlayback(play: boolean) {
++    this.guestHandler.setPlayback(play);
++  }
++
++  enterPictureInPicture() {
++    this.guestHandler.enterPictureInPicture();
++  }
++
++  setMuted(muted: boolean) {
++    this.guestHandler.setMuted(muted);
++  }
++
++  inspect(console: boolean) {
++    this.guestHandler.inspect(console);
++  }
++
+   goBack() {
+     this.guestHandler.goBack();
+   }

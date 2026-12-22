@@ -1,0 +1,1118 @@
+diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..f8068a888742c10b167c51c7464666fba7cc5237 100644
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -3,11 +3,12 @@
+ # found in the LICENSE file.
+ 
+ import("//mojo/public/tools/bindings/mojom.gni")
++import("//testing/test.gni")
+ 
+ assert(!is_android)
+ 
+ source_set("headers") {
+-  sources = [ "webui_browser.h" ]
++  sources = [ "webui_browser.h", "workspace_factory.h", "workspace_session.h" ]
+ }
+ 
+ source_set("webui_browser") {
+@@ -61,6 +62,8 @@ source_set("impl") {
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "browser_elements_webui_browser.cc",
++    "extension_actions.cc",
++    "extension_actions.h",
+     "find_bar_owner_webui_browser.cc",
+     "webui_browser.cc",
+     "webui_browser_client_view.cc",
+@@ -76,37 +79,66 @@ source_set("impl") {
+     "webui_browser_web_contents_delegate.h",
+     "webui_browser_window.cc",
+     "webui_stub_location_bar.cc",
++    "private_suggestions.cc",
++    "workspace_database.cc",
++    "workspace_database.h",
++    "workspace_handler.cc",
++    "workspace_service.cc",
++    "workspace_service.h",
++    "workspace_preferences.cc",
++    "workspace_restore.cc",
+     "zoom_bubble_manager_webui_browser.cc",
+   ]
+ 
+   if (is_mac) {
+-    sources += [ "webui_browser_window_mac.mm" ]
++    sources += [
++      "context_actions_mac.mm",
++      "webui_browser_window_mac.mm",
++      "workspace_menus_mac.mm",
++      "workspace_material_mac.h",
++      "workspace_material_mac.mm",
++    ]
+   }
+ 
+   deps = [
+     ":browser_mojo_bindings",
+     ":webui_browser",
+     "//base",
++    "//base:i18n",
++    "//chrome/browser:browser_process",
+     "//chrome/browser/app_mode",
+     "//chrome/browser/bookmarks",
+     "//chrome/browser/contextual_search",
+     "//chrome/browser/devtools",
++    "//chrome/browser/download",
+     "//chrome/browser/extensions",
++    "//chrome/browser/history",
++    "//chrome/browser/lifetime",
++    "//chrome/browser/page_content_annotations:screenshot_service",
++    "//chrome/browser/picture_in_picture",
+     "//chrome/browser/profiles",
+     "//chrome/browser/resources/webui_browser:resources",
+     "//chrome/browser/resources/webui_toolbar_shared:resources",
++    "//chrome/browser/search_engines",
++    "//chrome/browser/sessions",
+     "//chrome/browser/themes",
+     "//chrome/browser/ui:accelerator_table",
+     "//chrome/browser/ui:browser_command_controller",
+     "//chrome/browser/ui:browser_commands",
++    "//chrome/browser/ui:browser_content_setting_bubble_model_delegate",
+     "//chrome/browser/ui:browser_init_state",
++    "//chrome/browser/ui:browser_live_tab_context",
++    "//chrome/browser/ui:browser_tabrestore",
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui:browser_window_state",
++    "//chrome/browser/ui:chrome_pages",
++    "//chrome/browser/ui:singleton_tabs",
+     "//chrome/browser/ui/bookmarks",
+     "//chrome/browser/ui/browser_active_state_manager",
+     "//chrome/browser/ui/browser_web_contents_delegate",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/browser_window_theme_observer",
++    "//chrome/browser/ui/color:color_headers",
+     "//chrome/browser/ui/extensions",
+     "//chrome/browser/ui/find_bar",
+     "//chrome/browser/ui/fullscreen",
+@@ -114,16 +146,22 @@ source_set("impl") {
+     "//chrome/browser/ui/side_panel",
+     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
+     "//chrome/browser/ui/tabs:tabs_public",
++    "//chrome/browser/ui/tabs:utils",
+     "//chrome/browser/ui/tabs/tab_drag_api",
+     "//chrome/browser/ui/tabs/tab_drag_api:impl",
+     "//chrome/browser/ui/tabs/tab_strip_api",
+     "//chrome/browser/ui/tabs/tab_strip_api/controllers",
++    "//chrome/browser/ui/thumbnails",
+     "//chrome/browser/ui/toolbar",
+     "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views:find_bar_views",
+     "//chrome/browser/ui/views:tab_search_bubble_host",
++    "//chrome/browser/ui/views/autofill:autofill_bubble_handler_impl",
++    "//chrome/browser/ui/views/download",
+     "//chrome/browser/ui/views/exclusive_access",
++    "//chrome/browser/ui/views/extensions:extensions_views_utils",
+     "//chrome/browser/ui/views/page_info",
++    "//chrome/browser/ui/views/permissions/chip",
+     "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
+     "//chrome/browser/ui/views/toolbar",
+     "//chrome/browser/ui/views/translate",
+@@ -139,16 +177,39 @@ source_set("impl") {
+     "//chrome/common:chrome_features",
+     "//components/browser_apis/tab_strip/resources",
+     "//components/browser_apis/ui_controllers/toolbar:mojom",
++    "//components/download/content/public",
++    "//components/download/public/common:public",
+     "//components/guest_contents/browser",
++    "//components/history/core/browser",
+     "//components/input",
++    "//components/omnibox/browser",
+     "//components/omnibox/browser:vector_icons",
++    "//components/page_content_annotations/content",
++    "//components/performance_manager",
++    "//components/keyed_service/core",
++    "//components/prefs",
++    "//sql",
++    "//components/search",
++    "//components/search_engines",
++    "//components/sessions",
+     "//components/sharing_message",
+     "//components/surface_embed/browser",
+     "//components/surface_embed/common",
++    "//components/version_info",
++    "//components/viz/common",
++    "//components/zoom",
+     "//content/public/browser",
++    "//device/fido",
++    "//extensions/browser",
++    "//extensions/common",
++    "//net",
++    "//services/media_session/public/mojom",
++    "//services/network/public/cpp",
+     "//services/network/public/mojom",
+     "//ui/base",
+     "//ui/content_accelerators",
++    "//ui/display",
++    "//ui/gfx",
+     "//ui/views",
+     "//ui/views/controls/webview",
+     "//ui/webui/tracked_element",
+@@ -159,12 +220,15 @@ source_set("impl") {
+   }
+ 
+   if (is_mac) {
++    frameworks = [ "QuickLookThumbnailing.framework" ]
+     deps += [
+       "//chrome/browser:global_keyboard_shortcuts_mac",
+       "//chrome/browser/apps/app_shim",
+       "//chrome/browser/ui/cocoa",
+       "//components/remote_cocoa/app_shim",
+       "//ui/base/accelerators/global_accelerator_listener",
++      "//ui/menus",
++      "//ui/native_theme",
+     ]
+   }
+ }
+@@ -201,7 +265,9 @@ source_set("browser_tests") {
+     "//build:branding_buildflags",
+     "//chrome/browser/devtools",
+     "//chrome/browser/ui:browser_commands",
++    "//chrome/browser/ui/find_bar",
+     "//chrome/browser/ui/side_panel",
++    "//chrome/browser/ui/views:find_bar_owner",
+     "//chrome/browser/ui/webui:webui_util",
+     "//chrome/browser/ui/webui/searchbox",
+     "//chrome/common:chrome_features",
+@@ -211,13 +277,72 @@ source_set("browser_tests") {
+     "//components/viz/common",
+     "//content/public/browser",
+     "//content/test:test_support",
++    "//net:test_support",
+     "//skia",
++    "//ui/accessibility",
+     "//ui/gfx/geometry",
+   ]
+ 
+   if (!is_chromeos) {
+     deps += [ "//chrome/browser/ui:browser_tabstrip" ]
+   }
++  if (is_mac) {
++    sources += [
++      "afterglow_browser_test_utils.h",
++      "workspace_menus_mac_browsertest.mm",
++    ]
++    deps += [
++      "//chrome/browser:app_controller_mac",
++      "//chrome/browser/profiles",
++      "//components/javascript_dialogs",
++      "//components/prefs",
++      "//components/remote_cocoa/app_shim",
++      "//device/fido",
++      "//device/fido:icloud_keychain_test_support",
++      "//ui/base/clipboard:clipboard_test_support",
++      "//ui/gfx/codec",
++      "//ui/display",
++      "//ui/events:test_support",
++    ]
++  }
++}
++
++# Run the shell regressions without linking every Chrome browser test.
++if (is_mac) {
++  test("afterglow_browser_tests") {
++    sources = [ "afterglow_browser_tests_main.cc" ]
++    deps = [
++      ":browser_tests",
++      "//base",
++      "//chrome:packed_resources",
++      "//chrome/browser/headless:initializer",
++      "//chrome/test/base:chrome_test_launcher",
++      "//chrome/test/base:chrome_test_suite",
++      "//content/test:test_support",
++      "//ui/gfx:gfx_switches",
++    ]
++    data_deps = [
++      "//chrome",
++      "//chrome:chrome_framework",
++    ]
++  }
++
++  test("afterglow_unit_tests") {
++    sources = [ "workspace_database_unittest.cc" ]
++    deps = [
++      ":browser_mojo_bindings",
++      ":impl",
++      "//base/test:test_support",
++      "//sql",
++      "//sql:test_support",
++      "//testing/gtest",
++      "//chrome:packed_resources",
++      "//chrome/browser/ui/views:unit_tests",
++      "//chrome/test:test_support_unit",
++      "//components/browser_apis/tab_strip/types:unit_tests",
++    ]
++    data_deps = [ "//chrome:chrome_framework" ]
++  }
+ }
+ 
+ source_set("interactive_ui_tests") {
+diff --git a/chrome/browser/ui/webui_browser/browser.mojom b/chrome/browser/ui/webui_browser/browser.mojom
+index 7e0800ab6d0e1ceca02418e9edb59df211874235..3f84b0fdf3eef7aa0bb4d802335372800b2fba08 100644
+--- a/chrome/browser/ui/webui_browser/browser.mojom
++++ b/chrome/browser/ui/webui_browser/browser.mojom
+@@ -28,6 +28,47 @@ enum FullscreenContext {
+ 
+ // Requests from the browser to WebUI ui for it.
+ interface Page {
++  Shortcut(string chord);
++  // Forget an additional window only after an intentional window close.
++  WorkspaceClosing(bool closing, bool forget);
++  FlushWorkspace() => (bool saved);
++  WorkspaceDesignChanged();
++  // Coordinates are in the receiving window. A negative x clears the preview.
++  PreviewWorkspaceDrop(int32 x, int32 y);
++  PrepareWorkspaceMove(string move_id, array<WorkspaceMoveTab> tabs,
++                       int32 x, int32 y) => (bool ready, string family);
++  CancelWorkspaceMove();
++  WorkspaceForgetFailed();
++  PeekLink(url.mojom.Url url, int32 x, int32 y, PeekRequest request, bool explicit_click);
++  CloseCancelled(tabs_api.mojom.NodeId tab_id);
++  MediaChanged(tabs_api.mojom.NodeId tab_id, bool controllable, bool playing,
++               bool can_enter_pip, bool in_pip);
++  TabMuteChanged(tabs_api.mojom.NodeId tab_id, bool muted);
++  TabBackgroundChanged(tabs_api.mojom.NodeId tab_id, string color);
++  // A tab switch dismisses the indicator without announcing a new zoom level.
++  PageZoomChanged(int32? percent);
++  // Fallback when a guest surface takes the last event of a captured drag.
++  MouseDragEnded(int32 start_x, int32 start_y, int32 x, int32 y);
++  // AppKit can see the narrow reveal area beyond the window's left border.
++  SidebarEdgeChanged(bool near_edge);
++  CommandModifierChanged(bool held);
++  SidebarSwipe(SidebarSwipePhase phase, double delta_x, double time_ms);
++  CreateProfileSpace(SpaceDesign design) => (bool created);
++  ReceiveProfileSpace(SpaceDesign design, SpacePackage transfer) => (bool created);
++  HandOffTab(string id, string family, string destination) => (bool moved);
++  PromotedTab(tabs_api.mojom.NodeId id, string destination);
++  ExternalLink(url.mojom.Url url);
++  LinkDestination(string text, tabs_api.mojom.NodeId tab_id);
++  DevToolsDocked(tabs_api.mojom.NodeId id,
++                 mojo_base.mojom.UnguessableToken? token,
++                 int32 x, int32 y, int32 width, int32 height);
++  DownloadStarted(string url);
++  ShowProfileDownloads() => (bool opened);
++  DownloadsReady();
++  DownloadChanged(Download item);
++  DownloadRemoved(string guid);
++  PermissionChipsChanged(PermissionChip? request, PermissionChip? indicator);
++
+   // Requests the location box be focused. `is_user_initiated` is true if the
+   // user has asked for it explicitly (e.g. by pressing Ctrl-L) rather than this
+   // being done automatically.
+@@ -50,15 +91,469 @@ interface Page {
+ 
+   // Notifies the WebUI that the window's paint-as-active state has changed.
+   OnPaintAsActiveChanged(bool active);
++  // AppKit's appearance can differ from a renderer or profile color override.
++  SystemAppearanceChanged(bool dark);
++};
++
++enum SidebarSwipePhase {
++  kWheel,  // Discrete scrolling devices have no begin/end events.
++  kBegan,
++  kChanged,
++  kEnded,
++  kCancelled,
++};
++
++enum DownloadState {
++  kRunning,
++  kPaused,
++  kComplete,
++  kInterrupted,
++  kCancelled,
++  kBlocked,
++  kRemoved,
++};
++
++enum DownloadOperation {
++  kPause,
++  kResume,
++  kCancel,
++  kDrag,
++  kRemove,
++};
++
++// The original request stays with its source document in the browser process.
++struct PeekRequest {
++  tabs_api.mojom.NodeId source;
++  mojo_base.mojom.UnguessableToken token;
++};
++
++struct Download {
++  string guid;
++  string name;
++  string host;
++  int32 progress;
++  DownloadState state;
++  int64 received;
++  int64 total;
++  int64 speed;
++  bool can_resume;
++  bool can_reveal;
++  bool can_open;
++};
++
++// Keep the visited address distinct from the landing page. Several useful
++// addresses can share a title and favicon after redirects.
++struct CommandVisit {
++  url.mojom.Url url;
++  url.mojom.Url landing;
++  string title;
++  int32 visits;
++  int32 typed;
++  double last_visit;
++};
++
++// A projection of Chromium's permission dashboard. Decisions remain in the
++// native prompt. The token invalidates input from a previous page or prompt.
++struct PermissionChip {
++  uint32 token;
++  string icon;
++  string message;
++  string tooltip;
++  string label;
++  bool quiet;
++  bool blocked;
++  bool collapsed;
++};
++
++enum PermissionChipEvent {
++  kPressed,
++  kClicked,
++  kKeyboard,
++  kEntered,
++  kExited,
++  kExpanded,
++  kCollapsed,
++};
++
++// The toolbar icon includes the badge. The wider site tiles have room to
++// display a separate badge over the corner of the unadorned tile icon.
++struct ExtensionTool {
++  string id;
++  string name;
++  string version;
++  string title;
++  string tooltip;
++  string icon;
++  string tile_icon;
++  string badge;
++  string badge_color;
++  string badge_text_color;
++  bool enabled;
++  bool can_run;
++  bool pinned;
++  bool can_pin;
++  bool has_options;
++  bool has_popup;
++};
++
++enum ExtensionOperation {
++  kRun,
++  kPin,
++  kUnpin,
++  kOptions,
++  kDetails,
++  kContextMenu,
++  kManage,
++  kShortcuts,
++  kStore,
++  kCycle,
++};
++
++enum CommandMenuResult {
++  kDismissed,
++  kPasteAndGo,
++  kSearchSelection,
++};
++
++// The host provides actions, AppKit owns menu layout, navigation and tracking.
++struct ContextAction {
++  int32 parent;
++  string title;
++  string glyph;
++  string hint;
++  bool disabled;
++  bool separator;
++  url.mojom.Url? share_url;
++  string alternative;
++  string? download_guid;
++};
++
++struct WorkspaceSymbol {
++  string name;
++  string image;
++};
++
++struct WorkspaceDestination {
++  string id;
++  string title;
++  bool current;
++};
++
++// Chromium retains page state, form controls and navigation entries. The
++// workspace needs only the session identity and the matching visible URL.
++struct SavedWorkspaceTab {
++  int32 session_id;
++  url.mojom.Url url;
++  int32 width;
++  int32 height;
++};
++
++struct RecoveredWorkspaceTab {
++  int32 session_id;
++  tabs_api.mojom.NodeId tab_id;
++};
++
++struct WorkspaceMenuState {
++  array<WorkspaceDestination> spaces;
++  array<WorkspaceDestination> tabs;
++  array<WorkspaceDestination> archive;
++  string appearance;
++  bool docked;
++  bool toolbar;
++  bool pinned;
++  bool has_today;
++  bool can_switch;
++  bool can_reset;
++  bool can_collapse;
++  bool pinned_collapsed;
++  bool can_restore;
++  bool can_undo_archive;
++  bool has_back;
++  bool has_forward;
++  uint32 pane_count;
++  bool little;
++  bool incognito;
++  bool blank;
++  array<string> site_keys;
++};
++
++enum BrowserPreference {
++  kSearchSuggestions,
++  kConfirmQuit,
++};
++
++// These are the only fields carried between profiles. The receiving
++// workspace creates a new ID and an empty tab list for the Space.
++struct SpacePoint {
++  double x;
++  double y;
++};
++
++struct SpaceDesign {
++  string name;
++  string icon;
++  array<string> colors;
++  array<SpacePoint> positions;
++  string appearance;
++  uint8 intensity;
++  uint8 noise;
++  uint8 texture;
++};
++
++// Resolved sRGB stops let AppKit paint the same material before WebUI loads.
++struct WindowMaterial {
++  array<uint32> light;
++  array<uint32> dark;
++  double angle;
++  double origin_x;
++  double origin_y;
++  uint8 intensity;
++  string appearance;
++};
++
++struct BrowserPreferences {
++  string profile;
++  array<WorkspaceDestination> profiles;
++  string search_engine;
++  string version;
++  bool search_suggestions;
++  bool can_change_suggestions;
++  bool confirm_quit;
++  bool can_change_quit;
++  bool apple_passkeys;
++  // Permission to enumerate passkeys is distinct from signing in manually.
++  bool? apple_passkey_suggestions;
+ };
+ 
+ // Browser-side handler for requests from WebUI page.
++// IDs are stable in a window. The receiver supplies the profile and window
++// for every edit. Only the one-time legacy import carries window IDs.
++enum WorkspaceStatus {
++  kOk,
++  kNeedsImport,
++  kUnavailable,
++  kIncompatible,
++  kInvalid,
++  kConflict,
++  kWriteFailed,
++};
++
++// Keep logical identity and user labels as Chromium reparents WebContents.
++// The browser validates the destination and profile before detaching a tab.
++struct WorkspaceMoveTab {
++  tabs_api.mojom.NodeId node;
++  string id;
++  string name;
++  string custom_icon;
++  double created;
++};
++
++// A profile transfer deliberately omits browser history, session IDs and site data.
++struct SpaceLink {
++  string url;
++  string name;
++  string folder;
++  bool pinned;
++  string split;
++  bool vertical;
++  double weight;
++};
++
++struct SpacePackage {
++  array<WorkspaceFolder> folders;
++  array<SpaceLink> links;
++};
++
++struct WorkspaceRule {
++  string pattern;
++  string operation;
++  string destination;
++};
++
++struct WorkspaceLayout {
++  string current;
++  double sidebar;
++  bool docked;
++  bool toolbar;
++  bool full_url;
++  bool previews;
++  bool invitation;
++  double expiry;
++  bool peek;
++  bool automatic_pip;
++  array<string> pip_exceptions;
++  bool top_drag;
++  bool haptics;
++  bool resume_tab;
++  array<string> developer;
++  array<string> developer_disabled;
++  array<WorkspaceRule> routes;
++  string fallback;
++  double little_expiry;
++  map<string, string> shortcut_mode;
++  map<string, string> alternate_keys;
++  bool restore_windows = true;
++  bool global_little;
++  bool little_links;
++  bool shift_peek = true;
++  string today_group;
++};
++
++struct WorkspaceSpace {
++  string id;
++  double position;
++  string last;
++  SpaceDesign design;
++};
++
++struct WorkspaceFolder {
++  string id;
++  double position;
++  string space;
++  string parent;
++  string name;
++  string icon;
++  bool expanded;
++};
++
++struct WorkspaceEntry {
++  string id;
++  double position;
++  string space;
++  string folder;
++  string section;
++  string url;
++  string original;
++  string original_title;
++  string title;
++  string name;
++  string custom_icon;
++  double created;
++  double visited;
++  bool unread;
++  string split;
++  bool vertical;
++  double weight;
++  int32 session_id;
++  int32 closed_id;
++  // Archive order and the former location in Today are independent.
++  string previous_tab;
++  string next_tab;
++  uint32 today_index;
++  // Milliseconds since epoch, or zero for a sidebar entry.
++  double closed;
++};
++
++// One atomic mutation. Omitted rows and layout stay untouched.
++struct WorkspaceDelta {
++  // Ephemeral nonce for both halves of a cross-window drag. Never stored.
++  string move_id;
++  WorkspaceLayout? layout;
++  array<WorkspaceSpace> spaces;
++  array<WorkspaceFolder> folders;
++  array<WorkspaceEntry> tabs;
++  array<string> removed_spaces;
++  array<string> removed_folders;
++  array<string> removed_tabs;
++};
++
++struct LegacyWorkspace {
++  string window_id;
++  WorkspaceDelta contents;
++};
++
++struct WorkspaceLoad {
++  WorkspaceStatus status;
++  uint32 revision;
++  WorkspaceDelta? contents;
++  array<string> others;
++  bool retire_legacy;
++};
++
+ interface PageHandler {
++  // Private windows inherit only the Shift-click preference from the profile.
++  GetPrivateShiftPeek() => (bool shift_peek);
++  LoadWorkspace() => (WorkspaceLoad result);
++  LegacyWorkspaceRetired();
++  ImportLegacyWorkspaces(array<LegacyWorkspace> windows) => (WorkspaceLoad result);
++  CommitWorkspace(uint32 revision, WorkspaceDelta changes) => (WorkspaceStatus status);
++  GetBrowserPreferences() => (BrowserPreferences preferences);
++  OpenProfileDownloads(string id) => (bool opened);
++  OpenWorkspaceProfile(string id, SpaceDesign? design, SpacePackage? transfer) => (bool opened);
++  ListenForLittle(bool enabled) => (bool success);
++  ClaimTab(string id, string family) => (bool moved);
++  HandOffToWindow(string destination, string move_id, array<WorkspaceMoveTab> tabs)
++      => (bool moved, string family);
++  WorkspaceReady();
++  SetBrowserPreference(BrowserPreference name, bool enabled)
++      => (BrowserPreferences preferences);
++  GetTabPreview(tabs_api.mojom.NodeId id) => (string image);
++  SetWindowMaterial(WindowMaterial material, bool adjusting, bool preview);
++  ConfigureFrame(array<string> shortcuts, bool show_controls, bool overlay,
++                 string appearance, double sidebar_width, bool muted,
++                 bool watch_sidebar_edge, bool allow_space_swipes, bool dragging_tabs);
++  // Transfers live tabs only if the pointer is over another matching window.
++  MoveTabsToWindowAtPointer(string move_id, array<WorkspaceMoveTab> tabs) => (bool moved, string family);
++  ShowContextActions(int32 x, int32 y, array<ContextAction> actions)
++      => (int32 selection);
++  // Only a pattern match. The pasteboard contents stay with AppKit.
++  CanPasteWebURL() => (bool available);
++  ShowCommandMenu(int32 x, int32 y, bool has_text, bool has_selection,
++                  string service_text) => (CommandMenuResult result);
++  SetWorkspaceMenuState(WorkspaceMenuState state);
++  GetWorkspaceSymbols() => (array<WorkspaceSymbol> symbols);
++  GetDownloads() => (array<Download> items);
++  RevealDownload(string guid);
++  OpenDownload(string guid);
++  TrashDownload(string guid) => (bool success);
++  DownloadThumbnail(string guid) => (string image);
++  DownloadCommand(string guid, DownloadOperation operation);
++  RequestPermissionChips();
++  PermissionChipInput(bool indicator, uint32 token, PermissionChipEvent event);
++  GetExtensionActions() => (tabs_api.mojom.NodeId? tab_id,
++                            array<ExtensionTool> actions);
++  ExtensionCommand(ExtensionOperation operation, string id,
++                   tabs_api.mojom.NodeId? tab_id) => (bool success);
++  MovePinnedExtension(string id, string target) => (bool success);
++  FindInPage();
++  OpenBrowserWindow(bool incognito);
++  ReloadIgnoringCache();
++  ConfirmDeleteSpace(string space, string destination) => (bool confirmed);
++  ClearSiteData(url.mojom.Url site, bool cookies) => (bool cleared);
++  ShareLink(url.mojom.Url url);
++  ShareLinks(string title, array<string> links) => (bool shown);
++  AlignmentHaptic();
++  GetPrivateSuggestions(string query) => (array<string> suggestions);
++  SearchUrl(string query) => (url.mojom.Url url);
++  GetCommandHistory(string prefix) => (array<CommandVisit> matches);
++  OpenPeek(PeekRequest request, int32 width, int32 height) => (tabs_api.mojom.NodeId? tab_id);
++  GetWorkspaceTabId(tabs_api.mojom.NodeId tab_id, bool closed)
++      => (int32 session_id);
++  RecoverWorkspaceTabs(array<SavedWorkspaceTab> tabs)
++      => (array<RecoveredWorkspaceTab> restored);
++  // Sent by the primary regular window after native and saved tabs reconcile.
++  FinishWorkspaceRestore() => (bool recovered_from_crash);
++  GetIdleTabs(array<tabs_api.mojom.NodeId> ids)
++      => (array<tabs_api.mojom.NodeId> idle);
++  RecoverArchivedTab(SavedWorkspaceTab tab)
++      => (tabs_api.mojom.NodeId? tab_id);
++  OpenWorkspacePage(url.mojom.Url url, int32 width, int32 height)
++      => (tabs_api.mojom.NodeId? tab_id);
++  OpenLittleWindow(url.mojom.Url? url);
++  ExpandLittleWindow() => ();
++  // Size a newly created or restored page before its first layout.
++  PrepareTab(tabs_api.mojom.NodeId tab_id, int32 width, int32 height) => ();
++  // Primary windows use the original empty suffix. Transient windows get null.
++  GetWorkspaceWindow() => (bool little, string? window_id, string? source_id,
++                           bool? system_dark);
++  PromoteLittleWindow(string destination);
++  DeveloperAction(string action) => (bool success);
++
+   // Get the guest id for a tab id and connect up the GuestHandler.
+   GetGuestIdForTabId(
+       tabs_api.mojom.NodeId tab_id,
+       pending_receiver<GuestHandler> handler)
+-      => (mojo_base.mojom.UnguessableToken guest_id);
++      => (mojo_base.mojom.UnguessableToken? guest_id);
+ 
+   // Load TabSearch in a guest contents and returns the guest id.
+   LoadTabSearch() => (mojo_base.mojom.UnguessableToken guest_id);
+@@ -90,6 +585,8 @@ interface PageHandler {
+   // Shows the back or forward navigation history context menu.
+   // `is_back` is true for the back button menu, false for forward.
+   ShowBackForwardMenu(bool is_back);
++  // The sender identifies a split pane and its button in client coordinates.
++  ShowPaneHistory(tabs_api.mojom.NodeId tab_id, bool is_back, int32 x, int32 y);
+ 
+   // How far to offset tab strip to avoid overlapping with the caption buttons.
+   GetTabStripInset() => (int32 width);
+@@ -111,6 +608,20 @@ enum SecurityIcon {
+ 
+ // Browser-side handler for requests from a GuestContents.
+ interface GuestHandler {
++  SetAutomaticPictureInPicture(bool enabled);
++  // Preserve the current editor only when dismissing onto bare page space.
++  CanResumeEditor(int32 x, int32 y) => (bool resume);
++  // -1 goes back, 0 reloads and 1 goes forward on a new foreground tab.
++  OpenNavigationTab(int32 history_offset);
++  SetPeekEnabled(bool enabled);
++  SetLinkGestures(bool shift_peek, bool little_links, int32 little_bar);
++  SetBoost(string origin, string style);
++  SetPresented(bool visible);
++  SetMuted(bool muted);
++  SetPlayback(bool play);
++  EnterPictureInPicture();
++  Inspect(bool console);
++
+   // Navigates the GuestContents to `src`.
+   Navigate(url.mojom.Url src);
+ 
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
+index 4f02bc07a50f51e65de8eaaabdb63f998012123d..99e4364319cd0425e789ba84757428c7c2702213 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
++++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
+@@ -5,15 +5,32 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_
+ #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_
+ 
++#include <map>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/time/time.h"
+ #include "base/values.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "chrome/browser/ui/views/tab_search_bubble_host.h"
+ #include "chrome/browser/ui/webui_browser/browser.mojom.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "components/browser_apis/tab_strip/types/node_id.h"
++#include "components/download/content/public/all_download_item_notifier.h"
++#include "components/sessions/core/tab_restore_service.h"
++#include "components/sessions/core/tab_restore_service_observer.h"
+ #include "content/public/browser/document_service.h"
++#include "content/public/browser/download_manager.h"
+ #include "content/public/browser/web_contents.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "ui/gfx/geometry/point.h"
++
++namespace network {
++class SimpleURLLoader;
++}
+ 
+ class AppMenu;
+ class AppMenuModel;
+@@ -21,14 +38,19 @@ class BackForwardMenuModel;
+ class BrowserWindowInterface;
+ 
+ namespace views {
+-class MenuModelAdapter;
+ class MenuRunner;
+ }  // namespace views
+ 
++namespace ui {
++class GlobalAcceleratorListener;
++}
+ class WebUIBrowserUI;
+ 
+ class WebUIBrowserPageHandler
+-    : public content::DocumentService<webui_browser::mojom::PageHandler> {
++    : public content::DocumentService<webui_browser::mojom::PageHandler>,
++      public download::AllDownloadItemNotifier::Observer,
++      public sessions::TabRestoreServiceObserver,
++      public TabStripModelObserver {
+  public:
+   WebUIBrowserPageHandler(
+       content::RenderFrameHost& render_frame_host,
+@@ -48,6 +70,156 @@ class WebUIBrowserPageHandler
+       const tabs_api::NodeId& tab_id,
+       mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
+       GetGuestIdForTabIdCallback callback) override;
++  void SetWindowMaterial(webui_browser::mojom::WindowMaterialPtr material,
++                         bool adjusting,
++                         bool preview) override;
++  void ConfigureFrame(const std::vector<std::string>& shortcuts,
++                      bool show_controls,
++                      bool overlay,
++                      const std::string& appearance,
++                      double sidebar_width,
++                      bool muted,
++                      bool watch_sidebar_edge,
++                      bool allow_space_swipes,
++                      bool dragging_tabs) override;
++  void MoveTabsToWindowAtPointer(
++      const std::string& move_id,
++      std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++      MoveTabsToWindowAtPointerCallback callback) override;
++  void ShowContextActions(
++      int32_t x,
++      int32_t y,
++      std::vector<webui_browser::mojom::ContextActionPtr> actions,
++      ShowContextActionsCallback callback) override;
++  void ListenForLittle(bool enabled, ListenForLittleCallback callback) override;
++  void ClaimTab(const std::string& id,
++                const std::string& family,
++                ClaimTabCallback callback) override;
++  void HandOffToWindow(const std::string& destination,
++                       const std::string& move_id,
++                       std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++                       HandOffToWindowCallback callback) override;
++  void CanPasteWebURL(CanPasteWebURLCallback callback) override;
++  void ShowCommandMenu(int32_t x,
++                       int32_t y,
++                       bool has_text,
++                       bool has_selection,
++                       const std::string& service_text,
++                       ShowCommandMenuCallback callback) override;
++  void SetWorkspaceMenuState(
++      webui_browser::mojom::WorkspaceMenuStatePtr state) override;
++  void GetWorkspaceSymbols(GetWorkspaceSymbolsCallback callback) override;
++  void GetPrivateShiftPeek(GetPrivateShiftPeekCallback reply) override;
++  void LoadWorkspace(LoadWorkspaceCallback callback) override;
++  void LegacyWorkspaceRetired() override;
++  void ImportLegacyWorkspaces(
++      std::vector<webui_browser::mojom::LegacyWorkspacePtr> windows,
++      ImportLegacyWorkspacesCallback callback) override;
++  void CommitWorkspace(uint32_t revision,
++                       webui_browser::mojom::WorkspaceDeltaPtr changes,
++                       CommitWorkspaceCallback callback) override;
++  void GetBrowserPreferences(GetBrowserPreferencesCallback callback) override;
++  void OpenProfileDownloads(const std::string& id,
++                            OpenProfileDownloadsCallback callback) override;
++  void OpenWorkspaceProfile(const std::string& id,
++                            webui_browser::mojom::SpaceDesignPtr design,
++                            webui_browser::mojom::SpacePackagePtr transfer,
++                            OpenWorkspaceProfileCallback callback) override;
++  void WorkspaceReady() override;
++  void GetIdleTabs(const std::vector<tabs_api::NodeId>& ids,
++                   GetIdleTabsCallback callback) override;
++  void SetBrowserPreference(webui_browser::mojom::BrowserPreference name,
++                            bool enabled,
++                            SetBrowserPreferenceCallback callback) override;
++  void GetTabPreview(const tabs_api::NodeId& id,
++                     GetTabPreviewCallback callback) override;
++  void GetDownloads(GetDownloadsCallback callback) override;
++  void RevealDownload(const std::string& guid) override;
++  void OpenDownload(const std::string& guid) override;
++  void TrashDownload(const std::string& guid,
++                     TrashDownloadCallback callback) override;
++  void DownloadThumbnail(const std::string& guid,
++                         DownloadThumbnailCallback callback) override;
++  void DownloadCommand(
++      const std::string& guid,
++      webui_browser::mojom::DownloadOperation operation) override;
++  void RequestPermissionChips() override;
++  void PermissionChipInput(
++      bool indicator,
++      uint32_t token,
++      webui_browser::mojom::PermissionChipEvent event) override;
++  void GetExtensionActions(GetExtensionActionsCallback callback) override;
++  void ExtensionCommand(webui_browser::mojom::ExtensionOperation operation,
++                        const std::string& id,
++                        const std::optional<tabs_api::NodeId>& tab_id,
++                        ExtensionCommandCallback callback) override;
++  void MovePinnedExtension(const std::string& id,
++                           const std::string& target,
++                           MovePinnedExtensionCallback callback) override;
++  void FindInPage() override;
++  void OpenBrowserWindow(bool incognito) override;
++  void ReloadIgnoringCache() override;
++  void ConfirmDeleteSpace(const std::string& space,
++                          const std::string& destination,
++                          ConfirmDeleteSpaceCallback callback) override;
++  void ClearSiteData(const GURL& site,
++                     bool cookies,
++                     ClearSiteDataCallback callback) override;
++  void ShareLink(const GURL& url) override;
++  void ShareLinks(const std::string& title,
++                  const std::vector<std::string>& links,
++                  ShareLinksCallback callback) override;
++  void AlignmentHaptic() override;
++  void GetPrivateSuggestions(const std::string& query,
++                             GetPrivateSuggestionsCallback callback) override;
++  void SearchUrl(const std::string& query, SearchUrlCallback callback) override;
++  void GetCommandHistory(const std::string& prefix,
++                         GetCommandHistoryCallback callback) override;
++  void OpenPeek(webui_browser::mojom::PeekRequestPtr request,
++                int32_t width,
++                int32_t height,
++                OpenPeekCallback callback) override;
++  void OnTabCloseCancelled(const tabs::TabInterface* tab) override;
++  void GetWorkspaceTabId(const tabs_api::NodeId& tab_id,
++                         bool closed,
++                         GetWorkspaceTabIdCallback callback) override;
++  void RecoverWorkspaceTabs(
++      std::vector<webui_browser::mojom::SavedWorkspaceTabPtr> tabs,
++      RecoverWorkspaceTabsCallback callback) override;
++  void FinishWorkspaceRestore(FinishWorkspaceRestoreCallback callback) override;
++  void RecoverArchivedTab(webui_browser::mojom::SavedWorkspaceTabPtr tab,
++                          RecoverArchivedTabCallback callback) override;
++  void OpenWorkspacePage(const GURL& url,
++                         int32_t width,
++                         int32_t height,
++                         OpenWorkspacePageCallback callback) override;
++  void OnTabStripModelChanged(
++      TabStripModel* model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void TabRestoreServiceLoaded(sessions::TabRestoreService* service) override;
++  void TabRestoreServiceDestroyed(
++      sessions::TabRestoreService* service) override;
++  void OpenLittleWindow(const std::optional<GURL>& url) override;
++  void ExpandLittleWindow(ExpandLittleWindowCallback callback) override;
++  void PrepareTab(const tabs_api::NodeId& tab_id,
++                  int32_t width,
++                  int32_t height,
++                  PrepareTabCallback callback) override;
++  void GetWorkspaceWindow(GetWorkspaceWindowCallback callback) override;
++  void PromoteLittleWindow(const std::string& destination) override;
++  void DeveloperAction(const std::string& action,
++                       DeveloperActionCallback callback) override;
++  void OnDownloadCreated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void OnManagerInitialized(content::DownloadManager* manager) override;
++  void OnDownloadUpdated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void OnDownloadRemoved(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void WillCloseAllTabs(TabStripModel* model) override;
++  void CloseAllTabsStopped(TabStripModel* model,
++                           CloseAllStoppedReason reason) override;
+   void LoadTabSearch(LoadTabSearchCallback callback) override;
+   void ShowTabSearchBubble(const std::string& anchor_name) override;
+   void OpenAppMenu() override;
+@@ -59,21 +231,41 @@ class WebUIBrowserPageHandler
+   void Restore() override;
+   void Close() override;
+   void ShowBackForwardMenu(bool is_back) override;
++  void ShowPaneHistory(const tabs_api::NodeId& tab_id,
++                       bool is_back,
++                       int32_t x,
++                       int32_t y) override;
+   void GetTabStripInset(GetTabStripInsetCallback callback) override;
+ 
+   static int GetTabStripInsetWidth();
++#if BUILDFLAG(IS_MAC)
++  static base::ScopedClosureRunner OverrideLittleListenerForTesting(
++      ui::GlobalAcceleratorListener* listener);
++#endif
+ 
+  private:
+   ~WebUIBrowserPageHandler() override;
+ 
+   BrowserWindowInterface* GetBrowser();
+   WebUIBrowserWindow* GetBrowserWindow();
++  void RunHistoryMenu(bool is_back, const gfx::Rect& bounds);
++  void SwitchToWorkspaceProfile(const std::string& id,
++                                webui_browser::mojom::SpaceDesignPtr design,
++                                webui_browser::mojom::SpacePackagePtr transfer,
++                                bool downloads,
++                                OpenWorkspaceProfileCallback callback);
++  download::DownloadItem* FindDownloadForAction(const std::string& guid);
+ 
++  std::optional<std::string> workspace_source_;
++  std::optional<base::UnguessableToken> devtools_id_;
++  // Consent belongs to this shell document and the selected provider only.
++  std::string private_suggest_provider_;
++  std::unique_ptr<network::SimpleURLLoader> private_suggest_request_;
++  std::string devtools_panel_;
+   std::unique_ptr<AppMenuModel> menu_model_;
+   std::unique_ptr<AppMenu> menu_;
+ 
+   std::unique_ptr<BackForwardMenuModel> back_forward_menu_model_;
+-  std::unique_ptr<views::MenuModelAdapter> back_forward_menu_model_adapter_;
+   std::unique_ptr<views::MenuRunner> back_forward_menu_runner_;
+ 
+   std::unique_ptr<content::WebContents> tab_search_contents_;
+@@ -81,10 +273,48 @@ class WebUIBrowserPageHandler
+ 
+   std::unique_ptr<content::WebContents> glic_contents_;
+ 
++  std::map<std::string, int32_t> closed_sessions_;
++  std::vector<base::OnceCallback<void(sessions::TabRestoreService*)>>
++      pending_restores_;
++  base::ScopedObservation<sessions::TabRestoreService,
++                          sessions::TabRestoreServiceObserver>
++      archive_{this};
++
+   // During WebContents destroy, the WebUI object is destroyed before document
+   // services, causing a raw_ptr of BrowserUI dangling here, so use a weak ptr
+   // instead.
+   base::WeakPtr<WebUIBrowserUI> controller_;
++  base::CallbackListSubscription browser_closed_;
++#if BUILDFLAG(IS_MAC)
++  static void MoveToReadyWorkspace(
++      base::WeakPtr<WebUIBrowserUI> controller,
++      const std::string& move_id,
++      std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++      gfx::Point drop_point,
++      MoveTabsToWindowAtPointerCallback callback,
++      WebUIBrowserUI* receiver);
++  base::CallbackListSubscription appearance_changed_;
++  base::ScopedClosureRunner remove_global_shortcut_;
++  base::ScopedClosureRunner remove_swipe_monitor_;
++  double swipe_width_ = 0;
++  double edge_extent_ = 0;
++  bool swipe_overlay_ = false;
++#endif
++  base::ScopedClosureRunner remove_key_monitor_;
++  // Cleared on mouse-down. The scoped monitor below is removed first.
++  bool dragging_tabs_ = false;
++  base::WeakPtr<WebUIBrowserUI> drop_target_;
++  gfx::Point drop_point_{-1, -1};
++  bool dropped_on_desktop_ = false;
++  base::ScopedClosureRunner remove_drag_monitor_;
++  base::ScopedClosureRunner remove_edge_monitors_;
++  download::AllDownloadItemNotifier downloads_;
++#if BUILDFLAG(IS_MAC)
++  std::string selected_download_;
++  base::TimeTicks download_selection_expires_;
++  base::WeakPtrFactory<WebUIBrowserPageHandler> menu_weak_factory_{this};
++#endif
++  base::WeakPtrFactory<WebUIBrowserPageHandler> history_requests_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_
