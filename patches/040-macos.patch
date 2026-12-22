@@ -1,0 +1,2443 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc7c348e7f 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -110,6 +110,8 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/color_provider_browser_helper.h"
+ #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/common/chrome_features.h"
+@@ -337,6 +339,20 @@ void ConfigureNSAppForKioskMode() {
+       NSApplicationPresentationFullScreen;
+ }
+ 
++// Snapshot in activation order before changing the key window.
++NSArray<NSWindow*>* LittleWindows() {
++  NSMutableArray<NSWindow*>* result = [NSMutableArray array];
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [result](BrowserWindowInterface* browser) {
++        auto* window = WebUIBrowserWindow::FromBrowser(browser);
++        if (window && window->little_parent()) {
++          [result addObject:window->GetNativeWindow().GetNativeNSWindow()];
++        }
++        return true;
++      });
++  return result;
++}
++
+ // Returns the list of windows for all browser windows (excluding apps).
+ NSSet<NSWindow*>* GetBrowserWindows() {
+   NSMutableSet<NSWindow*>* result = [NSMutableSet set];
+@@ -920,6 +936,9 @@ - (void)mainMenuCreated {
+ 
+   // Initialize the Profile menu.
+   [self initProfileMenu];
++  if (webui_browser::IsWebUIBrowserEnabled()) {
++    webui_browser::InstallWorkspaceMenus(NSApp.mainMenu);
++  }
+ }
+ 
+ - (void)unregisterEventHandlers {
+@@ -1585,6 +1604,9 @@ - (BOOL)canOpenNewBrowser {
+ // browser).
+ - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+   SEL action = [item action];
++  if (action == @selector(toggleLittleWindows:)) {
++    return YES;
++  }
+   BOOL enable = NO;
+   // Whether the profile is loaded and opening a new browser window is allowed.
+   BOOL canOpenNewBrowser = [self canOpenNewBrowser];
+@@ -2104,7 +2126,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+   }
+   // Re-use an existing browser, or create a new one.
+   if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
+-    chrome::ShowSettings(browser);
++    if (!webui_browser::HandleMenuCommand(browser, IDC_OPTIONS)) {
++      chrome::ShowSettings(browser);
++    }
+   } else {
+     chrome::OpenOptionsWindow(profile);
+   }
+@@ -2144,6 +2168,16 @@ - (void)commandFromDock:(id)sender {
+   [self commandDispatch:sender];
+ }
+ 
++- (void)toggleLittleWindows:(NSMenuItem*)sender {
++  for (NSWindow* window in LittleWindows().reverseObjectEnumerator) {
++    if (sender.tag) {
++      [window orderOut:nil];
++    } else {
++      [window makeKeyAndOrderFront:nil];
++    }
++  }
++}
++
+ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+   NSMenu* dockMenu = [[NSMenu alloc] initWithTitle:@""];
+ 
+@@ -2197,6 +2231,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+     [dockMenu addItem:item];
+   }
+ 
++  if (webui_browser::IsWebUIBrowserEnabled()) {
++    webui_browser::AddWorkspaceDockActions(dockMenu);
++  }
++
++  NSArray<NSWindow*>* little = LittleWindows();
++  if (little.count) {
++    BOOL hide = NO;
++    for (NSWindow* window in little) {
++      hide |= window.visible && !window.miniaturized;
++    }
++    [dockMenu addItem:[NSMenuItem separatorItem]];
++    item = [[NSMenuItem alloc]
++        initWithTitle:hide ? @"Hide All Little Afterglow Windows"
++                           : @"Show All Little Afterglow Windows"
++               action:@selector(toggleLittleWindows:)
++        keyEquivalent:@""];
++    item.tag = hide;
++    item.target = self;
++    [dockMenu addItem:item];
++  }
+   return dockMenu;
+ }
+ 
+@@ -2657,6 +2711,13 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+   // window, not in PWA/app windows which cannot accept new tabs.
+   BrowserWindowInterface* browser =
+       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
++  // Single, ordinary web links can use the open workspace's route preferences.
++  // Keep Chromium's launch handling for custom protocols, batches and startup.
++  if (tabs.size() == 1 && !tabs.front().is_untrusted_launch &&
++      !profile->IsOffTheRecord() &&
++      webui_browser::OpenExternalLink(browser, tabs.front().url)) {
++    return;
++  }
+   int startupIndex = TabStripModel::kNoTab;
+   content::WebContents* startupContent = nullptr;
+   if (browser && browser->GetTabStripModel()->count() == 1) {
+diff --git a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm b/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
+index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf72ddc7a70 100644
+--- a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
++++ b/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
+@@ -9,11 +9,13 @@
+ 
+ #include <memory>
+ 
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/ptr_util.h"
+ #import "chrome/browser/chrome_browser_application_mac.h"
+ #include "chrome/browser/ui/blocked_content/popunder_preventer.h"
+ #include "chrome/browser/ui/javascript_dialogs/chrome_javascript_app_modal_dialog_view_factory.h"
++#include "chrome/common/chrome_features.h"
+ #include "components/javascript_dialogs/app_modal_dialog_controller.h"
+ #include "components/javascript_dialogs/app_modal_dialog_manager.h"
+ #include "components/remote_cocoa/app_shim/alert.h"
+@@ -74,7 +76,7 @@
+         if (controller_->is_reload()) {
+           params->primary_button_text = l10n_util::GetStringUTF16(
+               IDS_BEFORERELOAD_MESSAGEBOX_OK_BUTTON_LABEL);
+-        } else {
++        } else if (!base::FeatureList::IsEnabled(features::kWebium)) {
+           params->primary_button_text = l10n_util::GetStringUTF16(
+               IDS_BEFOREUNLOAD_MESSAGEBOX_OK_BUTTON_LABEL);
+         }
+@@ -149,8 +151,15 @@
+   } else {
+     // Otherwise create an remote_cocoa::AlertBridge directly in-process. Note
+     // that `alert_bridge` will delete itself.
+-    alert_bridge_ = new remote_cocoa::AlertBridge(
++    auto* bridge = new remote_cocoa::AlertBridge(
+         mojo::PendingReceiver<remote_cocoa::mojom::AlertBridge>());
++    if (controller_->is_before_unload_dialog() &&
++        base::FeatureList::IsEnabled(features::kWebium)) {
++      bridge->SetCompactParent(controller_->web_contents()
++                                   ->GetTopLevelNativeWindow()
++                                   .GetNativeNSWindow());
++    }
++    alert_bridge_ = bridge;
+   }
+ 
+   alert_bridge_->Show(
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656edf040c0 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
++++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
+@@ -5,27 +5,68 @@
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ 
+ #import <AppKit/AppKit.h>
++#import <Carbon/Carbon.h>
++#import <QuartzCore/QuartzCore.h>
++#import <QuickLookThumbnailing/QuickLookThumbnailing.h>
+ 
++#include <algorithm>
++#include <cmath>
++#include <optional>
++#include <utility>
++
++#include "base/apple/foundation_util.h"
++#include "base/apple/owned_objc.h"
++#include "base/functional/bind.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/strings/sys_string_conversions.h"
++#include "base/task/bind_post_task.h"
+ #include "build/build_config.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/apps/app_shim/app_shim_host_mac.h"
+ #include "chrome/browser/apps/app_shim/app_shim_manager_mac.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #import "chrome/browser/ui/cocoa/browser_window_command_handler.h"
+ #import "chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h"
++#import "chrome/browser/ui/webui_browser/workspace_material_mac.h"
++#include "chrome/browser/ui/webui_browser/workspace_service.h"
+ #include "components/input/native_web_keyboard_event.h"
++#import "components/remote_cocoa/app_shim/browser_native_widget_window_mac.h"
+ #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
+ #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
++#include "ui/content_accelerators/accelerator_util.h"
++#include "ui/events/cocoa/cocoa_event_utils.h"
+ #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
++#include "ui/views/focus/focus_manager.h"
+ #include "ui/views/widget/native_widget_mac.h"
+ 
+ #if !BUILDFLAG(IS_MAC)
+ #error "This file is macOS-only and should not be included on other platforms."
+ #endif
+ 
++// static
++void WebUIBrowserWebContentsDelegate::ConfigureSettingsWindow(
++    views::Widget* widget) {
++  NSWindow* window = widget->GetNativeWindow().GetNativeNSWindow();
++  window.toolbarStyle = NSWindowToolbarStylePreference;
++  window.tabbingMode = NSWindowTabbingModeDisallowed;
++}
++
+ namespace {
+ 
+ AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
+@@ -37,6 +78,96 @@
+   return shim_manager->GetHostForRemoteCocoaBrowser(browser);
+ }
+ 
++ui::GlobalAcceleratorListener* g_test_little_listener = nullptr;
++
++ui::GlobalAcceleratorListener* LittleListener() {
++  return g_test_little_listener ? g_test_little_listener
++                                : ui::GlobalAcceleratorListener::GetInstance();
++}
++
++// One system registration. Only opted-in regular profiles are eligible.
++// The observer outlives the AppKit event, including during browser shutdown.
++class LittleShortcut final : public ui::GlobalAcceleratorListener::Observer {
++ public:
++  static LittleShortcut& Get() {
++    static base::NoDestructor<LittleShortcut> instance;
++    return *instance;
++  }
++
++  bool Add(WebUIBrowserUI* ui) {
++    auto* listener = LittleListener();
++    if (!listener || listener->IsShortcutHandlingSuspended()) {
++      return false;
++    }
++    if (!registered_ && !listener->RegisterAccelerator(key_, this)) {
++      return false;
++    }
++    registered_ = true;
++    owners_.push_back(ui->GetWeakPtr());
++    return true;
++  }
++
++  void Remove(base::WeakPtr<WebUIBrowserUI> ui) {
++    std::erase_if(owners_, [&](const auto& owner) {
++      return !owner || owner.get() == ui.get();
++    });
++    UnregisterIfUnused();
++  }
++
++  void UnregisterIfUnused() {
++    if (owners_.empty() && registered_) {
++      auto* listener = LittleListener();
++      if (listener && listener->IsShortcutHandlingSuspended()) {
++        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++            FROM_HERE,
++            base::BindOnce(&LittleShortcut::UnregisterIfUnused,
++                           base::Unretained(this)),
++            base::Seconds(1));
++      } else if (listener) {
++        listener->UnregisterAccelerator(key_, this);
++        registered_ = false;
++      }
++    }
++  }
++
++  void OnKeyPressed(const ui::Accelerator& key) override {
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* browser) {
++          auto* window = WebUIBrowserWindow::FromBrowser(browser);
++          if (!window || window->little_parent() || !window->workspace_id() ||
++              browser->IsDeleteScheduled() ||
++              browser->GetProfile()->IsOffTheRecord() ||
++              !std::ranges::any_of(owners_, [&](const auto& owner) {
++                return owner && owner->browser() &&
++                       owner->browser()->GetProfile() == browser->GetProfile();
++              })) {
++            return true;
++          }
++          auto* ui = window->GetWebUIBrowserUI();
++          if (!ui || !ui->page()) {
++            return true;
++          }
++          if (!g_test_little_listener) {
++            [NSApp activate];
++          }
++          ui->page()->Shortcut("cmd+alt+n");
++          return false;
++        });
++  }
++
++  void ExecuteCommand(const std::string&, const std::string&) override {}
++
++ private:
++  const ui::Accelerator key_{ui::VKEY_N, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN};
++  bool registered_ = false;
++  std::vector<base::WeakPtr<WebUIBrowserUI>> owners_;
++};
++
++bool RecordingExtensionShortcut() {
++  auto* listener = ui::GlobalAcceleratorListener::GetInstance();
++  return listener && listener->IsShortcutHandlingSuspended();
++}
++
+ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+   // |event.skip_if_unhandled| is true when it shouldn't be handled by the
+   // browser if it was ignored by the renderer. See http://crbug.com/41018016.
+@@ -54,8 +185,1390 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+   return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
+ }
+ 
++NSString* ShortcutName(NSEvent* event) {
++  NSEventModifierFlags flags = event.modifierFlags;
++  NSMutableString* name = [NSMutableString string];
++  if (flags & NSEventModifierFlagCommand) {
++    [name appendString:@"cmd+"];
++  }
++  if (flags & NSEventModifierFlagControl) {
++    [name appendString:@"ctrl+"];
++  }
++  if (flags & NSEventModifierFlagOption) {
++    [name appendString:@"alt+"];
++  }
++  if (flags & NSEventModifierFlagShift) {
++    [name appendString:@"shift+"];
++  }
++  // AppKit may return an empty character string for a modified function key.
++  // Key codes for navigation keys are independent of the keyboard layout.
++  switch (event.keyCode) {
++    case kVK_LeftArrow:
++      return [name stringByAppendingString:@"left"];
++    case kVK_RightArrow:
++      return [name stringByAppendingString:@"right"];
++    case kVK_UpArrow:
++      return [name stringByAppendingString:@"up"];
++    case kVK_DownArrow:
++      return [name stringByAppendingString:@"down"];
++  }
++  NSString* key = [event charactersByApplyingModifiers:0].lowercaseString;
++  if (key.length != 1) {
++    return nil;
++  }
++  switch ([key characterAtIndex:0]) {
++    case 25:  // AppKit backtab.
++    case '\t':
++      key = @"tab";
++      break;
++    case ' ':
++      key = @"space";
++      break;
++    case 27:
++      key = @"escape";
++      break;
++  }
++  return [name stringByAppendingString:key];
++}
++
+ }  // namespace
+ 
++// A previously registered action must not launch while its replacement
++// shortcut is being entered in chrome://extensions/shortcuts.
++@interface AfterglowCommandDispatcherDelegate : ChromeCommandDispatcherDelegate
++@end
++
++@implementation AfterglowCommandDispatcherDelegate
++- (ui::PerformKeyEquivalentResult)prePerformKeyEquivalent:(NSEvent*)event
++                                                   window:(NSWindow*)window {
++  if (RecordingExtensionShortcut()) {
++    return ui::PerformKeyEquivalentResult::kUnhandled;
++  }
++  return [super prePerformKeyEquivalent:event window:window];
++}
++@end
++
++// Kept below Chromium's compositor by the remote_cocoa subview sorter. Only
++// the transparent parts of the WebUI shell expose this material.
++@interface AfterglowFrameMaterial : NSVisualEffectView
++@property(nonatomic, readonly) AfterglowWindowTint* windowTint;
++- (void)setControlsVisible:(BOOL)visible
++                   overlay:(BOOL)overlay
++              sidebarWidth:(CGFloat)sidebarWidth
++                     muted:(BOOL)muted;
++@end
++
++@implementation AfterglowFrameMaterial {
++  NSArray<CALayer*>* _rims;
++  NSTrackingArea* _tracking;
++  __weak NSView* _trackingHost;
++  BOOL _showControls;
++  BOOL _overlay;
++  BOOL _hovered;
++  BOOL _muted;
++  BOOL _configured;
++  BOOL _retracting;
++  NSUInteger _slide;
++}
++
++@synthesize windowTint = _windowTint;
++
++- (instancetype)initWithFrame:(NSRect)frame {
++  if ((self = [super initWithFrame:frame])) {
++    self.material = NSVisualEffectMaterialSidebar;
++    self.blendingMode = NSVisualEffectBlendingModeBehindWindow;
++    self.state = NSVisualEffectStateActive;
++    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++    self.wantsLayer = YES;
++    _windowTint = [[AfterglowWindowTint alloc] initWithFrame:self.bounds];
++    [self addSubview:_windowTint];
++    _showControls = YES;
++    _rims = @[ [CALayer layer], [CALayer layer], [CALayer layer] ];
++  }
++  return self;
++}
++
++- (NSView*)hitTest:(NSPoint)point {
++  return nil;
++}
++
++- (BOOL)isAccessibilityElement {
++  return NO;
++}
++
++- (void)viewWillMoveToWindow:(NSWindow*)window {
++  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
++  if (self.window) {
++    [center removeObserver:self name:nil object:self.window];
++    [center removeObserver:self
++                      name:NSApplicationDidBecomeActiveNotification
++                    object:NSApp];
++    [center removeObserver:self
++                      name:NSApplicationDidResignActiveNotification
++                    object:NSApp];
++    [_trackingHost removeTrackingArea:_tracking];
++    _tracking = nil;
++    _trackingHost = nil;
++    for (CALayer* rim in _rims) {
++      [rim removeFromSuperlayer];
++    }
++  }
++  [super viewWillMoveToWindow:window];
++  if (window) {
++    // A browser can remain the main window while another application is key.
++    for (NSNotificationName name in @[
++           NSApplicationDidBecomeActiveNotification,
++           NSApplicationDidResignActiveNotification
++         ]) {
++      [center addObserver:self
++                 selector:@selector(windowStateChanged:)
++                     name:name
++                   object:NSApp];
++    }
++    for (NSNotificationName name in @[
++           NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
++           NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification,
++           NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification,
++           NSWindowDidEnterFullScreenNotification,
++           NSWindowDidExitFullScreenNotification
++         ]) {
++      [center addObserver:self
++                 selector:@selector(windowStateChanged:)
++                     name:name
++                   object:window];
++    }
++  }
++}
++
++- (void)viewDidMoveToWindow {
++  [super viewDidMoveToWindow];
++  [self updateControls];
++}
++
++- (void)viewDidChangeEffectiveAppearance {
++  [super viewDidChangeEffectiveAppearance];
++  [self updateControls];
++}
++
++- (void)windowStateChanged:(NSNotification*)notification {
++  [self updateControls];
++}
++
++- (void)setControlsVisible:(BOOL)visible
++                   overlay:(BOOL)overlay
++              sidebarWidth:(CGFloat)sidebarWidth
++                     muted:(BOOL)muted {
++  NSWindow* window = self.window;
++  const BOOL changed = visible != _showControls;
++  const BOOL floating = visible ? overlay : _overlay;
++  const BOOL animate =
++      _configured && changed && std::isfinite(sidebarWidth) &&
++      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
++      !window.inLiveResize && !(window.styleMask & NSWindowStyleMaskFullScreen);
++  _configured = YES;
++  _showControls = visible;
++  _overlay = overlay;
++  _muted = muted;
++  if (!changed) {
++    [self updateControls];
++    return;
++  }
++
++  // Sample the same distances as the sidebar's --glide and --retract curves.
++  // A reversed slide starts at the actual presentation position.
++  NSString* key = @"AfterglowSidebar";
++  const CGFloat hidden =
++      -std::clamp(sidebarWidth, 164.0, 500.0) - (floating ? 5 : 0);
++  CALayer* first = [window standardWindowButton:NSWindowCloseButton].layer;
++  const CGFloat from = [first animationForKey:key] && first.presentationLayer
++                           ? first.presentationLayer.transform.m41
++                       : visible ? hidden
++                                 : 0;
++  const NSUInteger slide = ++_slide;
++  _retracting = animate && !visible;
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  [self updateControls];
++  if (_retracting) {
++    __weak AfterglowFrameMaterial* weakSelf = self;
++    [CATransaction setCompletionBlock:^{
++      AfterglowFrameMaterial* material = weakSelf;
++      if (material && material->_slide == slide) {
++        material->_retracting = NO;
++        [material updateControls];
++        for (CALayer* rim in material->_rims) {
++          [rim.superlayer removeAnimationForKey:key];
++        }
++      }
++    }];
++  }
++  CAKeyframeAnimation* motion = nil;
++  if (animate) {
++    motion =
++        [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
++    NSArray<NSNumber*>* stops;
++    if (floating && visible) {
++      // Match --reveal in base.css, including the brief initial travel
++      // before the sidebar accelerates.
++      stops = @[
++        @0, @0.064, @0.309, @0.55, @0.743, @0.876, @0.953, @1.014, @1.006, @1
++      ];
++      motion.keyTimes = @[
++        @0, @0.0758, @0.1515, @0.2273, @0.303, @0.3788, @0.4545, @0.6, @0.81,
++        @1
++      ];
++      motion.duration = 0.220;
++    } else if (floating) {
++      stops = @[ @0, @0.21, @0.5, @0.76, @0.937, @1 ];
++      motion.duration =
++          0.100 * std::min(1.0, std::abs((hidden - from) / hidden));
++    } else if (visible) {
++      stops = @[
++        @0, @0.441, @0.596, @0.72, @0.821, @0.89, @0.94, @0.977, @0.995, @1
++      ];
++      motion.duration = 0.075;
++    } else {
++      stops = @[
++        @0, @0.23, @0.41, @0.57, @0.704, @0.81, @0.884, @0.937, @0.974, @0.995,
++        @1
++      ];
++      motion.duration = 0.083;
++    }
++    NSMutableArray<NSNumber*>* values = [NSMutableArray array];
++    const CGFloat distance = (visible ? 0 : hidden) - from;
++    for (NSNumber* stop in stops) {
++      [values addObject:@(from + distance * stop.doubleValue)];
++    }
++    motion.values = values;
++    motion.removedOnCompletion = visible;
++    motion.fillMode = kCAFillModeForwards;
++  }
++  for (CALayer* rim in _rims) {
++    if (motion) {
++      [rim.superlayer addAnimation:motion forKey:key];
++    } else {
++      [rim.superlayer removeAnimationForKey:key];
++    }
++  }
++  [CATransaction commit];
++}
++
++- (void)mouseEntered:(NSEvent*)event {
++  _hovered = YES;
++  [self updateControls];
++}
++
++- (void)mouseExited:(NSEvent*)event {
++  _hovered = NO;
++  [self updateControls];
++}
++
++- (void)updateControls {
++  NSWindow* window = self.window;
++  if (!window || !_rims) {
++    return;
++  }
++  const BOOL fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
++  const BOOL visible = _showControls || _retracting;
++  const BOOL active =
++      NSApp.active && (window.isKeyWindow || window.isMainWindow);
++  const BOOL dark =
++      [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
++        NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++      ]] isEqualToString:NSAppearanceNameDarkAqua];
++  const CGFloat offset = _overlay ? 5 : 0;
++  NSView* host = [window standardWindowButton:NSWindowCloseButton].superview;
++  NSRect group = NSZeroRect;
++  NSArray<NSColor*>* colors = @[
++    NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemGreenColor
++  ];
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  for (NSWindowButton type :
++       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
++    NSButton* control = [window standardWindowButton:type];
++    CALayer* rim = _rims[type];
++    if (!control || fullscreen) {
++      // AppKit positions and reveals its own controls in full screen.
++      rim.hidden = YES;
++      continue;
++    }
++    control.hidden = !visible;
++    if (!visible) {
++      continue;
++    }
++    NSRect bounds = control.frame;
++    const CGFloat center_x = 20 + type * 23 + offset;
++    const CGFloat center_y = 24 + offset;
++    bounds.origin.x = center_x - NSWidth(bounds) / 2;
++    bounds.origin.y = (control.superview.isFlipped
++                           ? center_y
++                           : NSHeight(control.superview.bounds) - center_y) -
++                      NSHeight(bounds) / 2;
++    if (!NSEqualRects(control.frame, bounds)) {
++      control.frame = bounds;
++    }
++    group = NSUnionRect(group, [control convertRect:control.bounds
++                                             toView:host]);
++
++    // Decorate the system controls without replacing their native hit targets,
++    // accessibility actions, hover glyphs or the zoom button's tiling menu.
++    if (!control.layer) {
++      control.wantsLayer = YES;
++    }
++    if (rim.superlayer != control.layer) {
++      [control.layer addSublayer:rim];
++    }
++    const CGFloat diameter = MIN(NSWidth(bounds), NSHeight(bounds));
++    rim.bounds = CGRectMake(0, 0, diameter, diameter);
++    rim.position = CGPointMake(NSMidX(control.bounds), NSMidY(control.bounds));
++    rim.cornerRadius = diameter / 2;
++    rim.borderWidth = 1;
++    NSColor* color = colors[type];
++    NSColor* edge = dark ? [[NSColor colorWithWhite:0.07 alpha:1]
++                               blendedColorWithFraction:0.30
++                                                ofColor:color]
++                         : [color colorWithAlphaComponent:0.12];
++    rim.borderColor = edge.CGColor;
++    // An in-window command bar keeps the NSWindow key. Cover the active
++    // system colors with the same neutral centers as an inactive window.
++    NSColor* fill = [NSColor colorWithWhite:1 alpha:dark ? 0.18 : 0];
++    if (_muted && active) {
++      fill = dark
++                 ? [NSColor colorWithSRGBRed:0.35 green:0.35 blue:0.36 alpha:1]
++                 : [NSColor colorWithSRGBRed:0.78 green:0.78 blue:0.84 alpha:1];
++    }
++    rim.backgroundColor = fill.CGColor;
++  }
++  if (_trackingHost != host || !NSEqualRects(_tracking.rect, group)) {
++    [_trackingHost removeTrackingArea:_tracking];
++    _tracking = nil;
++    _trackingHost = nil;
++    _hovered = NO;
++    if (host && !NSIsEmptyRect(group)) {
++      _tracking = [[NSTrackingArea alloc]
++          initWithRect:group
++               options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
++                 owner:self
++              userInfo:nil];
++      [host addTrackingArea:_tracking];
++      _trackingHost = host;
++      _hovered = NSPointInRect(
++          [host convertPoint:window.mouseLocationOutsideOfEventStream
++                    fromView:nil],
++          group);
++    }
++  }
++  const BOOL nativeColors =
++      !visible || fullscreen || _hovered || (active && !_muted);
++  for (CALayer* rim in _rims) {
++    rim.hidden = nativeColors;
++  }
++  [CATransaction commit];
++}
++
++@end
++
++void WebUIBrowserPageHandler::ShareLink(const GURL& url) {
++  auto* window = GetBrowserWindow();
++  if (!window || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++      url.has_username() || url.has_password()) {
++    return;
++  }
++  NSView* view = window->GetNativeWindow().GetNativeNSWindow().contentView;
++  NSURL* link = [NSURL URLWithString:base::SysUTF8ToNSString(url.spec())];
++  if (!view || !link) {
++    return;
++  }
++  NSSharingServicePicker* picker =
++      [[NSSharingServicePicker alloc] initWithItems:@[ link ]];
++  // Center the picker on the copy confirmation's 32 x 27 pt Share button.
++  const auto rect =
++      NSMakeRect(NSWidth(view.bounds) - 62.5,
++                 view.isFlipped ? 28.5 : NSHeight(view.bounds) - 55.5, 32, 27);
++  [picker showRelativeToRect:rect ofView:view preferredEdge:NSRectEdgeMinY];
++}
++
++void WebUIBrowserPageHandler::ShareLinks(const std::string& title,
++                                         const std::vector<std::string>& links,
++                                         ShareLinksCallback callback) {
++  auto* window = GetBrowserWindow();
++  if (!window || window->little_parent() ||
++      window->browser()->GetProfile()->IsOffTheRecord() || links.empty() ||
++      links.size() > 200 || title.size() > 512 ||
++      title.find_first_of("\r\n") != std::string::npos) {
++    std::move(callback).Run(false);
++    return;
++  }
++  NSView* view = window->GetNativeWindow().GetNativeNSWindow().contentView;
++  if (!view) {
++    std::move(callback).Run(false);
++    return;
++  }
++  std::string text = title;
++  for (const auto& link : links) {
++    GURL url(link);
++    const auto host = base::TrimString(url.host(), ".", base::TRIM_TRAILING);
++    if (link.size() > 4096 || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++        url.has_username() || url.has_password() || url.has_ref() ||
++        url.has_query() || url.HostIsIPAddress() || !host.contains('.') ||
++        host.ends_with(".localhost") || host.ends_with(".local") ||
++        host.ends_with(".internal") || host.ends_with(".lan") ||
++        host.ends_with(".home.arpa")) {
++      std::move(callback).Run(false);
++      return;
++    }
++    if (!text.empty()) {
++      text.push_back('\n');
++    }
++    text += url.spec();
++  }
++  NSSharingServicePicker* picker = [[NSSharingServicePicker alloc]
++      initWithItems:@[ base::SysUTF8ToNSString(text) ]];
++  [picker showRelativeToRect:NSMakeRect(NSMidX(view.bounds),
++                                        NSMidY(view.bounds), 1, 1)
++                      ofView:view
++               preferredEdge:NSRectEdgeMinY];
++  std::move(callback).Run(true);
++}
++
++void WebUIBrowserPageHandler::AlignmentHaptic() {
++  auto* window = GetBrowserWindow();
++  if (!window || !window->GetNativeWindow().GetNativeNSWindow().isKeyWindow) {
++    return;
++  }
++  [[NSHapticFeedbackManager defaultPerformer]
++      performFeedbackPattern:NSHapticFeedbackPatternAlignment
++             performanceTime:NSHapticFeedbackPerformanceTimeNow];
++}
++
++base::ScopedClosureRunner
++WebUIBrowserPageHandler::OverrideLittleListenerForTesting(
++    ui::GlobalAcceleratorListener* listener) {
++  CHECK(!g_test_little_listener);
++  g_test_little_listener = listener;
++  return base::ScopedClosureRunner(
++      base::BindOnce([] { g_test_little_listener = nullptr; }));
++}
++
++void WebUIBrowserPageHandler::ListenForLittle(
++    bool enabled,
++    ListenForLittleCallback callback) {
++  auto* window = GetBrowserWindow();
++  if (!window || !window->workspace_id() || !window->workspace_id()->empty() ||
++      window->little_parent() ||
++      window->browser()->GetProfile()->IsOffTheRecord() ||
++      RecordingExtensionShortcut()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  if (!enabled) {
++    remove_global_shortcut_.RunAndReset();
++  } else if (!remove_global_shortcut_) {
++    auto& shortcuts = LittleShortcut::Get();
++    if (!shortcuts.Add(controller_.get())) {
++      std::move(callback).Run(false);
++      return;
++    }
++    remove_global_shortcut_.ReplaceClosure(base::BindOnce(
++        &LittleShortcut::Remove, base::Unretained(&shortcuts), controller_));
++  }
++  std::move(callback).Run(true);
++}
++
++void WebUIBrowserPageHandler::CanPasteWebURL(CanPasteWebURLCallback callback) {
++  auto* window = GetBrowserWindow();
++  if (@available(macOS 15.4, *)) {
++    if (window && !window->browser()->GetProfile()->IsOffTheRecord() &&
++        window->GetNativeWindow().GetNativeNSWindow().isKeyWindow) {
++      __block auto reply =
++          base::BindPostTaskToCurrentDefault(std::move(callback));
++      auto* pattern = NSPasteboardDetectionPatternProbableWebURL;
++      [NSPasteboard.generalPasteboard
++          detectPatternsForPatterns:[NSSet setWithObject:pattern]
++                  completionHandler:^(
++                      NSSet<NSPasteboardDetectionPattern>* matches,
++                      NSError* error) {
++                    std::move(reply).Run(!error &&
++                                         [matches containsObject:pattern]);
++                  }];
++      return;
++    }
++  }
++  std::move(callback).Run(false);
++}
++
++void WebUIBrowserPageHandler::TrashDownload(const std::string& guid,
++                                            TrashDownloadCallback callback) {
++  auto* item = FindDownloadForAction(guid);
++  auto* window = GetBrowserWindow();
++  if (!window || !item ||
++      item->GetState() != download::DownloadItem::COMPLETE ||
++      item->GetFileExternallyRemoved() || !item->CanShowInFolder() ||
++      !item->GetTargetFilePath().IsAbsolute() ||
++      item->GetTargetFilePath() != item->GetFullPath() ||
++      item->GetEndTime().is_null()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  NSURL* url = base::apple::FilePathToNSURL(item->GetTargetFilePath());
++  if (!native.isKeyWindow || native.attachedSheet || !url) {
++    std::move(callback).Run(false);
++    return;
++  }
++  const int64_t size = item->GetReceivedBytes();
++  const auto completed = item->GetEndTime().InSecondsFSinceUnixEpoch();
++  NSAlert* alert = [[NSAlert alloc] init];
++  alert.messageText = @"Move this download to the Trash?";
++  alert.informativeText = url.path;
++  [alert addButtonWithTitle:@"Cancel"];
++  [alert addButtonWithTitle:@"Move to Trash"];
++  __block auto reply = base::BindPostTaskToCurrentDefault(std::move(callback));
++  [alert
++      beginSheetModalForWindow:native
++             completionHandler:^(NSModalResponse response) {
++               if (response != NSAlertSecondButtonReturn) {
++                 // Cancelling the sheet is an intentional no-op.
++                 std::move(reply).Run(true);
++                 return;
++               }
++               // Recheck after confirmation, off the UI thread. A download path
++               // can refer to an edited file, a symlink or even a directory by
++               // now.
++               dispatch_async(
++                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++                     NSDictionary* attributes = [NSFileManager.defaultManager
++                         attributesOfItemAtPath:url.path
++                                          error:nil];
++                     if (![attributes.fileType
++                             isEqualToString:NSFileTypeRegular] ||
++                         size < 0 ||
++                         attributes.fileSize != static_cast<uint64_t>(size) ||
++                         attributes.fileModificationDate.timeIntervalSince1970 >
++                             completed) {
++                       std::move(reply).Run(false);
++                       return;
++                     }
++                     [NSWorkspace.sharedWorkspace
++                               recycleURLs:@[ url ]
++                         completionHandler:^(
++                             NSDictionary<NSURL*, NSURL*>* result,
++                             NSError* error) {
++                           std::move(reply).Run(!error && result[url] != nil);
++                         }];
++                   });
++             }];
++}
++
++void WebUIBrowserPageHandler::DownloadThumbnail(
++    const std::string& guid,
++    DownloadThumbnailCallback callback) {
++  auto* browser = GetBrowser();
++  auto* manager = downloads_.GetManager();
++  auto* item = manager ? manager->GetDownloadByGuid(guid) : nullptr;
++  // Quick Look can maintain its own disk cache. Never submit private files.
++  if (!browser || browser->GetProfile()->IsOffTheRecord() || !item ||
++      item->IsTransient() || item->IsDangerous() || item->IsInsecure() ||
++      item->GetState() != download::DownloadItem::COMPLETE ||
++      item->GetFileExternallyRemoved() || !item->CanShowInFolder() ||
++      !item->GetTargetFilePath().IsAbsolute()) {
++    std::move(callback).Run({});
++    return;
++  }
++  NSURL* url = base::apple::FilePathToNSURL(item->GetTargetFilePath());
++  auto* request = [[QLThumbnailGenerationRequest alloc]
++        initWithFileAtURL:url
++                     size:CGSizeMake(32, 32)
++                    scale:2
++      representationTypes:QLThumbnailGenerationRequestRepresentationTypeAll];
++  // The callback may run on a background queue after the window closes. Do
++  // not capture the handler, manager or item in the completion block.
++  __block auto reply = base::BindPostTaskToCurrentDefault(std::move(callback));
++  [QLThumbnailGenerator.sharedGenerator
++      generateBestRepresentationForRequest:request
++                         completionHandler:^(QLThumbnailRepresentation* result,
++                                             NSError* error) {
++                           CGImageRef image = result.CGImage;
++                           if (!image || CGImageGetWidth(image) > 128 ||
++                               CGImageGetHeight(image) > 128) {
++                             std::move(reply).Run({});
++                             return;
++                           }
++                           NSBitmapImageRep* bitmap =
++                               [[NSBitmapImageRep alloc] initWithCGImage:image];
++                           NSData* data = [bitmap
++                               representationUsingType:NSBitmapImageFileTypePNG
++                                            properties:@{}];
++                           std::string encoded = base::SysNSStringToUTF8(
++                               [data base64EncodedStringWithOptions:0]);
++                           std::move(reply).Run(encoded);
++                         }];
++}
++
++namespace {
++
++using ClaimReply = webui_browser::mojom::PageHandler::ClaimTabCallback;
++void TryHandOff(std::vector<base::WeakPtr<WebUIBrowserUI>> peers,
++                std::string tab,
++                std::string family,
++                std::string destination,
++                ClaimReply reply,
++                bool moved) {
++  while (!peers.empty() && (!peers.back() || !peers.back()->page())) {
++    peers.pop_back();
++  }
++  if (moved || peers.empty()) {
++    std::move(reply).Run(moved);
++    return;
++  }
++  auto peer = peers.back();
++  peers.pop_back();
++  peer->page()->HandOffTab(
++      tab, family, destination,
++      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++          base::BindOnce(&TryHandOff, std::move(peers), tab, family,
++                         destination, std::move(reply)),
++          false));
++}
++
++WebUIBrowserUI* WorkspacePeer(WebUIBrowserWindow* source,
++                              const std::optional<std::string>& destination) {
++  if (!source || source->little_parent() || !source->workspace_id() ||
++      source->browser()->GetProfile()->IsOffTheRecord()) {
++    return nullptr;
++  }
++  WebUIBrowserUI* match = nullptr;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* browser) {
++        if (browser->GetProfile() != source->browser()->GetProfile() ||
++            browser->IsDeleteScheduled()) {
++          return true;
++        }
++        auto* other = WebUIBrowserWindow::FromBrowser(browser);
++        if (other && other != source && !other->little_parent() &&
++            other->workspace_id() &&
++            (!destination || other->workspace_id() == destination)) {
++          match = other->GetWebUIBrowserUI();
++          if (match && match->page()) {
++            return false;
++          }
++        }
++        return true;
++      });
++  return match && match->page() ? match : nullptr;
++}
++}  // namespace
++
++void WebUIBrowserPageHandler::ClaimTab(const std::string& id,
++                                       const std::string& family,
++                                       ClaimTabCallback callback) {
++  auto* target = GetBrowserWindow();
++  if (!target || !target->workspace_id() || family.empty() ||
++      target->browser()->GetProfile()->IsOffTheRecord() ||
++      target->little_parent()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Only the window actually hosting the requested live page can offer it.
++  std::vector<base::WeakPtr<WebUIBrowserUI>> peers;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* candidate) {
++        auto* other = WebUIBrowserWindow::FromBrowser(candidate);
++        if (other && other != target && other->workspace_id() &&
++            !other->little_parent() && !candidate->IsDeleteScheduled() &&
++            candidate->GetProfile() == target->browser()->GetProfile()) {
++          if (auto* ui = other->GetWebUIBrowserUI(); ui && ui->page()) {
++            peers.push_back(ui->GetWeakPtr());
++          }
++        }
++        return true;
++      });
++  std::ranges::reverse(peers);
++  TryHandOff(std::move(peers), id, family, *target->workspace_id(),
++             std::move(callback), false);
++}
++
++void WebUIBrowserPageHandler::HandOffToWindow(
++    const std::string& destination,
++    const std::string& move_id,
++    std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++    HandOffToWindowCallback callback) {
++  auto* peer = WorkspacePeer(GetBrowserWindow(), destination);
++  MoveToReadyWorkspace(controller_, move_id, std::move(tabs),
++                       gfx::Point(-1, -1), std::move(callback), peer);
++}
++
++void WebUIBrowserPageHandler::MoveTabsToWindowAtPointer(
++    const std::string& move_id,
++    std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++    MoveTabsToWindowAtPointerCallback callback) {
++  auto transfer =
++      base::BindOnce(&WebUIBrowserPageHandler::MoveToReadyWorkspace,
++                     controller_, move_id, std::move(tabs), drop_point_,
++                     mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++                         std::move(callback), false, std::string()));
++  // Consume the drop captured on mouse-up. A slow source flush must not
++  // send a tab to whichever window the pointer has since moved over.
++  auto ui = std::exchange(drop_target_, {});
++  if (std::exchange(dropped_on_desktop_, false) && controller_ &&
++      !(NSEvent.pressedMouseButtons & 1)) {
++    auto* window = GetBrowserWindow();
++    if (auto* child = window ? window->OpenBlankWindow() : nullptr) {
++      child->WhenWorkspaceReady(std::move(transfer));
++      return;
++    }
++  }
++  std::move(transfer).Run(ui.get());
++}
++
++void WebUIBrowserPageHandler::MoveToReadyWorkspace(
++    base::WeakPtr<WebUIBrowserUI> controller,
++    const std::string& move_id,
++    std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++    gfx::Point drop_point,
++    MoveTabsToWindowAtPointerCallback callback,
++    WebUIBrowserUI* receiver) {
++  auto ui = receiver ? receiver->GetWeakPtr() : base::WeakPtr<WebUIBrowserUI>();
++  auto* source = controller ? controller->browser() : nullptr;
++  auto* destination = ui ? ui->browser() : nullptr;
++  auto* target =
++      destination ? WebUIBrowserWindow::FromBrowser(destination) : nullptr;
++  NSWindow* hit = target ? target->GetNativeWindow().GetNativeNSWindow() : nil;
++  if (!source || !hit || !ui->page() || source == destination || tabs.empty() ||
++      source->GetProfile() != destination->GetProfile() ||
++      destination->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      target->little_parent() || hit.attachedSheet ||
++      source->IsDeleteScheduled() || destination->IsDeleteScheduled() ||
++      (NSEvent.pressedMouseButtons & 1)) {
++    std::move(callback).Run(false, {});
++    return;
++  }
++  std::vector<tabs_api::NodeId> ids;
++  for (const auto& tab : tabs) {
++    ids.push_back(tab->node);
++  }
++  ui->page()->PrepareWorkspaceMove(
++      move_id, std::move(tabs), drop_point.x(), drop_point.y(),
++      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++          base::BindOnce(
++              [](base::WeakPtr<WebUIBrowserUI> from,
++                 base::WeakPtr<WebUIBrowserUI> to, std::string nonce,
++                 std::vector<tabs_api::NodeId> tab_ids,
++                 MoveTabsToWindowAtPointerCallback reply, bool ready,
++                 const std::string& family) {
++                auto fail = [&] {
++                  if (ready && to && to->page()) {
++                    to->page()->CancelWorkspaceMove();
++                  }
++                  std::move(reply).Run(false, {});
++                };
++                auto* src = from ? from->browser() : nullptr;
++                auto* dst = to ? to->browser() : nullptr;
++                if (!ready || !src || !dst || src->IsDeleteScheduled() ||
++                    dst->IsDeleteScheduled() ||
++                    src->GetProfile() != dst->GetProfile() ||
++                    src->GetTabStripModel()->closing_all() ||
++                    dst->GetTabStripModel()->closing_all()) {
++                  return fail();
++                }
++                // The target flush is asynchronous. Revalidate every tab and
++                // both native owners after it, immediately before the
++                // synchronous move.
++                auto* model = src->GetTabStripModel();
++                std::vector<int> indices;
++                for (const auto& id : tab_ids) {
++                  auto handle = id.ToTabHandle();
++                  const int index = handle ? model->GetIndexOfTab(handle->Get())
++                                           : TabStripModel::kNoTab;
++                  if (index == TabStripModel::kNoTab) {
++                    return fail();
++                  }
++                  indices.push_back(index);
++                }
++                std::ranges::sort(indices);
++                if (std::ranges::adjacent_find(indices) != indices.end()) {
++                  return fail();
++                }
++                if (!src->GetProfile()->IsOffTheRecord()) {
++                  auto* service =
++                      afterglow::WorkspaceService::Get(src->GetProfile());
++                  auto* left = WebUIBrowserWindow::FromBrowser(src);
++                  auto* right = WebUIBrowserWindow::FromBrowser(dst);
++                  if (!service || !left || !right || !left->workspace_id() ||
++                      !right->workspace_id() ||
++                      !service->BeginMove(nonce, *left->workspace_id(),
++                                          *right->workspace_id())) {
++                    return fail();
++                  }
++                }
++                if (indices.size() == static_cast<size_t>(model->count())) {
++                  chrome::AddTabAt(src, GURL(), -1, false);
++                }
++                chrome::MoveTabsToExistingWindow(src, dst, indices);
++                std::move(reply).Run(true, family);
++              },
++              controller, std::move(ui), move_id, std::move(ids),
++              std::move(callback)),
++          false, std::string()));
++}
++
++namespace {
++
++AfterglowFrameMaterial* FrameMaterial(NSWindow* window) {
++  for (NSView* view in window.contentView.subviews) {
++    if (auto* material = base::apple::ObjCCast<AfterglowFrameMaterial>(view)) {
++      return material;
++    }
++  }
++  return nil;
++}
++
++// AppKit routes movement outside the content rect to the desktop or a
++// neighboring window. Listen only while this window can reveal its sidebar.
++// No events are consumed. The shell sees just edge entry and exit.
++base::ScopedClosureRunner ObserveSidebarEdge(
++    NSWindow* window,
++    base::WeakPtr<WebUIBrowserUI> controller,
++    CGFloat extent,
++    bool overlay) {
++  __weak NSWindow* target = window;
++  __block bool near_edge = overlay;
++  auto update = ^{
++    NSWindow* owner = target;
++    if (!owner || !controller || !controller->page()) {
++      return;
++    }
++    // Use the live position for both event sources. AppKit can synthesize
++    // local moves while the traffic lights are animating.
++    NSPoint point = [owner convertPointFromScreen:NSEvent.mouseLocation];
++    // On reveal, track the full sidebar. Input over a SurfaceEmbed may
++    // bypass the shell entirely, leaving its DOM hover state stale.
++    const CGFloat outside = near_edge ? 24 : 16;
++    const bool near = owner.keyWindow && !owner.inLiveResize &&
++                      !owner.attachedSheet && !NSEvent.pressedMouseButtons &&
++                      point.x >= -outside && point.x < extent && point.y >= 0 &&
++                      point.y < NSHeight(owner.frame);
++    if (near != near_edge) {
++      near_edge = near;
++      controller->page()->SidebarEdgeChanged(near);
++    }
++  };
++  // A move during the opening animation can precede monitor installation.
++  // Also check where the pointer ended up when a chooser was dismissed.
++  if (overlay && !NSEvent.pressedMouseButtons) {
++    update();
++  }
++  id local =
++      [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved
++                                            handler:^NSEvent*(NSEvent* event) {
++                                              update();
++                                              return event;
++                                            }];
++  id outside =
++      [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskMouseMoved
++                                             handler:^(NSEvent*) {
++                                               update();
++                                             }];
++  return base::ScopedClosureRunner(base::BindOnce(^{
++    [NSEvent removeMonitor:local];
++    if (outside) {
++      [NSEvent removeMonitor:outside];
++    }
++  }));
++}
++
++// DOM wheel events omit lift and cancellation. Keep the whole horizontal
++// gesture with its starting sidebar, including the inertial tail.
++base::ScopedClosureRunner ObserveSpaceSwipes(
++    NSWindow* window,
++    base::WeakPtr<WebUIBrowserUI> controller,
++    CGFloat left,
++    CGFloat width) {
++  using Phase = webui_browser::mojom::SidebarSwipePhase;
++  enum class Axis { kIgnore, kPending, kHorizontal, kReleased };
++  __weak NSWindow* target = window;
++  __block Axis axis = Axis::kIgnore;
++  __block NSPoint pending = NSZeroPoint;
++  auto handler = ^NSEvent*(NSEvent* event) {
++    NSWindow* owner = target;
++    if (!owner || event.window != owner || !controller || !controller->page()) {
++      return event;
++    }
++    const NSEventPhase phase = event.phase;
++    const double time_ms = event.timestamp * 1000;
++    if (event.momentumPhase != NSEventPhaseNone && phase != NSEventPhaseBegan) {
++      // Some drivers go straight into momentum without a separate lift.
++      if (axis == Axis::kHorizontal) {
++        controller->page()->SidebarSwipe(
++            phase == NSEventPhaseCancelled ? Phase::kCancelled : Phase::kEnded,
++            0, time_ms);
++        axis = Axis::kReleased;
++      }
++      return axis == Axis::kReleased ? nil : event;
++    }
++    if (phase == NSEventPhaseMayBegin) {
++      return event;
++    }
++    if (phase == NSEventPhaseBegan || phase == NSEventPhaseNone) {
++      const NSPoint point =
++          [owner.contentView convertPoint:event.locationInWindow fromView:nil];
++      constexpr auto modifiers =
++          NSEventModifierFlagShift | NSEventModifierFlagControl |
++          NSEventModifierFlagCommand | NSEventModifierFlagOption;
++      const bool inside = point.x >= left && point.x < left + width &&
++                          point.y >= left &&
++                          point.y < NSHeight(owner.contentView.bounds) - left;
++      const bool eligible = inside && !(event.modifierFlags & modifiers) &&
++                            !owner.attachedSheet && !owner.inLiveResize &&
++                            !NSEvent.pressedMouseButtons;
++      if (phase == NSEventPhaseNone) {
++        if (!eligible || std::abs(event.scrollingDeltaX) <=
++                             std::abs(event.scrollingDeltaY)) {
++          return event;
++        }
++        const CGFloat dx =
++            event.hasPreciseScrollingDeltas
++                ? event.scrollingDeltaX
++                : ui::kScrollbarPixelsPerCocoaTick * event.deltaX;
++        controller->page()->SidebarSwipe(Phase::kWheel, -dx, time_ms);
++        return nil;
++      }
++      if (axis == Axis::kHorizontal) {
++        controller->page()->SidebarSwipe(Phase::kCancelled, 0, time_ms);
++      }
++      pending = NSZeroPoint;
++      axis = eligible ? Axis::kPending : Axis::kIgnore;
++    }
++    if (axis == Axis::kIgnore || axis == Axis::kReleased) {
++      return event;
++    }
++    const bool cancelled = phase == NSEventPhaseCancelled;
++    const bool ended = phase == NSEventPhaseEnded;
++    CGFloat dx = event.scrollingDeltaX;
++    Phase step = Phase::kChanged;
++    if (axis == Axis::kPending) {
++      if (ended || cancelled) {
++        axis = Axis::kIgnore;
++        return event;
++      }
++      // The first point or two of a two-finger swipe can wander off axis.
++      pending.x += dx;
++      pending.y += event.scrollingDeltaY;
++      if (std::max(std::abs(pending.x), std::abs(pending.y)) < 3) {
++        return event;
++      }
++      if (std::abs(pending.x) <= std::abs(pending.y)) {
++        axis = Axis::kIgnore;
++        return event;
++      }
++      dx = pending.x;
++      axis = Axis::kHorizontal;
++      step = Phase::kBegan;
++    } else if (ended || cancelled) {
++      axis = Axis::kReleased;
++      step = cancelled ? Phase::kCancelled : Phase::kEnded;
++    }
++    controller->page()->SidebarSwipe(step, -dx, time_ms);
++    return nil;
++  };
++  id monitor =
++      [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
++                                            handler:handler];
++  return base::ScopedClosureRunner(base::BindOnce(^{
++    [NSEvent removeMonitor:monitor];
++    if (axis == Axis::kHorizontal && controller && controller->page()) {
++      controller->page()->SidebarSwipe(Phase::kCancelled, 0, 0);
++    }
++  }));
++}
++
++// Finder can return a window number for an otherwise empty desktop. Query
++// only the hit window's level, without capturing pixels or inspecting names.
++bool IsDesktopHit(NSInteger number) {
++  if (!number) {
++    return true;
++  }
++  if (number < 0) {
++    return false;
++  }
++  NSArray* info = CFBridgingRelease(CGWindowListCopyWindowInfo(
++      kCGWindowListOptionIncludingWindow, static_cast<CGWindowID>(number)));
++  NSDictionary* hit = info.firstObject;
++  NSNumber* level = hit[(__bridge NSString*)kCGWindowLayer];
++  return level &&
++         (level.intValue == CGWindowLevelForKey(kCGDesktopWindowLevelKey) ||
++          level.intValue == CGWindowLevelForKey(kCGDesktopIconWindowLevelKey));
++}
++
++// An embedded tab can receive mouse-up before the shell compositor disables
++// hit testing on the page. Observe only drags from this window, without
++// consuming any events. Keep this independent of changing shortcut bindings.
++base::ScopedClosureRunner ObserveDragEnd(
++    NSWindow* window,
++    base::WeakPtr<WebUIBrowserUI> controller,
++    const bool* dragging_tabs,
++    base::WeakPtr<WebUIBrowserUI>* drop_target,
++    gfx::Point* drop_point,
++    bool* desktop) {
++  __weak NSWindow* target = window;
++  __block std::optional<NSPoint> start;
++  __block bool dragged = false;
++  auto handler = ^NSEvent*(NSEvent* event) {
++    NSView* view = target.contentView;
++    if (!view || event.window != target || !controller || !controller->page()) {
++      return event;
++    }
++    if (event.type == NSEventTypeLeftMouseDragged && start) {
++      dragged = true;
++    }
++    NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
++    if (!view.isFlipped) {
++      point.y = NSHeight(view.bounds) - point.y;
++    }
++    if (event.type == NSEventTypeLeftMouseDown) {
++      drop_target->reset();
++      *drop_point = gfx::Point(-1, -1);
++      *desktop = false;
++      start = point;
++      dragged = false;
++    } else if (start) {
++      if (dragged) {
++        const bool released = event.type == NSEventTypeLeftMouseUp;
++        auto previous = *drop_target;
++        drop_target->reset();
++        *drop_point = gfx::Point(-1, -1);
++        if ((released || *dragging_tabs) &&
++            !NSPointInRect(event.locationInWindow, target.contentView.frame)) {
++          NSPoint screen = [target convertPointToScreen:event.locationInWindow];
++          NSInteger number = [NSWindow windowNumberAtPoint:screen
++                               belowWindowWithWindowNumber:0];
++          NSWindow* hit = [NSApp windowWithWindowNumber:number];
++          auto* browser =
++              hit && hit != target
++                  ? WebUIBrowserWindow::FromNativeWindow(gfx::NativeWindow(hit))
++                  : nullptr;
++          if (browser && !browser->little_parent() && !hit.attachedSheet &&
++              controller->browser() &&
++              browser->browser()->GetProfile() ==
++                  controller->browser()->GetProfile()) {
++            auto* ui = browser->GetWebUIBrowserUI();
++            if (ui && ui->page()) {
++              *drop_target = ui->GetWeakPtr();
++              NSPoint local = [hit.contentView
++                  convertPoint:[hit convertPointFromScreen:screen]
++                      fromView:nil];
++              if (!hit.contentView.isFlipped) {
++                local.y = NSHeight(hit.contentView.bounds) - local.y;
++              }
++              *drop_point =
++                  gfx::Point(std::lround(local.x), std::lround(local.y));
++              if (!released) {
++                ui->page()->PreviewWorkspaceDrop(drop_point->x(),
++                                                 drop_point->y());
++              }
++            }
++          } else if (released && !hit && IsDesktopHit(number)) {
++            // Exclude the Dock, menu bar, and gaps between displays.
++            for (NSScreen* display in NSScreen.screens) {
++              if (NSPointInRect(screen, display.visibleFrame)) {
++                *desktop = true;
++                break;
++              }
++            }
++          }
++        }
++        if (previous && previous->page() &&
++            (released || previous.get() != drop_target->get())) {
++          previous->page()->PreviewWorkspaceDrop(-1, -1);
++        }
++        if (!released) {
++          return event;
++        }
++        controller->page()->MouseDragEnded(
++            std::lround(start->x), std::lround(start->y), std::lround(point.x),
++            std::lround(point.y));
++      }
++      start.reset();
++    }
++    return event;
++  };
++  id monitor = [NSEvent
++      addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown |
++                                            NSEventMaskLeftMouseDragged |
++                                            NSEventMaskLeftMouseUp)
++                                   handler:handler];
++  return base::ScopedClosureRunner(base::BindOnce(^{
++    [NSEvent removeMonitor:monitor];
++  }));
++}
++
++}  // namespace
++
++void webui_browser::RestoreWindowMaterial(WebUIBrowserWindow* window,
++                                          const std::string& id) {
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [FrameMaterial(native).windowTint
++      restoreForProfile:window->browser()->GetProfile()
++              workspace:id];
++}
++
++void WebUIBrowserPageHandler::SetWindowMaterial(
++    webui_browser::mojom::WindowMaterialPtr material,
++    bool adjusting,
++    bool preview) {
++  auto* window = GetBrowserWindow();
++  if (!window) {
++    return;
++  }
++  auto* profile = window->browser()->GetProfile();
++  if (profile->IsOffTheRecord()) {
++    return;
++  }
++  const auto& id = window->workspace_id();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [FrameMaterial(native).windowTint
++      applyMaterial:*material
++          adjusting:adjusting
++        saveToPrefs:id && !preview ? profile->GetPrefs() : nullptr
++          workspace:id.value_or("")];
++}
++
++void WebUIBrowserPageHandler::ConfigureFrame(
++    const std::vector<std::string>& shortcuts,
++    bool show_controls,
++    bool overlay,
++    const std::string& appearance,
++    double sidebar_width,
++    bool muted,
++    bool watch_sidebar_edge,
++    bool allow_space_swipes,
++    bool dragging_tabs) {
++  auto* frame = GetBrowserWindow();
++  if (!frame) {
++    return;
++  }
++  NSWindow* window = frame->GetNativeWindow().GetNativeNSWindow();
++  NSAppearance* style = nil;
++  std::optional<ui::ColorProviderKey::ColorMode> mode;
++  if (appearance == "light") {
++    style = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
++    mode = ui::ColorProviderKey::ColorMode::kLight;
++  } else if (appearance == "dark") {
++    style = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
++    mode = ui::ColorProviderKey::ColorMode::kDark;
++  }
++  window.appearance = style;
++  frame->SetSpaceColorMode(mode);
++  const double width = std::clamp(sidebar_width, 164.0, 500.0);
++  const double extent = overlay ? width + 5 : 9;
++  if (!window || !watch_sidebar_edge) {
++    remove_edge_monitors_.RunAndReset();
++  } else if (!remove_edge_monitors_ || edge_extent_ != extent) {
++    remove_edge_monitors_.RunAndReset();
++    edge_extent_ = extent;
++    remove_edge_monitors_ =
++        ObserveSidebarEdge(window, controller_, extent, overlay);
++  }
++  // Shortcut changes during a gesture must not discard its axis or lift.
++  if (!window || !allow_space_swipes || !show_controls || muted) {
++    remove_swipe_monitor_.RunAndReset();
++  } else if (!remove_swipe_monitor_ || swipe_width_ != width ||
++             swipe_overlay_ != overlay) {
++    remove_swipe_monitor_.RunAndReset();
++    swipe_width_ = width;
++    swipe_overlay_ = overlay;
++    remove_swipe_monitor_ =
++        ObserveSpaceSwipes(window, controller_, overlay ? 5 : 0, width);
++  }
++  dragging_tabs_ = dragging_tabs;
++  if (!dragging_tabs_ && drop_target_ && drop_target_->page()) {
++    drop_target_->page()->PreviewWorkspaceDrop(-1, -1);
++  }
++  if (window && !remove_drag_monitor_) {
++    remove_drag_monitor_ =
++        ObserveDragEnd(window, controller_, &dragging_tabs_, &drop_target_,
++                       &drop_point_, &dropped_on_desktop_);
++  }
++  [FrameMaterial(window) setControlsVisible:show_controls
++                                    overlay:overlay
++                               sidebarWidth:sidebar_width
++                                      muted:muted];
++
++  // Match window-local shortcuts before the focused tab or main menu takes
++  // them.
++  remove_key_monitor_.RunAndReset();
++  NSMutableSet<NSString*>* bindings = [NSMutableSet set];
++  for (const auto& shortcut : shortcuts) {
++    [bindings addObject:base::SysUTF8ToNSString(shortcut)];
++  }
++  __block NSString* previous = nil;
++  __block NSTimeInterval previous_time = 0;
++  __weak NSWindow* target = window;
++  auto controller = controller_;
++  NSEvent* (^on_key)(NSEvent*) = ^NSEvent*(NSEvent* event) {
++    if (!controller || !target || !controller->page()) {
++      return event;
++    }
++    // A web modal can receive the event in a child NSWindow or via the
++    // hosting window's main menu. Do not close its tab underneath it.
++    if (event.type == NSEventTypeKeyDown &&
++        (event.window == target || event.window.parentWindow == target) &&
++        [ShortcutName(event) isEqualToString:@"cmd+w"] &&
++        controller->browser()) {
++      auto* strip = controller->browser()->GetTabStripModel();
++      if (strip->active_index() >= 0 &&
++          strip->IsTabBlocked(strip->active_index())) {
++        return nil;
++      }
++    }
++    if (event.window != target) {
++      // The modifier can be released in an extension popup or another window.
++      if (event.type == NSEventTypeFlagsChanged &&
++          !(event.modifierFlags & NSEventModifierFlagCommand)) {
++        controller->page()->CommandModifierChanged(false);
++      }
++      // The extension's focused input lives in a separate native bubble.
++      // Forward only the pinned-action chord to its own workspace.
++      if (!event.window || event.type != NSEventTypeKeyDown ||
++          ![bindings containsObject:@"cmd+e"] ||
++          ![ShortcutName(event) isEqualToString:@"cmd+e"]) {
++        return event;
++      }
++      auto* bubble = views::Widget::GetWidgetForNativeWindow(
++          gfx::NativeWindow(event.window));
++      if (!controller->browser_window() || !bubble ||
++          !bubble->GetClientContentsView() ||
++          bubble->GetClientContentsView()->GetClassName() !=
++              std::string_view("ExtensionPopup") ||
++          bubble->GetPrimaryWindowWidget() !=
++              controller->browser_window()->widget()) {
++        return event;
++      }
++    }
++    if (event.type == NSEventTypeFlagsChanged) {
++      const auto keys = NSEventModifierFlagCommand | NSEventModifierFlagShift |
++                        NSEventModifierFlagControl | NSEventModifierFlagOption;
++      controller->page()->CommandModifierChanged((event.modifierFlags & keys) ==
++                                                 NSEventModifierFlagCommand);
++      if ((event.keyCode == kVK_Control || event.keyCode == kVK_RightControl) &&
++          !(event.modifierFlags & NSEventModifierFlagControl)) {
++        controller->page()->Shortcut("ctrl-up");
++      }
++      return event;
++    }
++    // AppKit must be able to cancel or edit an IME composition before an
++    // Escape or navigation shortcut changes the focused page or editor.
++    id responder = event.window.firstResponder;
++    if ([responder respondsToSelector:@selector(hasMarkedText)] &&
++        [responder hasMarkedText]) {
++      previous = nil;
++      return event;
++    }
++    NSString* chord = ShortcutName(event);
++    if (!chord || RecordingExtensionShortcut()) {
++      previous = nil;
++      return event;
++    }
++    if (![bindings containsObject:chord]) {
++      NSString* shared = [@"*" stringByAppendingString:chord];
++      const bool automatic = [chord isEqualToString:@"ctrl+d"] &&
++                             [bindings containsObject:@"?ctrl+d"];
++      if (!automatic && ![bindings containsObject:shared]) {
++        return event;
++      }
++      auto* tab =
++          controller->browser()->GetTabStripModel()->GetActiveWebContents();
++      const bool editing = tab && tab->GetRenderWidgetHostView() &&
++                           tab->GetRenderWidgetHostView()->HasFocus() &&
++                           tab->IsFocusedElementEditable();
++      if (automatic && !editing &&
++          controller->web_ui()->GetWebContents()->IsFocusedElementEditable()) {
++        return event;
++      }
++      // A key the page didn't consume is redispatched through AppKit with
++      // its original timestamp. Count only distinct presses of a shared key.
++      if ([chord isEqualToString:previous] && event.timestamp == previous_time) {
++        return event;
++      }
++      if ((!automatic || editing) &&
++          (event.isARepeat || ![chord isEqualToString:previous] ||
++           event.timestamp - previous_time > 0.7)) {
++        if (event.isARepeat) {
++          return event;
++        }
++        if (editing && [chord isEqualToString:@"ctrl+d"]) {
++          controller->page()->Shortcut("developer-hint");
++        }
++        previous = chord;
++        previous_time = event.timestamp;
++        return event;
++      }
++      previous = nil;
++    }
++    // Give a registered high-priority action to the native dispatcher before
++    // applying a matching workspace binding.
++    auto* browser_window = controller->browser_window();
++    auto* focus =
++        browser_window ? browser_window->widget()->GetFocusManager() : nullptr;
++    if (!focus || focus->shortcut_handling_suspended()) {
++      return event;
++    }
++    const input::NativeWebKeyboardEvent native_event{
++        base::apple::OwnedNSEvent(event)};
++    if (focus->HasPriorityHandler(
++            ui::GetAcceleratorFromNativeWebKeyboardEvent(native_event))) {
++      return event;
++    }
++    if ([chord isEqualToString:@"cmd+z"] ||
++        [chord isEqualToString:@"cmd+shift+z"]) {
++      auto* tab =
++          controller->browser()->GetTabStripModel()->GetActiveWebContents();
++      if ((tab && tab->GetRenderWidgetHostView() &&
++           tab->GetRenderWidgetHostView()->HasFocus() &&
++           tab->IsFocusedElementEditable()) ||
++          controller->web_ui()->GetWebContents()->IsFocusedElementEditable() ||
++          [event.window.firstResponder isKindOfClass:NSText.class]) {
++        return event;
++      }
++    }
++    if ([chord isEqualToString:@"cmd+t"] || [chord isEqualToString:@"cmd+l"] ||
++        [chord isEqualToString:@"ctrl+shift+="] ||
++        [chord isEqualToString:@"cmd+,"]) {
++      browser_window->FocusToolbar();
++    }
++    // An embedded editor owns its own focus tree. The workspace only needs
++    // to know whether Escape would discard a focused edit in Peek.
++    if ([chord isEqualToString:@"escape"] && controller->browser()) {
++      auto* tab =
++          controller->browser()->GetTabStripModel()->GetActiveWebContents();
++      if (tab && tab->IsFocusedElementEditable()) {
++        if (event.isARepeat) {
++          return nil;
++        }
++        chord = @"escape:editable";
++      }
++    }
++    controller->page()->Shortcut(base::SysNSStringToUTF8(chord));
++    // A combined chord from an accessibility client may have no matching
++    // flags-changed event. A held physical Control still gets the switcher.
++    if (([chord isEqualToString:@"ctrl+tab"] ||
++         [chord isEqualToString:@"ctrl+shift+tab"] ||
++         [chord isEqualToString:@"ctrl+`"]) &&
++        !(NSEvent.modifierFlags & NSEventModifierFlagControl)) {
++      controller->page()->Shortcut("ctrl-up");
++    }
++    return nil;
++  };
++  id monitor =
++      [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown |
++                                                     NSEventMaskFlagsChanged)
++                                            handler:on_key];
++  remove_key_monitor_.ReplaceClosure(base::BindOnce(^{
++    [NSEvent removeMonitor:monitor];
++  }));
++}
++
+ bool WebUIBrowserWindow::HandleKeyboardEvent(
+     const input::NativeWebKeyboardEvent& event) {
+   if (!ShouldHandleKeyboardEvent(event)) {
+@@ -79,6 +1592,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+ 
+  private:
+   // views::NativeWidgetMac implementation:
++  void OnWidgetInitDone() override {
++    NativeWidgetMac::OnWidgetInitDone();
++    // OnWindowInitialized runs before Views installs the final content view.
++    NSView* content = GetNativeWindow().GetNativeNSWindow().contentView;
++    if (content && GetInProcessNSWindowBridge()) {
++      auto* window =
++          base::apple::ObjCCast<BrowserNativeWidgetWindow>(content.window);
++      window.synchronizeZoomWithCompositor = YES;
++      auto* backdrop =
++          [[AfterglowFrameMaterial alloc] initWithFrame:content.bounds];
++      [content addSubview:backdrop positioned:NSWindowBelow relativeTo:nil];
++      [backdrop.windowTint
++          restoreForProfile:browser_->GetProfile()
++                  workspace:webui_browser::InitialMaterialId(browser_)];
++    }
++  }
++
+   void OnWidgetDestroyed(views::Widget* widget) override {
+     browser_ = nullptr;
+     NativeWidgetMac::OnWidgetDestroyed(widget);
+@@ -98,7 +1628,7 @@ void ValidateUserInterfaceItem(
+   void OnWindowInitialized() override {
+     if (auto* bridge = GetInProcessNSWindowBridge()) {
+       bridge->SetCommandDispatcher(
+-          [[ChromeCommandDispatcherDelegate alloc] init],
++          [[AfterglowCommandDispatcherDelegate alloc] init],
+           [[BrowserWindowCommandHandler alloc] init]);
+     } else {
+       if (auto* host = GetHostForBrowser(browser_)) {
+@@ -117,9 +1647,7 @@ bool WillExecuteCommand(
+       // The specification for this private extensions API is incredibly vague.
+       // For now, we avoid triggering chrome commands prior to giving the
+       // firstResponder a chance to handle the event.
+-      if (ui::GlobalAcceleratorListener::GetInstance() &&
+-          ui::GlobalAcceleratorListener::GetInstance()
+-              ->IsShortcutHandlingSuspended()) {
++      if (RecordingExtensionShortcut()) {
+         return false;
+       }
+ 
+@@ -148,6 +1676,32 @@ bool ExecuteCommand(int32_t command,
+       return false;
+     }
+ 
++    // macOS also dispatches option-command-arrow through the Tab menu.
++    if (command == IDC_SELECT_PREVIOUS_TAB || command == IDC_SELECT_NEXT_TAB) {
++      auto* window = WebUIBrowserWindow::FromBrowser(browser_);
++      auto* controller = window ? window->GetWebUIBrowserUI() : nullptr;
++      if (controller && controller->page()) {
++        NSEvent* key = NSApp.currentEvent;
++        const bool arrow =
++            key.type == NSEventTypeKeyDown &&
++            (key.keyCode == kVK_LeftArrow || key.keyCode == kVK_RightArrow) &&
++            (key.modifierFlags & NSEventModifierFlagOption);
++        if (arrow) {
++          controller->page()->Shortcut(
++              key.keyCode == kVK_LeftArrow ? "cmd+alt+left" : "cmd+alt+right");
++        } else {
++          controller->page()->Shortcut(command == IDC_SELECT_PREVIOUS_TAB
++                                           ? "cmd+alt+up"
++                                           : "cmd+alt+down");
++        }
++        return true;
++      }
++    }
++
++    if (webui_browser::HandleMenuCommand(browser_, command)) {
++      return true;
++    }
++
+     // Actually Execute the specific command with |browser_|.
+     // This facilitates commands initiated from keyboard shortcuts.
+     chrome::ExecuteCommandWithDisposition(browser_, command,
+@@ -178,12 +1732,17 @@ void PopulateCreateWindowParams(
+   void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
+                                     float* titlebar_height) override {
+     *override_titlebar_height = true;
+-    *titlebar_height = 40;
++    *titlebar_height = 48;
+   }
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
+ };
+ 
++bool WebUIBrowserWindow::IsOnCurrentWorkspace() const {
++  NSWindow* window = GetNativeWindow().GetNativeNSWindow();
++  return !window || window.onActiveSpace;
++}
++
+ views::NativeWidget* WebUIBrowserWindow::CreateNativeWidget() {
+   return new WebUIBrowserNativeWidgetMac(browser_.get(), widget_.get());
+ }
+diff --git a/chrome/browser/ui/webui_browser/workspace_material_mac.h b/chrome/browser/ui/webui_browser/workspace_material_mac.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..84b91fa3471f9dd385f4ebd97bb25fd4e9365f30
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_material_mac.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_MATERIAL_MAC_H_
++#define CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_MATERIAL_MAC_H_
++
++#include <string>
++
++class BrowserWindowInterface;
++class PrefService;
++class Profile;
++class WebUIBrowserWindow;
++
++namespace webui_browser {
++bool SystemUsesDarkAppearance();
++// Restored windows receive their ID before AppKit commits the first frame.
++std::string InitialMaterialId(BrowserWindowInterface* browser);
++void RestoreWindowMaterial(WebUIBrowserWindow* window, const std::string& id);
++void ForgetWindowMaterial(Profile* profile, const std::string& id);
++}  // namespace webui_browser
++
++#ifdef __OBJC__
++#import <AppKit/AppKit.h>
++
++#include "chrome/browser/ui/webui_browser/browser.mojom-forward.h"
++
++// The tint sits above the native frost and below the transparent WebUI.
++@interface AfterglowWindowTint : NSView
++- (void)restoreForProfile:(Profile*)profile
++                workspace:(const std::string&)identifier;
++- (void)applyMaterial:(const webui_browser::mojom::WindowMaterial&)material
++            adjusting:(BOOL)adjusting
++          saveToPrefs:(PrefService*)prefs
++            workspace:(const std::string&)identifier;
++@end
++#endif  // __OBJC__
++
++#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_MATERIAL_MAC_H_
+diff --git a/chrome/browser/ui/webui_browser/workspace_material_mac.mm b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec779059368b877
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
+@@ -0,0 +1,290 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "chrome/browser/ui/webui_browser/workspace_material_mac.h"
++
++#import <QuartzCore/QuartzCore.h>
++
++#include <algorithm>
++#include <cmath>
++#include <numbers>
++
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/webui_browser/browser.mojom.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace {
++
++using webui_browser::mojom::WindowMaterial;
++constexpr char kPref[] = "afterglow.window_material";
++
++std::string Key(const std::string& id) {
++  return id.empty() ? "primary" : id;
++}
++
++bool IsDark(NSAppearance* appearance) {
++  return [[appearance bestMatchFromAppearancesWithNames:@[
++    NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++  ]] isEqualToString:NSAppearanceNameDarkAqua];
++}
++
++NSColor* Color(uint32_t rgb) {
++  return [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
++                             green:((rgb >> 8) & 255) / 255.0
++                              blue:(rgb & 255) / 255.0
++                             alpha:1];
++}
++
++bool Valid(const WindowMaterial& value) {
++  return value.light.size() == value.dark.size() &&
++         (value.light.size() == 2 || value.light.size() == 3) &&
++         value.intensity <= 100 && std::abs(value.angle) <= 360 &&
++         value.origin_x >= 0 && value.origin_x <= 100 && value.origin_y >= 0 &&
++         value.origin_y <= 100 &&
++         (value.appearance == "auto" || value.appearance == "light" ||
++          value.appearance == "dark");
++}
++
++base::ListValue Pack(const std::vector<uint32_t>& stops) {
++  base::ListValue result;
++  for (uint32_t color : stops) {
++    result.Append(static_cast<int>(color & 0xffffff));
++  }
++  return result;
++}
++
++std::vector<uint32_t> Unpack(const base::ListValue* stops) {
++  std::vector<uint32_t> result;
++  if (stops && stops->size() <= 3) {
++    for (const auto& color : *stops) {
++      if (!color.is_int()) {
++        return {};
++      }
++      result.push_back(color.GetInt());
++    }
++  }
++  return result;
++}
++
++}  // namespace
++
++bool webui_browser::SystemUsesDarkAppearance() {
++  return IsDark(NSApp.effectiveAppearance);
++}
++
++void webui_browser::ForgetWindowMaterial(Profile* profile,
++                                         const std::string& id) {
++  if (!id.empty() && !profile->IsOffTheRecord()) {
++    ScopedDictPrefUpdate(profile->GetPrefs(), kPref)->Remove(id);
++  }
++}
++
++@implementation AfterglowWindowTint {
++  CAGradientLayer* _linear;
++  CAGradientLayer* _spot;
++  webui_browser::mojom::WindowMaterialPtr _material;
++  BOOL _incognito;
++}
++
++- (instancetype)initWithFrame:(NSRect)frame {
++  if ((self = [super initWithFrame:frame])) {
++    self.wantsLayer = YES;
++    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++    _linear = [CAGradientLayer layer];
++    _spot = [CAGradientLayer layer];
++    _spot.type = kCAGradientLayerRadial;
++    [_linear addSublayer:_spot];
++    [self.layer addSublayer:_linear];
++    [NSWorkspace.sharedWorkspace.notificationCenter
++        addObserver:self
++           selector:@selector(displayOptionsChanged:)
++               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
++             object:nil];
++  }
++  return self;
++}
++
++- (BOOL)isFlipped {
++  return YES;
++}
++
++- (NSView*)hitTest:(NSPoint)point {
++  return nil;
++}
++
++- (BOOL)isAccessibilityElement {
++  return NO;
++}
++
++- (void)restoreForProfile:(Profile*)profile
++                workspace:(const std::string&)identifier {
++  _incognito = profile->IsOffTheRecord();
++  auto theme = WindowMaterial::New();
++  const auto* cache =
++      _incognito ? nullptr : &profile->GetPrefs()->GetDict(kPref);
++  const auto* snapshot = cache ? cache->FindDict(Key(identifier)) : nullptr;
++  if (!snapshot && cache) {
++    snapshot = cache->FindDict("primary");
++  }
++  if (snapshot) {
++    const auto& saved = *snapshot;
++    theme->light = Unpack(saved.FindList("light"));
++    theme->dark = Unpack(saved.FindList("dark"));
++    theme->angle = saved.FindDouble("angle").value_or(125);
++    theme->origin_x = saved.FindDouble("x").value_or(68);
++    theme->origin_y = saved.FindDouble("y").value_or(69);
++    theme->intensity =
++        std::clamp(saved.FindInt("intensity").value_or(65), 0, 100);
++    if (const auto* mode = saved.FindString("appearance")) {
++      theme->appearance = *mode;
++    }
++  }
++  if (!Valid(*theme)) {
++    // Match appearance.ts so a fresh Space needs no initial color transition.
++    theme->light = {0xd9d9f3, 0xf6efeb};
++    theme->dark = {0x242438, 0x352434};
++    theme->intensity = 65;
++    theme->appearance = "auto";
++    theme->angle = 125;
++    theme->origin_x = 68;
++    theme->origin_y = 69;
++  }
++  if (_incognito) {
++    theme->dark = {0x0d0f13, 0x0d0f13};
++    theme->intensity = 94;
++    theme->appearance = "dark";
++  }
++  if (theme->appearance == "dark") {
++    self.window.appearance =
++        [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
++  } else if (theme->appearance == "light") {
++    self.window.appearance =
++        [NSAppearance appearanceNamed:NSAppearanceNameAqua];
++  } else {
++    // Clear the light appearance Views infers from a transparent background.
++    self.window.appearance = nil;
++  }
++  _material = std::move(theme);
++  [self updateTint:NO];
++}
++
++- (void)applyMaterial:(const WindowMaterial&)material
++            adjusting:(BOOL)adjusting
++          saveToPrefs:(PrefService*)prefs
++            workspace:(const std::string&)identifier {
++  if (_incognito || !Valid(material)) {
++    return;
++  }
++  if (!_material || !_material->Equals(material)) {
++    _material = material.Clone();
++    [self updateTint:!adjusting];
++  }
++  if (prefs && !adjusting) {
++    base::DictValue saved;
++    saved.Set("light", Pack(material.light));
++    saved.Set("dark", Pack(material.dark));
++    saved.Set("angle", material.angle);
++    saved.Set("x", material.origin_x);
++    saved.Set("y", material.origin_y);
++    saved.Set("intensity", material.intensity);
++    saved.Set("appearance", material.appearance);
++    const auto key = Key(identifier);
++    const auto& cache = prefs->GetDict(kPref);
++    const auto* previous = cache.FindDict(key);
++    // Keep the cache bounded even if the process quits during a close.
++    if ((previous && *previous == saved) ||
++        (!previous && !identifier.empty() && cache.size() >= 33)) {
++      return;
++    }
++    ScopedDictPrefUpdate(prefs, kPref)->Set(key, std::move(saved));
++  }
++}
++
++- (void)displayOptionsChanged:(NSNotification*)notification {
++  [self updateTint:NO];
++}
++
++- (void)viewDidChangeEffectiveAppearance {
++  [super viewDidChangeEffectiveAppearance];
++  [self updateTint:YES];
++}
++
++- (void)layout {
++  [super layout];
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  [self updateGeometry];
++  [CATransaction commit];
++}
++
++- (void)updateGeometry {
++  const double width = NSWidth(self.bounds);
++  const double height = NSHeight(self.bounds);
++  if (!_material || width <= 0 || height <= 0) {
++    return;
++  }
++  _linear.frame = self.bounds;
++  // CAGradientLayer projects in unit coordinates, CSS in window points.
++  const double radians = _material->angle * std::numbers::pi / 180;
++  const double dx = width * std::sin(radians);
++  const double dy = -height * std::cos(radians);
++  const double scale =
++      (std::abs(dx) + std::abs(dy)) / (2 * (dx * dx + dy * dy));
++  _linear.startPoint = CGPointMake(0.5 - dx * scale, 0.5 - dy * scale);
++  _linear.endPoint = CGPointMake(0.5 + dx * scale, 0.5 + dy * scale);
++  if (!_spot.hidden) {
++    _spot.frame = _linear.bounds;
++    const double x = _material->origin_x / 100;
++    const double y = _material->origin_y / 100;
++    _spot.startPoint = CGPointMake(x, y);
++    const double radius = 0.76 * std::numbers::sqrt2;
++    _spot.endPoint = CGPointMake(x + radius * std::max(x, 1 - x),
++                                 y + radius * std::max(y, 1 - y));
++  }
++}
++
++- (void)updateTint:(BOOL)animate {
++  if (!_material) {
++    return;
++  }
++  const BOOL dark = _incognito || IsDark(self.effectiveAppearance);
++  const auto& stops = dark ? _material->dark : _material->light;
++  NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
++  const BOOL solid = workspace.accessibilityDisplayShouldReduceTransparency ||
++                     workspace.accessibilityDisplayShouldIncreaseContrast;
++  const BOOL animate_changes =
++      animate && !workspace.accessibilityDisplayShouldReduceMotion;
++  [CATransaction begin];
++  [CATransaction setDisableActions:!animate_changes];
++  if (!animate_changes) {
++    [_linear removeAllAnimations];
++    [_spot removeAllAnimations];
++  }
++  [CATransaction setAnimationDuration:0.18];
++  [CATransaction setAnimationTimingFunction:
++                     [CAMediaTimingFunction
++                         functionWithName:kCAMediaTimingFunctionEaseOut]];
++  // Fade toward neutral frost at the bottom of the intensity range.
++  // Keep the opaque accessibility backing and the private surface independent.
++  const double frost = dark && !_incognito
++                           ? std::max(0., 1. - _material->intensity / 65.) * .72
++                           : 0.;
++  self.layer.backgroundColor =
++      solid ? Color(dark ? 0x202025 : 0xf3f3f4).CGColor
++            : [Color(0xf3f3ef) colorWithAlphaComponent:frost].CGColor;
++  _linear.opacity = _material->intensity / 100.0;
++  _linear.colors =
++      @[ (id)Color(stops[0]).CGColor, (id)Color(stops[1]).CGColor ];
++  _spot.hidden = stops.size() < 3;
++  if (!_spot.hidden) {
++    NSColor* accent = Color(stops[2]);
++    _spot.colors =
++        @[ (id)accent.CGColor, (id)[accent colorWithAlphaComponent:0].CGColor ];
++  }
++  [self updateGeometry];
++  [CATransaction commit];
++}
++@end
+diff --git a/components/remote_cocoa/app_shim/alert.h b/components/remote_cocoa/app_shim/alert.h
+index b82f8b7f302108180a605510b07ed87639e38380..e19b8b6c72ff954b462a7e62001810e8795c1522 100644
+--- a/components/remote_cocoa/app_shim/alert.h
++++ b/components/remote_cocoa/app_shim/alert.h
+@@ -29,6 +29,9 @@ class REMOTE_COCOA_APP_SHIM_EXPORT AlertBridge
+   AlertBridge(const AlertBridge&) = delete;
+   AlertBridge& operator=(const AlertBridge&) = delete;
+ 
++  // In-process confirmations can share the parent window's placement.
++  void SetCompactParent(NSWindow* parent) { compact_parent_ = parent; }
++
+   // Send the specified disposition via the Show callback, then destroy |this|.
+   void SendResultAndDestroy(mojom::AlertDisposition disposition);
+ 
+@@ -54,6 +57,7 @@ class REMOTE_COCOA_APP_SHIM_EXPORT AlertBridge
+ 
+   // The NSAlert's owner and delegate.
+   AlertBridgeHelper* __strong helper_;
++  NSWindow* __weak compact_parent_;
+ 
+   // Set once the alert window is showing (needed because showing is done in a
+   // posted task).
+diff --git a/components/remote_cocoa/app_shim/alert.mm b/components/remote_cocoa/app_shim/alert.mm
+index b279e7a4e95bc458596caf760a50819d9e40fdb9..b1fe43833e028a4ef4778b4dd6707041b96747a1 100644
+--- a/components/remote_cocoa/app_shim/alert.mm
++++ b/components/remote_cocoa/app_shim/alert.mm
+@@ -34,8 +34,10 @@ @interface AlertBridgeHelper : NSObject <NSAlertDelegate> {
+   // This field is not a raw_ptr<> because it requires @property rewrite.
+   RAW_PTR_EXCLUSION remote_cocoa::AlertBridge* _alertBridge;  // Weak.
+   NSTextField* __strong _textField;
++  NSWindow* __strong _shade;
+ }
+ @property(assign, nonatomic) remote_cocoa::AlertBridge* alertBridge;
++@property(weak, nonatomic) NSWindow* compactParent;
+ 
+ // Returns the underlying alert.
+ - (NSAlert*)alert;
+@@ -49,6 +51,7 @@ - (void)showAlert;
+ 
+ @implementation AlertBridgeHelper
+ @synthesize alertBridge = _alertBridge;
++@synthesize compactParent = _compactParent;
+ 
+ - (void)initAlert:(AlertBridgeInitParams*)params {
+   _alert = [[NSAlert alloc] init];
+@@ -195,6 +198,8 @@ - (void)addTextFieldWithPrompt:(NSString*)prompt {
+ - (void)alertDidEnd:(NSAlert*)alert
+          returnCode:(int)returnCode
+         contextInfo:(void*)contextInfo {
++  [_shade.parentWindow removeChildWindow:_shade];
++  [_shade orderOut:nil];
+   switch (returnCode) {
+     case NSAlertFirstButtonReturn:  // OK
+       _alertBridge->SendResultAndDestroy(AlertDisposition::PRIMARY_BUTTON);
+@@ -210,11 +215,51 @@ - (void)alertDidEnd:(NSAlert*)alert
+   }
+ }
+ 
++// Leave AppKit in charge of text wrapping, button order and modality. Only
++// remove the icon row when it sits entirely above the other native controls.
++- (void)compactAlertForWindow:(NSWindow*)parent {
++  NSView* content = _alert.window.contentView;
++  NSImageView* icon = nil;
++  CGFloat top = 0;
++  for (NSView* child in content.subviews) {
++    if (child.hidden) {
++      continue;
++    }
++    if ([child isKindOfClass:NSImageView.class]) {
++      icon = base::apple::ObjCCast<NSImageView>(child);
++    } else {
++      top = MAX(top, NSMaxY(child.frame));
++    }
++  }
++  if (icon && !content.flipped && top > 0 && top < NSMinY(icon.frame)) {
++    const CGFloat margin = NSHeight(content.bounds) - NSMaxY(icon.frame);
++    icon.hidden = YES;
++    const BOOL resize = content.autoresizesSubviews;
++    content.autoresizesSubviews = NO;
++    [_alert.window
++        setContentSize:NSMakeSize(NSWidth(content.bounds), top + margin)];
++    content.autoresizesSubviews = resize;
++  }
++  _shade = [[NSWindow alloc] initWithContentRect:parent.frame
++                                       styleMask:NSWindowStyleMaskBorderless
++                                         backing:NSBackingStoreBuffered
++                                           defer:NO];
++  _shade.opaque = NO;
++  _shade.hasShadow = NO;
++  _shade.ignoresMouseEvents = YES;
++  _shade.backgroundColor = [NSColor colorWithWhite:0 alpha:0.565];
++  [parent addChildWindow:_shade ordered:NSWindowAbove];
++}
++
+ - (void)showAlert {
+   DCHECK(_alertBridge);
+   _alertBridge->SetAlertHasShown();
+   NSAlert* alert = [self alert];
+   [alert layout];
++  NSWindow* parent = self.compactParent;
++  if (parent) {
++    [self compactAlertForWindow:parent];
++  }
+   [alert.window recalculateKeyViewLoop];
+   // TODO(crbug.com/40575730): Migrate to `[NSWindow
+   // beginSheetModalForWindow:completionHandler:]` instead.
+@@ -225,6 +270,14 @@ - (void)showAlert {
+                    didEndSelector:@selector(alertDidEnd:returnCode:contextInfo:)
+                       contextInfo:nullptr];
+ #pragma clang diagnostic pop
++  if (parent) {
++    NSRect bounds = alert.window.frame;
++    bounds.origin = NSMakePoint(NSMidX(parent.frame) - NSWidth(bounds) / 2,
++                                NSMidY(parent.frame) - NSHeight(bounds) / 2);
++    [alert.window setFrame:[alert.window constrainFrameRect:bounds
++                                                   toScreen:parent.screen]
++                   display:YES];
++  }
+ }
+ 
+ - (void)closeWindow {
+@@ -301,6 +354,7 @@ - (bool)shouldSuppress {
+   // Create a helper which will receive the sheet ended selector.
+   helper_ = [[AlertBridgeHelper alloc] init];
+   helper_.alertBridge = this;
++  helper_.compactParent = compact_parent_;
+   [helper_ initAlert:params.get()];
+ 
+   // Dispatch the method to show the alert back to the top of the CFRunLoop.
+diff --git a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
+index 48fec9db470511cd1214d4df3acda8484bc660c7..65e9acc75b3cd90fe97a5bb8638dcab73b5a64f8 100644
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
+@@ -9,6 +9,9 @@
+ 
+ REMOTE_COCOA_APP_SHIM_EXPORT
+ @interface BrowserNativeWidgetWindow : NativeWidgetMacNSWindow
++// For windows whose entire interface is rendered by the compositor.
++@property(nonatomic) BOOL synchronizeZoomWithCompositor;
++
+ // When set to `YES`, the traffic lights will always be shown. When set to `NO`,
+ // the traffic lights follow the default AppKit behavior.
+ - (void)setAlwaysShowTrafficLights:(BOOL)alwaysShow;
+diff --git a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
+index ae93fe9bd90c4d63983cf824cf2c23ef39b36eed..62d0b653cbdaa368c467e6e761b0f7ee3907e80e 100644
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
+@@ -5,7 +5,9 @@
+ #import "components/remote_cocoa/app_shim/browser_native_widget_window_mac.h"
+ 
+ #import <AppKit/AppKit.h>
++#import <QuartzCore/QuartzCore.h>
+ 
++#include "base/auto_reset.h"
+ #include "base/mac/mac_util.h"
+ #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
+ #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
+@@ -144,9 +146,65 @@ - (void)maybeShowTrafficLights {
+ 
+ @end
+ 
+-@implementation BrowserNativeWidgetWindow
++@implementation BrowserNativeWidgetWindow {
++  BOOL _handlingZoom;
++}
+ 
+ @synthesize thinTitlebarViewController = _thinTitlebarViewController;
++@synthesize synchronizeZoomWithCompositor = _synchronizeZoomWithCompositor;
++
++// Let AppKit choose the zoom and restore frames, including the display's
++// work area. Only replace the blocking animation requested by -zoom:.
++- (void)zoom:(id)sender {
++  base::AutoReset<BOOL> zoom(&_handlingZoom, _synchronizeZoomWithCompositor);
++  [super zoom:sender];
++}
++
++// Animate a separate property so the window does not outrun the renderer.
++// The bridge coalesces requests and applies each frame with animate:NO
++// when a compositor frame of that size arrives.
+++ (id)defaultAnimationForKey:(NSString*)key {
++  if ([key isEqualToString:NSStringFromSelector(
++                               @selector(compositorZoomFrame))]) {
++    return [CABasicAnimation animation];
++  }
++  return [super defaultAnimationForKey:key];
++}
++
++- (NSRect)compositorZoomFrame {
++  return self.frame;
++}
++
++- (BOOL)canAnimateZoom {
++  return self.bridge && self.visible && !self.inLiveResize &&
++         !self.bridge->in_fullscreen_transition();
++}
++
++- (void)setCompositorZoomFrame:(NSRect)frame {
++  if ([self canAnimateZoom]) {
++    self.bridge->OnLiveResizeToFrame(
++        NSIntegralRectWithOptions(frame, NSAlignAllEdgesNearest));
++  }
++}
++
++- (void)setFrame:(NSRect)frame display:(BOOL)display animate:(BOOL)animate {
++  if (!_handlingZoom || !animate || ![self canAnimateZoom]) {
++    [super setFrame:frame display:display animate:animate];
++    return;
++  }
++  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
++    [self setCompositorZoomFrame:frame];
++    return;
++  }
++  // AppKit's synchronous resize runs a nested loop that starves the WebUI
++  // and its embedded tabs of resize messages until the animation ends.
++  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
++    context.duration = [self animationResizeTime:frame];
++    context.timingFunction = [CAMediaTimingFunction
++        functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
++    [[self animator] setCompositorZoomFrame:frame];
++  }];
++}
+ 
+ // NSWindow (PrivateAPI) overrides.
+ 
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+index 3676d824d9a729fd5c5368f821e1d0d4f64e9cd7..3e52f783ea124b05929ce8d0bec47ebe112cdeb3 100644
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -183,13 +183,31 @@ - (void)cr_mouseDownOnFrameView:(NSEvent*)event {
+ }
+ @end
+ 
+-@implementation NativeWidgetMacNSWindowTitledFrame
++@implementation NativeWidgetMacNSWindowTitledFrame {
++  BOOL _doubleClickPending;
++}
++
+ - (void)mouseDown:(NSEvent*)event {
+-  if (self.window.movable) {
++  // Leave the second press to AppKit's title bar gesture. Starting a
++  // separate window drag here can also deliver a release to this frame.
++  _doubleClickPending = event.clickCount == 2;
++  if (self.window.movable && !_doubleClickPending) {
+     [self cr_mouseDownOnFrameView:event];
+   }
+   [super mouseDown:event];
+ }
++
++- (void)mouseUp:(NSEvent*)event {
++  // Zoom can move the window under the pointer while AppKit is dispatching
++  // mouseUp:. Consume the press before calling super so a repeated release
++  // cannot toggle the window back, even at a new window-relative position.
++  if (event.clickCount == 2 && !_doubleClickPending) {
++    return;
++  }
++  _doubleClickPending = NO;
++  [super mouseUp:event];
++}
++
+ - (BOOL)usesCustomDrawing {
+   return NO;
+ }
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+index bf4c9024d095ec9d46fbe87e20f2d76e3beacc4f..b82e064080d475f5627e05224e059c4ee4842c1b 100644
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -2314,6 +2314,11 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+   // When a live resize is in progress, do not read the window's frame. Continue
+   // to use the pending size.
+   if (live_resize_.pending_window_frame.has_value()) {
++    // A zoom also uses the live resize queue. AppKit only knows the zoom
++    // state once the pending frame has been applied to the window.
++    if (!window_.inLiveResize) {
++      CheckAndNotifyZoomedStateChanged();
++    }
+     return;
+   }
+   bool content_resized = SendWindowFrameChangeToHost();

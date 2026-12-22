@@ -1,0 +1,3070 @@
+diff --git a/chrome/browser/ui/webui_browser/context_actions_mac.mm b/chrome/browser/ui/webui_browser/context_actions_mac.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4bd88db17daa88822a69cbaeea5e26406e3ad90
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/context_actions_mac.mm
+@@ -0,0 +1,522 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import <AppKit/AppKit.h>
++
++#include <algorithm>
++
++#include "base/functional/bind.h"
++#include "base/strings/sys_string_conversions.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "components/search_engines/template_url_service.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/clear_site_data_utils.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "ui/base/cocoa/menu_utils.h"
++#include "ui/menus/cocoa/text_services_context_menu.h"
++#include "ui/views/widget/widget.h"
++#include "url/origin.h"
++
++@interface AfterglowContextTarget : NSObject
++@property(nonatomic) NSInteger selection;
++@property(nonatomic, strong) NSSharingServicePicker* sharePicker;
++- (void)choose:(NSMenuItem*)sender;
++@end
++
++@implementation AfterglowContextTarget
++@synthesize selection = _selection;
++@synthesize sharePicker = _sharePicker;
++- (void)choose:(NSMenuItem*)sender {
++  self.selection = sender.tag;
++}
++@end
++
++namespace {
++
++void Decorate(NSMenuItem* item, NSString* glyph, NSString* hint) {
++  if ([glyph isEqualToString:@"check"] || [hint isEqualToString:@"✓"]) {
++    item.state = NSControlStateValueOn;
++    return;
++  }
++  NSDictionary* symbols = @{
++    @"plus" : @"plus",
++    @"folder" : @"folder",
++    @"spaces" : @"square.stack",
++    @"archive" : @"archivebox",
++    @"star" : @"star",
++    @"link" : @"link",
++    @"mute" : @"speaker.slash",
++    @"sound" : @"speaker.wave.2",
++    @"settings" : @"gearshape",
++    @"download" : @"arrow.down.circle",
++    @"pin" : @"pin",
++    @"split" : @"rectangle.split.2x1",
++    @"share" : @"square.and.arrow.up",
++    @"close" : @"xmark",
++    @"terminal" : @"terminal",
++    @"history" : @"clock",
++    @"expand" : @"arrow.up.left.and.arrow.down.right",
++    @"reload" : @"arrow.clockwise",
++    @"theme" : @"paintbrush",
++    @"user" : @"person",
++    @"library" : @"tray.full",
++    @"search" : @"magnifyingglass",
++    @"globe" : @"globe",
++    @"private" : @"eye.slash",
++    @"info" : @"info.circle"
++  };
++  if (NSString* symbol = symbols[glyph]) {
++    item.image = [NSImage imageWithSystemSymbolName:symbol
++                           accessibilityDescription:nil];
++  }
++  if (!hint.length) {
++    return;
++  }
++  NSEventModifierFlags flags = 0;
++  if ([hint containsString:@"⌘"]) {
++    flags |= NSEventModifierFlagCommand;
++  }
++  if ([hint containsString:@"⇧"]) {
++    flags |= NSEventModifierFlagShift;
++  }
++  if ([hint containsString:@"⌃"]) {
++    flags |= NSEventModifierFlagControl;
++  }
++  if ([hint containsString:@"⌥"]) {
++    flags |= NSEventModifierFlagOption;
++  }
++  if (flags && hint.length <= 5) {
++    NSString* key = [hint substringFromIndex:hint.length - 1].lowercaseString;
++    item.keyEquivalent = [key isEqualToString:@"−"] ? @"-" : key;
++    item.keyEquivalentModifierMask = flags;
++  } else {
++    item.toolTip = hint;
++    if (@available(macOS 14.4, *)) {
++      item.subtitle = hint;
++    }
++  }
++}
++
++void TrackMenu(NSMenu* root, NSView* view, int32_t x, int32_t y) {
++  // The original event has already crossed a renderer process boundary. Anchor
++  // to the original client point even if the pointer has moved in the meantime.
++  NSPoint point = NSMakePoint(std::clamp<CGFloat>(x, 0, NSWidth(view.bounds)),
++                              std::clamp<CGFloat>(y, 0, NSHeight(view.bounds)));
++  if (!view.isFlipped) {
++    point.y = NSHeight(view.bounds) - point.y;
++  }
++  NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
++                                      location:[view convertPoint:point
++                                                           toView:nil]
++                                 modifierFlags:0
++                                     timestamp:0
++                                  windowNumber:view.window.windowNumber
++                                       context:nil
++                                   eventNumber:0
++                                    clickCount:1
++                                      pressure:0];
++  // AppKit owns tracking, type-select, submenus, accessibility and dismissal.
++  // Do not access the handler after this nested loop, its window may be gone.
++  ui::ShowContextMenu(root, event, view, /*allow_nested_tasks=*/true);
++}
++
++}  // namespace
++
++// The editor uses Chromium's input commands so Cut and Paste participate in
++// its undo stack. Only navigation and search need a reply to the Command Bar.
++void WebUIBrowserPageHandler::ShowCommandMenu(
++    int32_t x,
++    int32_t y,
++    bool has_text,
++    bool has_selection,
++    const std::string& service_text,
++    ShowCommandMenuCallback callback) {
++  using Result = webui_browser::mojom::CommandMenuResult;
++  auto* browser_window = GetBrowserWindow();
++  NSWindow* window = browser_window
++                         ? browser_window->GetNativeWindow().GetNativeNSWindow()
++                         : nil;
++  if (!window.contentView || !window.isKeyWindow || !controller_ ||
++      ui::GetActiveCocoaMenuAnchorLocation()) {
++    std::move(callback).Run(Result::kDismissed);
++    return;
++  }
++  auto contents = controller_->web_ui()->GetWebContents()->GetWeakPtr();
++  if (contents->GetFocusedFrame() != contents->GetPrimaryMainFrame()) {
++    std::move(callback).Run(Result::kDismissed);
++    return;
++  }
++
++  enum Item : NSInteger {
++    kCancel,
++    kLookUp,
++    kSearch,
++    kCut,
++    kCopy,
++    kPaste,
++    kPasteAndGo,
++    kSelectAll,
++    kSpeech,
++    kStartSpeaking,
++    kStopSpeaking
++  };
++  AfterglowContextTarget* target = [[AfterglowContextTarget alloc] init];
++  target.selection = kCancel;
++  NSMenu* root = [[NSMenu alloc] initWithTitle:@""];
++  root.autoenablesItems = NO;
++  auto add = [&](NSMenu* menu, NSString* title, Item tag, bool enabled) {
++    NSMenuItem* item = [menu addItemWithTitle:title
++                                       action:@selector(choose:)
++                                keyEquivalent:@""];
++    item.target = target;
++    item.tag = tag;
++    item.enabled = enabled;
++    return item;
++  };
++
++  // Keep credentials and internal URLs out of text services. Never read the
++  // clipboard to build the menu or use an embedded page's text selection.
++  NSString* text = has_selection && service_text.size() <= 4096
++                       ? base::SysUTF8ToNSString(service_text)
++                       : nil;
++  if (text.length) {
++    NSString* label = text;
++    if (text.length > 36) {
++      NSRange range =
++          [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 35)];
++      label = [[text substringWithRange:range] stringByAppendingString:@"…"];
++    }
++    auto* lookup = add(root, [NSString stringWithFormat:@"Look Up “%@”", label],
++                       kLookUp, true);
++    lookup.image = [NSImage imageWithSystemSymbolName:@"character.book.closed"
++                             accessibilityDescription:nil];
++    auto* service =
++        TemplateURLServiceFactory::GetForProfile(GetBrowser()->GetProfile());
++    const auto* engine =
++        service ? service->GetDefaultSearchProvider() : nullptr;
++    if (engine) {
++      [root addItem:NSMenuItem.separatorItem];
++      add(root,
++          [@"Search With " stringByAppendingString:base::SysUTF16ToNSString(
++                                                       engine->short_name())],
++          kSearch, true);
++    }
++    [root addItem:NSMenuItem.separatorItem];
++  }
++  add(root, @"Cut", kCut, has_selection);
++  add(root, @"Copy", kCopy, has_selection);
++  add(root, @"Paste", kPaste, true);
++  add(root, @"Paste and Go", kPasteAndGo, true);
++  add(root, @"Select All", kSelectAll, has_text);
++  if (text.length) {
++    [root addItem:NSMenuItem.separatorItem];
++    target.sharePicker =
++        [[NSSharingServicePicker alloc] initWithItems:@[ text ]];
++    [root addItem:target.sharePicker.standardShareMenuItem];
++  }
++  [root addItem:NSMenuItem.separatorItem];
++  NSMenu* speech = [[NSMenu alloc] initWithTitle:@"Speech"];
++  speech.autoenablesItems = NO;
++  add(root, @"Speech", kSpeech, true).submenu = speech;
++  add(speech, @"Start Speaking", kStartSpeaking, text.length > 0);
++  add(speech, @"Stop Speaking", kStopSpeaking,
++      ui::TextServicesContextMenu::IsSpeaking());
++
++  TrackMenu(root, window.contentView, x, y);
++  // A nested AppKit loop can close the window or change the focus. Never
++  // dispatch an edit into the page behind an already dismissed Command Bar.
++  Result result = Result::kDismissed;
++  if (contents && !contents->IsBeingDestroyed() && window.isKeyWindow &&
++      contents->GetFocusedFrame() == contents->GetPrimaryMainFrame()) {
++    auto* widget = contents->GetRenderWidgetHostView();
++    switch (target.selection) {
++      case kLookUp:
++        if (widget) {
++          widget->ShowDefinitionForSelection();
++        }
++        break;
++      case kSearch:
++        result = Result::kSearchSelection;
++        break;
++      case kCut:
++        contents->Cut();
++        break;
++      case kCopy:
++        contents->Copy();
++        break;
++      case kPaste:
++        contents->Paste();
++        break;
++      case kPasteAndGo:
++        result = Result::kPasteAndGo;
++        break;
++      case kSelectAll:
++        contents->SelectAll();
++        break;
++      case kStartSpeaking:
++        if (widget) {
++          widget->SpeakSelection();
++        }
++        break;
++      case kStopSpeaking:
++        ui::TextServicesContextMenu::StopSpeaking();
++        break;
++    }
++  }
++  std::move(callback).Run(result);
++}
++
++// Render the system's symbols at Retina resolution. WebUI tints the masks
++// with the live foreground color, and stores only the symbol name on disk.
++void WebUIBrowserPageHandler::GetWorkspaceSymbols(
++    GetWorkspaceSymbolsCallback callback) {
++  NSArray<NSString*>* names = @[
++    @"star.fill", @"bookmark.fill", @"heart.fill", @"flag.fill", @"bolt.fill",
++    @"triangle.fill", @"asterisk", @"bell.fill", @"lightbulb.fill",
++    @"triangle.circle.fill", @"square.grid.2x2.fill", @"circle.grid.3x3.fill",
++    @"square.3.layers.3d", @"cylinder.fill", @"archivebox.fill",
++    @"square.on.square.fill", @"folder.fill", @"tray.fill", @"calendar",
++    @"envelope.fill", @"checkmark.square.fill", @"doc.fill", @"book.fill",
++    @"ellipsis.bubble.fill", @"person.2.fill", @"terminal.fill",
++    @"wrench.and.screwdriver.fill", @"square.fill", @"oval.fill",
++    @"circle.fill", @"moon.fill", @"sun.max.fill", @"globe.americas.fill",
++    @"leaf.fill", @"cloud.fill", @"pawprint.fill", @"basket.fill", @"gift.fill",
++    @"bed.double.fill", @"fork.knife", @"dumbbell.fill", @"airplane",
++    @"music.note", @"paintpalette.fill", @"video.fill", @"bandage.fill",
++    @"chevron.left.forwardslash.chevron.right", @"baseball.fill", @"cloud",
++    @"map.fill", @"flame.fill", @"takeoutbag.and.cup.and.straw.fill",
++    @"face.smiling", @"books.vertical.fill", @"hand.thumbsup.fill",
++    @"tram.fill",
++    // The site popover and copy confirmation tint these masks.
++    @"square.and.arrow.up", @"checkmark.shield.fill", @"paintbrush", @"camera",
++    @"text.viewfinder", @"hammer.fill", @"gearshape.fill", @"lock.fill",
++    @"lock.slash.fill",
++    // Settings toolbar.
++    @"gearshape", @"person", @"rectangle.on.rectangle", @"keyboard",
++    @"slider.horizontal.3"
++  ];
++  std::vector<webui_browser::mojom::WorkspaceSymbolPtr> symbols;
++  for (NSString* name in names) {
++    NSImage* glyph = [NSImage imageWithSystemSymbolName:name
++                               accessibilityDescription:nil];
++    if (!glyph || glyph.size.width <= 0 || glyph.size.height <= 0) {
++      continue;
++    }
++    constexpr NSInteger kSize = 48;
++    NSBitmapImageRep* bitmap =
++        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil
++                                                pixelsWide:kSize
++                                                pixelsHigh:kSize
++                                             bitsPerSample:8
++                                           samplesPerPixel:4
++                                                  hasAlpha:YES
++                                                  isPlanar:NO
++                                            colorSpaceName:NSDeviceRGBColorSpace
++                                               bytesPerRow:0
++                                              bitsPerPixel:0];
++    [NSGraphicsContext saveGraphicsState];
++    NSGraphicsContext.currentContext =
++        [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
++    const CGFloat scale = kSize / std::max(glyph.size.width, glyph.size.height);
++    const CGFloat width = glyph.size.width * scale;
++    const CGFloat height = glyph.size.height * scale;
++    [glyph drawInRect:NSMakeRect((kSize - width) / 2, (kSize - height) / 2,
++                                 width, height)];
++    [NSGraphicsContext restoreGraphicsState];
++    NSData* data = [bitmap representationUsingType:NSBitmapImageFileTypePNG
++                                        properties:@{}];
++    if (data) {
++      symbols.push_back(webui_browser::mojom::WorkspaceSymbol::New(
++          base::SysNSStringToUTF8(name),
++          base::SysNSStringToUTF8([data base64EncodedStringWithOptions:0])));
++    }
++  }
++  std::move(callback).Run(std::move(symbols));
++}
++
++void WebUIBrowserPageHandler::ShowContextActions(
++    int32_t x,
++    int32_t y,
++    std::vector<webui_browser::mojom::ContextActionPtr> actions,
++    ShowContextActionsCallback callback) {
++  auto* browser_window = GetBrowserWindow();
++  NSWindow* window = browser_window
++                         ? browser_window->GetNativeWindow().GetNativeNSWindow()
++                         : nil;
++  if (auto* settings = browser_window
++                           ? browser_window->GetActiveSettingsWidget()
++                           : nullptr) {
++    window = settings->GetNativeWindow().GetNativeNSWindow();
++  }
++  NSView* view = window.contentView;
++  if (!view || !window.isKeyWindow || actions.empty() ||
++      actions.size() > 4096 || ui::GetActiveCocoaMenuAnchorLocation()) {
++    std::move(callback).Run(-1);
++    return;
++  }
++  AfterglowContextTarget* target = [[AfterglowContextTarget alloc] init];
++  target.selection = -1;
++  NSMenu* root = [[NSMenu alloc] initWithTitle:@""];
++  root.autoenablesItems = NO;
++  NSMutableArray<NSMenuItem*>* items = [NSMutableArray array];
++  std::vector<size_t> depths;
++  for (const auto& action : actions) {
++    NSMenu* menu = root;
++    size_t depth = 0;
++    if (action->parent >= 0) {
++      size_t index = action->parent;
++      if (index >= depths.size() || depths[index] >= 16) {
++        std::move(callback).Run(-1);
++        return;
++      }
++      depth = depths[index] + 1;
++      NSMenuItem* parent = items[index];
++      if (!parent.submenu) {
++        parent.submenu = [[NSMenu alloc] initWithTitle:parent.title];
++        parent.submenu.autoenablesItems = NO;
++        parent.action = nil;
++      }
++      menu = parent.submenu;
++    }
++    depths.push_back(depth);
++    if (action->separator && menu.numberOfItems) {
++      [menu addItem:NSMenuItem.separatorItem];
++    }
++    // Share belongs to AppKit. The menu displays services available for
++    // this URL, and only an explicit selection invokes one of them.
++    if (action->share_url && !action->disabled && !target.sharePicker &&
++        action->share_url->SchemeIsHTTPOrHTTPS() &&
++        !action->share_url->has_username() &&
++        !action->share_url->has_password()) {
++      NSURL* link = [NSURL
++          URLWithString:base::SysUTF8ToNSString(action->share_url->spec())];
++      if (link) {
++        target.sharePicker =
++            [[NSSharingServicePicker alloc] initWithItems:@[ link ]];
++        NSMenuItem* share = target.sharePicker.standardShareMenuItem;
++        [menu addItem:share];
++        [items addObject:share];
++        continue;
++      }
++    }
++    NSMenuItem* item =
++        [menu addItemWithTitle:base::SysUTF8ToNSString(action->title)
++                        action:@selector(choose:)
++                 keyEquivalent:@""];
++    item.target = target;
++    item.tag = items.count;
++    item.enabled = !action->disabled;
++    if (action->alternative == "option" ||
++        action->alternative == "shift-option") {
++      item.alternate = YES;
++      item.keyEquivalentModifierMask =
++          action->alternative == "option"
++              ? NSEventModifierFlagOption
++              : (NSEventModifierFlagOption | NSEventModifierFlagShift);
++    }
++    Decorate(item, base::SysUTF8ToNSString(action->glyph),
++             base::SysUTF8ToNSString(action->hint));
++    [items addObject:item];
++  }
++  // AppKit consumes the selection click while tracking, even if the menu
++  // stays open beyond the WebContents interaction timeout. Carry only that
++  // selection across the round trip, once, for the same download.
++  selected_download_.clear();
++  auto weak = menu_weak_factory_.GetWeakPtr();
++  const bool interacted =
++      controller_ &&
++      window == browser_window->GetNativeWindow().GetNativeNSWindow() &&
++      controller_->web_ui()->GetWebContents()->HasRecentInteraction();
++  TrackMenu(root, view, x, y);
++  if (weak && interacted && window.isKeyWindow && target.selection >= 0 &&
++      static_cast<size_t>(target.selection) < actions.size()) {
++    const auto& selected = actions[target.selection];
++    if (!selected->disabled && selected->download_guid) {
++      weak->selected_download_ = *selected->download_guid;
++      weak->download_selection_expires_ =
++          base::TimeTicks::Now() + base::Seconds(1);
++    }
++  }
++  std::move(callback).Run(target.selection);
++}
++
++// Always derive the operation's scope from the active committed page. The
++// renderer-supplied origin only guards against a stale menu after navigation.
++void WebUIBrowserPageHandler::ConfirmDeleteSpace(
++    const std::string& space,
++    const std::string& destination,
++    ConfirmDeleteSpaceCallback callback) {
++  auto* window = GetBrowserWindow();
++  if (!window || !window->IsActive()) {
++    std::move(callback).Run(false);
++    return;
++  }
++
++  NSAlert* alert = [[NSAlert alloc] init];
++  alert.messageText = [NSString
++      stringWithFormat:@"Delete “%@”?", base::SysUTF8ToNSString(space)];
++  alert.informativeText = [NSString
++      stringWithFormat:@"Tabs, folders and link rules will move to “%@”. "
++                       @"Open pages will stay open.",
++                       base::SysUTF8ToNSString(destination)];
++  [alert addButtonWithTitle:@"Cancel"];
++  [alert addButtonWithTitle:@"Move and Delete"];
++  __block auto reply = std::move(callback);
++  [alert beginSheetModalForWindow:window->GetNativeWindow().GetNativeNSWindow()
++                completionHandler:^(NSModalResponse result) {
++                  std::move(reply).Run(result == NSAlertSecondButtonReturn);
++                }];
++}
++
++void WebUIBrowserPageHandler::ClearSiteData(const GURL& site,
++                                            bool cookies,
++                                            ClearSiteDataCallback callback) {
++  auto* browser = GetBrowser();
++  auto* contents =
++      browser ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
++  auto* window = GetBrowserWindow();
++  if (!window || !contents || !site.SchemeIsHTTPOrHTTPS() ||
++      !url::IsSameOriginWith(site, contents->GetLastCommittedURL()) ||
++      !window->IsActive()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  const url::Origin origin =
++      url::Origin::Create(contents->GetLastCommittedURL());
++  auto context = contents->GetBrowserContext()->GetWeakPtr();
++  NSAlert* alert = [[NSAlert alloc] init];
++  NSString* site_name = base::SysUTF8ToNSString(origin.host());
++  alert.messageText =
++      [NSString stringWithFormat:cookies ? @"Clear cookies for %@?"
++                                         : @"Clear cached files for %@?",
++                                 site_name];
++  alert.informativeText =
++      cookies ? @"You may be signed out of this site and other sites that "
++                @"share its cookies."
++              : @"Pages from this site may load more slowly next time.";
++  [alert addButtonWithTitle:@"Cancel"];
++  [alert addButtonWithTitle:cookies ? @"Clear Cookies" : @"Clear Cache"];
++  __block auto reply = std::move(callback);
++  [alert
++      beginSheetModalForWindow:window->GetNativeWindow().GetNativeNSWindow()
++             completionHandler:^(NSModalResponse result) {
++               if (result != NSAlertSecondButtonReturn || !context) {
++                 std::move(reply).Run(false);
++                 return;
++               }
++               content::ClearSiteDataTypeSet types;
++               types.Put(cookies ? content::ClearSiteDataType::kCookies
++                                 : content::ClearSiteDataType::kCache);
++               content::ClearSiteData(context, std::nullopt, origin, types, {},
++                                      false, std::nullopt, std::nullopt, false,
++                                      base::BindOnce(std::move(reply), true));
++             }];
++}
+diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221c9afb99a
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
+@@ -0,0 +1,637 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import <AppKit/AppKit.h>
++
++#include <algorithm>
++
++#include "base/strings/string_util.h"
++#include "base/strings/sys_string_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui_browser/extension_actions.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
++
++using webui_browser::mojom::WorkspaceMenuState;
++using webui_browser::mojom::WorkspaceMenuStatePtr;
++using Operation = webui_browser::mojom::ExtensionOperation;
++
++// NSMapTable's weak keys release the per-window snapshot on window close.
++// Keep no pointers into a tab or extension model across menu tracking.
++@interface AfterglowWindowCommands : NSObject {
++ @public
++  base::WeakPtr<WebUIBrowserUI> controller;
++  WorkspaceMenuStatePtr state;
++}
++@end
++@implementation AfterglowWindowCommands
++@end
++
++@interface AfterglowWorkspaceMenus
++    : NSObject <NSMenuDelegate, NSMenuItemValidation> {
++ @public
++  NSMapTable<NSWindow*, AfterglowWindowCommands*>* _windows;
++  __weak NSMenu* _spaces;
++  __weak NSMenu* _edit;
++  __weak NSMenuItem* _archiveUndo;
++  __weak NSMenu* _tabs;
++  __weak NSMenu* _archive;
++  __weak NSMenu* _extensions;
++  std::optional<tabs_api::NodeId> _extensionTab;
++  __weak NSMenu* _appearance;
++}
++- (AfterglowWindowCommands*)active;
++- (void)invoke:(NSMenuItem*)item;
++@end
++
++namespace {
++
++// The Spaces menu item owns the delegate for the lifetime of the main menu.
++__weak AfterglowWorkspaceMenus* g_menus;
++
++NSString* Title(const std::string& text) {
++  NSString* title = base::SysUTF8ToNSString(text);
++  if (title.length > 76) {
++    NSRange range =
++        [title rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 75)];
++    return [[title substringWithRange:range] stringByAppendingString:@"…"];
++  }
++  return title;
++}
++
++NSMenuItem* Command(NSString* title,
++                    NSString* chord,
++                    bool enabled = true,
++                    NSString* key = @"",
++                    NSEventModifierFlags flags = NSEventModifierFlagCommand) {
++  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
++                                                action:@selector(invoke:)
++                                         keyEquivalent:key];
++  item.keyEquivalentModifierMask = flags;
++  item.representedObject = chord;
++  item.target = g_menus;
++  item.enabled = enabled;
++  return item;
++}
++
++NSMenu* Insert(NSMenu* parent, NSString* title, NSInteger index) {
++  NSMenuItem* item = [parent insertItemWithTitle:title
++                                          action:nil
++                                   keyEquivalent:@""
++                                         atIndex:index];
++  item.submenu = [[NSMenu alloc] initWithTitle:title];
++  item.submenu.autoenablesItems = NO;
++  item.submenu.delegate = g_menus;
++  return item.submenu;
++}
++
++void Destinations(
++    NSMenu* menu,
++    const std::vector<webui_browser::mojom::WorkspaceDestinationPtr>& rows,
++    NSString* prefix) {
++  if (rows.empty()) {
++    return;
++  }
++  [menu addItem:NSMenuItem.separatorItem];
++  for (const auto& row : rows) {
++    NSString* route =
++        [prefix stringByAppendingString:base::SysUTF8ToNSString(row->id)];
++    NSMenuItem* item = Command(Title(row->title), route);
++    item.state = row->current ? NSControlStateValueOn : NSControlStateValueOff;
++    [menu addItem:item];
++  }
++}
++
++void ExtensionsMenu(NSMenu* menu, AfterglowWindowCommands* target) {
++  [menu addItem:Command(@"Add Extension…", @"extension-store", target)];
++  [menu addItem:Command(@"Manage Extensions…", @"extension-manage", target)];
++  [menu
++      addItem:Command(@"Keyboard Shortcuts…", @"extension-shortcuts", target)];
++  if (!target || !target->controller) {
++    return;
++  }
++  auto snapshot =
++      WebUIExtensionActions::SnapshotForMenu(*target->controller->browser());
++  AfterglowWorkspaceMenus* delegate = g_menus;
++  delegate->_extensionTab = snapshot.tab_id;
++  if (std::ranges::none_of(snapshot.actions, [](const auto& action) {
++        return action->enabled;
++      })) {
++    return;
++  }
++  [menu addItem:NSMenuItem.separatorItem];
++  for (const auto& action : snapshot.actions) {
++    if (!action->enabled) {
++      continue;
++    }
++    NSString* command = [@"extension-run:"
++        stringByAppendingString:base::SysUTF8ToNSString(action->id)];
++    NSMenuItem* item = Command(Title(action->name), command, action->can_run);
++    item.toolTip = Title(action->tooltip);
++    // Only consume PNGs painted by Chromium's action model.
++    if (action->icon.starts_with("data:image/png;base64,")) {
++      NSString* png = base::SysUTF8ToNSString(action->icon.substr(22));
++      NSData* data = [[NSData alloc] initWithBase64EncodedString:png options:0];
++      NSImage* icon = [[NSImage alloc] initWithData:data];
++      icon.size = NSMakeSize(16, 16);
++      item.image = icon;
++    }
++    [menu addItem:item];
++  }
++}
++
++}  // namespace
++
++@implementation AfterglowWorkspaceMenus
++- (AfterglowWindowCommands*)active {
++  NSWindow* window = NSApp.mainWindow ?: NSApp.keyWindow;
++  // Asking for the Dock menu need not activate the application. When a
++  // private or Little window has just closed, the most recent live browser
++  // can differ from the last window that sent a workspace update.
++  if (!window) {
++    auto* browser =
++        GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
++    auto* shell = browser ? WebUIBrowserWindow::FromBrowser(browser) : nullptr;
++    if (!shell) {
++      return nil;
++    }
++    window = shell->GetNativeWindow().GetNativeNSWindow();
++  }
++  AfterglowWindowCommands* active = [_windows objectForKey:window];
++  // AppKit may ask for validation after the browser has released its window
++  // but before the renderer and its last menu snapshot have been destroyed.
++  if (!active || !active->controller || !active->controller->page() ||
++      !active->controller->browser_window()) {
++    return nil;
++  }
++  return active;
++}
++
++- (BOOL)validateMenuItem:(NSMenuItem*)item {
++  AfterglowWindowCommands* active = [self active];
++  if (!active) {
++    return NO;
++  }
++  const auto& state = *active->state;
++  NSString* chord = item.representedObject;
++  if ([chord isEqualToString:@"blank-window"]) {
++    return !state.little;
++  }
++  if ([chord isEqualToString:@"stay-on-top"]) {
++    NSWindow* window = active->controller->browser_window()
++                           ->GetNativeWindow()
++                           .GetNativeNSWindow();
++    item.state = window.level == NSFloatingWindowLevel ? NSControlStateValueOn
++                                                       : NSControlStateValueOff;
++    return !(window.styleMask & NSWindowStyleMaskFullScreen) &&
++           (window.level == NSNormalWindowLevel ||
++            window.level == NSFloatingWindowLevel);
++  }
++  if ([chord isEqualToString:@"cmd+s"]) {
++    item.title = state.docked ? @"Hide Sidebar" : @"Show Sidebar";
++    return !state.little;
++  }
++  if ([chord isEqualToString:@"cmd+shift+d"]) {
++    item.title = state.toolbar ? @"Hide Toolbar" : @"Show Toolbar";
++    return !state.little;
++  }
++  if ([chord isEqualToString:@"cmd+alt+n"]) {
++    return !state.little;
++  }
++  if ([chord isEqualToString:@"cmd+shift+t"]) {
++    return state.can_restore;
++  }
++  if ([chord isEqualToString:@"collapse"]) {
++    item.title = state.pinned_collapsed ? @"Expand Pinned Tabs"
++                                        : @"Collapse Pinned Tabs";
++    return state.can_collapse;
++  }
++  if ([chord isEqualToString:@"cmd+shift+l"] ||
++      [chord isEqualToString:@"new-easel"] ||
++      [chord isEqualToString:@"media"]) {
++    return !state.incognito && !state.little;
++  }
++  if ([chord isEqualToString:@"expand-split"]) {
++    return state.pane_count > 1;
++  }
++  if ([chord isEqualToString:@"cmd+shift+c"] ||
++      [chord isEqualToString:@"cmd+alt+shift+c"] ||
++      [chord isEqualToString:@"clear-cookies"] ||
++      [chord isEqualToString:@"clear-cache"]) {
++    return state.pane_count > 0;
++  }
++  if ([chord isEqualToString:@"ctrl+shift+="]) {
++    return state.pane_count && state.pane_count < 4 && !state.little;
++  }
++  if ([chord isEqualToString:@"ctrl+shift+-"] ||
++      [chord isEqualToString:@"separate"]) {
++    return state.pane_count > 1;
++  }
++  if ([chord isEqualToString:@"quote"] ||
++      [chord isEqualToString:@"capture-full"]) {
++    auto* tab = active->controller->browser()
++                    ->GetTabStripModel()
++                    ->GetActiveWebContents();
++    if (!tab || !tab->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++      return NO;
++    }
++    if ([chord isEqualToString:@"quote"]) {
++      auto* view = tab->GetRenderWidgetHostView();
++      return view && !tab->IsFocusedElementEditable() &&
++             !view->GetSelectedText().empty();
++    }
++    return state.pane_count > 0;
++  }
++  if ([chord isEqualToString:@"capture"]) {
++    return state.pane_count > 0;
++  }
++  return YES;
++}
++
++- (void)menuDidClose:(NSMenu*)menu {
++  if (menu == _edit) {
++    _archiveUndo.hidden = YES;
++    [menu itemWithTag:IDC_CONTENT_CONTEXT_UNDO].hidden = NO;
++  }
++}
++
++- (void)menuNeedsUpdate:(NSMenu*)menu {
++  AfterglowWindowCommands* active = [self active];
++  if (menu == _edit) {
++    auto* tab = active ? active->controller->browser()
++                             ->GetTabStripModel()
++                             ->GetActiveWebContents()
++                       : nullptr;
++    const bool archive =
++        active && active->state->can_undo_archive &&
++        !(tab && tab->IsFocusedElementEditable()) &&
++        !active->controller->web_ui()
++             ->GetWebContents()
++             ->IsFocusedElementEditable() &&
++        ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
++    _archiveUndo.hidden = !archive;
++    [menu itemWithTag:IDC_CONTENT_CONTEXT_UNDO].hidden = archive;
++    return;
++  }
++  if (menu == _extensions) {
++    [menu removeAllItems];
++    ExtensionsMenu(menu, active);
++    return;
++  }
++  if (menu != _tabs && menu != _spaces && menu != _archive &&
++      menu != _appearance) {
++    return;
++  }
++  [menu removeAllItems];
++  // A non-browser window (e.g. a save dialog) must not inherit the last
++  // browser's actionable menu rows.
++  WorkspaceMenuState empty;
++  const auto& state = active ? *active->state : empty;
++  const bool workspace = active && !state.incognito && !state.little && !state.blank;
++  const bool tab = active && state.pane_count;
++  auto add = ^(NSString* title, NSString* chord, bool enabled, NSString* key,
++               NSEventModifierFlags flags) {
++    if (active && std::ranges::contains(active->state->site_keys,
++                                        base::SysNSStringToUTF8(chord))) {
++      key = @"";
++    }
++    [menu addItem:Command(title, chord, enabled, key, flags)];
++  };
++  const auto cmd = NSEventModifierFlagCommand;
++  const auto option = NSEventModifierFlagOption | cmd;
++  const auto shift = NSEventModifierFlagShift | cmd;
++  if (menu == _spaces) {
++    [menu addItem:Command(@"New Space…", @"new-space", workspace)];
++    [menu addItem:Command(@"Edit Theme…", @"theme", workspace)];
++    [menu addItem:Command(@"Rename Space", @"rename-space", workspace)];
++    [menu addItem:NSMenuItem.separatorItem];
++    const auto current = std::ranges::find_if(
++        state.spaces, [](const auto& s) { return s->current; });
++    add(@"Next Space", @"cmd+alt+right",
++        workspace && current != state.spaces.end() &&
++            current + 1 != state.spaces.end(),
++        @"\uF703", option);
++    add(@"Previous Space", @"cmd+alt+left",
++        workspace && current != state.spaces.begin() &&
++            current != state.spaces.end(),
++        @"\uF702", option);
++    if (workspace) {
++      Destinations(menu, state.spaces, @"space:");
++    }
++    [menu addItem:NSMenuItem.separatorItem];
++    [menu addItem:Command(@"Manage Spaces…", @"manage-spaces", workspace)];
++  } else if (menu == _tabs) {
++    [menu addItem:Command(@"New Tab…", @"cmd+t", active)];
++    add(state.pinned ? @"Unpin Tab" : @"Pin Tab", @"cmd+d", workspace && tab,
++        @"d", cmd);
++    [menu addItem:Command(@"New Folder…", @"new-folder", workspace)];
++    [menu addItem:NSMenuItem.separatorItem];
++    const bool can_cycle =
++        state.tabs.size() > 1 || (!tab && !state.tabs.empty());
++    add(@"Next Tab", @"cmd+alt+down", can_cycle, @"\uF701", option);
++    add(@"Previous Tab", @"cmd+alt+up", can_cycle, @"\uF700", option);
++    [menu addItem:Command(@"Tab Switcher…", @"switcher",
++                          state.can_switch && !state.little)];
++    add(@"Reveal Tab in Sidebar", @"ctrl+space", tab && !state.little, @" ",
++        NSEventModifierFlagControl);
++    [menu
++        addItem:Command(@"Duplicate Tab", @"duplicate", tab && !state.little)];
++    Destinations(menu, state.tabs, @"tab:");
++    [menu addItem:NSMenuItem.separatorItem];
++    add(@"Clear Today", @"cmd+shift+k", state.has_today, @"k", shift);
++    [menu addItem:Command(@"Reset All Tabs in This Space", @"reset-space",
++                          state.can_reset)];
++  } else if (menu == _archive) {
++    add(@"Go Back", @"cmd+[", state.has_back, @"[", cmd);
++    add(@"Go Forward", @"cmd+]", state.has_forward, @"]", cmd);
++    [menu addItem:Command(@"View History", @"history", workspace, @"y")];
++    [menu addItem:Command(@"View Archive…", @"archive", workspace)];
++    add(@"Restore Last Closed Tab", @"cmd+shift+t", state.can_restore, @"t",
++        shift);
++    Destinations(menu, state.archive, @"restore:");
++    [menu addItem:NSMenuItem.separatorItem];
++    [menu addItem:Command(@"Clear Archive…", @"clear-archive",
++                          !state.archive.empty())];
++  } else {
++    for (NSString* mode in @[ @"auto", @"light", @"dark" ]) {
++      NSString* title = [mode isEqualToString:@"auto"] ? @"Automatic"
++                                                       : mode.capitalizedString;
++      NSMenuItem* item =
++          Command(title, [@"appearance:" stringByAppendingString:mode], active);
++      item.state = state.appearance == base::SysNSStringToUTF8(mode)
++                       ? NSControlStateValueOn
++                       : NSControlStateValueOff;
++      [menu addItem:item];
++    }
++  }
++}
++
++- (void)invoke:(NSMenuItem*)item {
++  AfterglowWindowCommands* active = [self active];
++  if (!active) {
++    return;
++  }
++  NSString* chord = item.representedObject;
++  auto* browser = active->controller->browser();
++  if ([chord isEqualToString:@"blank-window"]) {
++    active->controller->browser_window()->OpenBlankWindow();
++    return;
++  }
++  if ([chord isEqualToString:@"stay-on-top"]) {
++    if ([self validateMenuItem:item]) {
++      NSWindow* window = active->controller->browser_window()
++                             ->GetNativeWindow()
++                             .GetNativeNSWindow();
++      window.level = window.level == NSFloatingWindowLevel
++                         ? NSNormalWindowLevel
++                         : NSFloatingWindowLevel;
++    }
++    return;
++  }
++  if ([chord isEqualToString:@"quote"]) {
++    if ([self validateMenuItem:item]) {
++      auto* tab = browser->GetTabStripModel()->GetActiveWebContents();
++      std::u16string quote = tab->GetRenderWidgetHostView()->GetSelectedText();
++      base::ReplaceSubstringsAfterOffset(&quote, 0, u"\n", u"\n> ");
++      GURL::Replacements replacements;
++      replacements.ClearUsername();
++      replacements.ClearPassword();
++      const auto source =
++          tab->GetLastCommittedURL().ReplaceComponents(replacements);
++      ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
++          .WriteText(u"> " + quote + u"\n\n" +
++                     base::UTF8ToUTF16(source.spec()));
++    }
++    return;
++  }
++  if ([chord hasPrefix:@"extension-"]) {
++    if ([chord hasPrefix:@"extension-run:"]) {
++      std::string id = base::SysNSStringToUTF8(
++          [chord substringFromIndex:@"extension-run:".length]);
++      WebUIExtensionActions::Perform(*browser, Operation::kRun, id,
++                                     _extensionTab);
++    } else {
++      WebUIExtensionActions::Perform(
++          *browser,
++          [chord isEqualToString:@"extension-manage"]  ? Operation::kManage
++          : [chord isEqualToString:@"extension-store"] ? Operation::kStore
++                                                       : Operation::kShortcuts);
++    }
++    return;
++  }
++  if ([chord isEqualToString:@"clear-archive"]) {
++    NSAlert* alert = [[NSAlert alloc] init];
++    alert.messageText = @"Clear the archive?";
++    alert.informativeText = @"Archived tabs will be removed from Afterglow. "
++                            @"Your browsing history will stay intact.";
++    [alert addButtonWithTitle:@"Cancel"];
++    [alert addButtonWithTitle:@"Clear Archive"];
++    [alert beginSheetModalForWindow:NSApp.mainWindow
++                  completionHandler:^(NSModalResponse response) {
++                    if (response == NSAlertSecondButtonReturn &&
++                        active->controller && active->controller->page()) {
++                      active->controller->page()->Shortcut("clear-archive");
++                    }
++                  }];
++    return;
++  }
++  WebUIBrowserWindow* window = active->controller->browser_window();
++  if (!window->IsActive()) {
++    window->Activate();
++  }
++  if ([chord isEqualToString:@"cmd+t"] || [chord isEqualToString:@"switcher"] ||
++      [chord isEqualToString:@"ctrl+shift+="] ||
++      [chord isEqualToString:@"new-easel"] ||
++      [chord isEqualToString:@"new-folder"] ||
++      [chord isEqualToString:@"rename-space"] ||
++      [chord isEqualToString:@"new-space"]) {
++    window->FocusToolbar();
++  }
++  active->controller->page()->Shortcut(base::SysNSStringToUTF8(chord));
++}
++@end
++
++namespace webui_browser {
++
++void InstallWorkspaceMenus(NSMenu* menu) {
++  NSMenuItem* tab = [menu itemWithTag:IDC_TAB_MENU];
++  NSMenuItem* history = [menu itemWithTag:IDC_HISTORY_MENU];
++  if (!tab || !history || g_menus) {
++    return;
++  }
++  // Chromium retains its native bridges for bookmarks, history and TabStrip.
++  // Leave their tagged hosts in place but expose the Space-aware menus.
++  tab.hidden = YES;
++  history.hidden = YES;
++  [menu itemWithTag:IDC_BOOKMARKS_MENU].hidden = YES;
++  NSMenuItem* profiles = [menu itemWithTag:IDC_PROFILE_MAIN_MENU];
++  if (profiles) {
++    [menu removeItem:profiles];
++    NSMenu* application = [menu itemWithTag:IDC_CHROME_MENU].submenu;
++    [application insertItem:profiles
++                    atIndex:[application indexOfItemWithTag:IDC_OPTIONS] + 1];
++  }
++
++  AfterglowWorkspaceMenus* delegate = [[AfterglowWorkspaceMenus alloc] init];
++  delegate->_windows = NSMapTable.weakToStrongObjectsMapTable;
++  g_menus = delegate;
++  NSInteger insertion = [menu indexOfItemWithTag:IDC_WINDOW_MENU];
++  delegate->_spaces = Insert(menu, @"Spaces", insertion);
++  [menu itemAtIndex:insertion].representedObject = delegate;
++  delegate->_tabs = Insert(menu, @"Tabs", insertion + 1);
++  delegate->_archive = Insert(menu, @"Archive", insertion + 2);
++  delegate->_extensions = Insert(menu, @"Extensions", insertion + 3);
++
++  NSMenu* file = [menu itemWithTag:IDC_FILE_MENU].submenu;
++  [file itemWithTag:IDC_NEW_TAB].title = @"New Tab…";
++  [file itemWithTag:IDC_FOCUS_LOCATION].title = @"Open Command Bar";
++  auto restore = [file itemWithTag:IDC_RESTORE_TAB];
++  if (restore) {
++    NSInteger index = [file indexOfItem:restore];
++    [file removeItem:restore];
++    [file
++        insertItem:Command(
++                       @"New Little Afterglow Window", @"cmd+alt+n", true, @"n",
++                       NSEventModifierFlagOption | NSEventModifierFlagCommand)
++           atIndex:index];
++    [file insertItem:Command(
++                         @"Restore Last Closed Tab", @"cmd+shift+t", true, @"t",
++                         NSEventModifierFlagShift | NSEventModifierFlagCommand)
++             atIndex:index + 1];
++  }
++  [file insertItem:Command(
++                       @"New Blank Window", @"blank-window", true, @"n",
++                       NSEventModifierFlagCommand | NSEventModifierFlagControl)
++           atIndex:[file indexOfItemWithTag:IDC_NEW_WINDOW] + 1];
++  [file insertItem:Command(@"New Easel", @"new-easel")
++           atIndex:[file indexOfItemWithTag:IDC_NEW_WINDOW] + 2];
++  NSMenuItem* save = [file itemWithTag:IDC_SAVE_PAGE];
++  save.title = @"Save Page As…";
++  save.keyEquivalent = @"s";
++  save.keyEquivalentModifierMask =
++      NSEventModifierFlagShift | NSEventModifierFlagCommand;
++  if (save) {
++    [file insertItem:Command(@"Capture Full Page", @"capture-full")
++             atIndex:[file indexOfItem:save]];
++    [file insertItem:Command(@"Capture…", @"capture")
++             atIndex:[file indexOfItem:save]];
++  }
++
++  NSMenu* edit = [menu itemWithTag:IDC_EDIT_MENU].submenu;
++  if (edit) {
++    const auto shift = NSEventModifierFlagShift | NSEventModifierFlagCommand;
++    delegate->_edit = edit;
++    edit.delegate = delegate;
++    NSMenuItem* undo = Command(@"Undo Archive Tabs", @"cmd+z");
++    undo.hidden = YES;
++    [edit insertItem:undo atIndex:0];
++    delegate->_archiveUndo = undo;
++    NSInteger copy = [edit indexOfItemWithTag:IDC_CONTENT_CONTEXT_COPY] + 1;
++    [edit insertItem:Command(@"Copy URL", @"cmd+shift+c", true, @"c", shift)
++             atIndex:copy++];
++    [edit insertItem:Command(@"Copy URL as Markdown", @"cmd+alt+shift+c", true,
++                             @"c", shift | NSEventModifierFlagOption)
++             atIndex:copy++];
++    [edit insertItem:Command(@"Copy as Quote", @"quote") atIndex:copy];
++  }
++  NSMenu* windows = [menu itemWithTag:IDC_WINDOW_MENU].submenu;
++  if (windows) {
++    for (int tag : {IDC_NAME_WINDOW, IDC_TASK_MANAGER_MAIN_MENU}) {
++      if (NSMenuItem* item = [windows itemWithTag:tag]) {
++        [windows removeItem:item];
++      }
++    }
++    [windows insertItem:Command(@"Open Library", @"cmd+shift+l", true, @"l",
++                                NSEventModifierFlagCommand |
++                                    NSEventModifierFlagShift)
++                atIndex:0];
++    [windows insertItem:Command(@"View Media", @"media") atIndex:1];
++    [windows insertItem:Command(@"Stay On Top", @"stay-on-top") atIndex:2];
++    [windows insertItem:NSMenuItem.separatorItem atIndex:3];
++  }
++  // The macOS Help submenu is registered with AppKit without a command tag.
++  NSMenu* help = NSApp.helpMenu;
++  [help addItem:Command(@"Keyboard Shortcuts…", @"keyboard-shortcuts")];
++
++  NSMenu* view = [menu itemWithTag:IDC_VIEW_MENU].submenu;
++  if (view) {
++    // Keep Apple's Full Screen and Chromium's reload, zoom and developer
++    // commands.
++    for (NSMenuItem* item in view.itemArray) {
++      if (item.tag == IDC_STOP) {
++        break;
++      }
++      item.hidden = YES;
++    }
++    delegate->_appearance = Insert(view, @"Appearance", 0);
++    [view insertItem:Command(@"Hide Sidebar", @"cmd+s", true, @"s") atIndex:1];
++    [view insertItem:Command(
++                         @"Show Toolbar", @"cmd+shift+d", true, @"d",
++                         NSEventModifierFlagCommand | NSEventModifierFlagShift)
++             atIndex:2];
++    [view insertItem:Command(@"Collapse Pinned Tabs", @"collapse") atIndex:3];
++    [view insertItem:NSMenuItem.separatorItem atIndex:4];
++    NSInteger index = [view indexOfItemWithTag:IDC_FULLSCREEN];
++    if (index != -1) {
++      const auto flags = NSEventModifierFlagControl | NSEventModifierFlagShift;
++      [view insertItem:Command(@"Clear Cookies and Refresh", @"clear-cookies")
++               atIndex:index++];
++      [view insertItem:Command(@"Clear Cache and Refresh", @"clear-cache")
++               atIndex:index++];
++      [view insertItem:Command(@"Expand Current Split", @"expand-split")
++               atIndex:index++];
++      [view insertItem:Command(@"Add Split View", @"ctrl+shift+=", true,
++                               @"=", flags)
++               atIndex:index++];
++      [view insertItem:Command(@"Close This Split Pane", @"ctrl+shift+-", true,
++                               @"-", flags)
++               atIndex:index++];
++      [view insertItem:Command(@"Separate Page from Split View", @"separate")
++               atIndex:index++];
++      [view insertItem:NSMenuItem.separatorItem atIndex:index];
++    }
++  }
++}
++
++void AddWorkspaceDockActions(NSMenu* menu) {
++  AfterglowWindowCommands* active = [g_menus active];
++  if (!active || active->state->little) {
++    return;
++  }
++  [menu addItem:Command(@"New Little Afterglow Window", @"cmd+alt+n")];
++  [menu addItem:NSMenuItem.separatorItem];
++  [menu addItem:Command(@"New Tab…", @"cmd+t")];
++  if (!active->state->incognito) {
++    [menu addItem:Command(@"View Archive…", @"archive")];
++    [menu addItem:Command(@"Downloads", @"cmd+shift+j")];
++  }
++}
++
++}  // namespace webui_browser
++
++void WebUIBrowserPageHandler::SetWorkspaceMenuState(
++    WorkspaceMenuStatePtr state) {
++  AfterglowWorkspaceMenus* menus = g_menus;
++  auto* browser_window = GetBrowserWindow();
++  if (!menus || !browser_window) {
++    return;
++  }
++  NSWindow* window = browser_window->GetNativeWindow().GetNativeNSWindow();
++  if (!window) {
++    return;
++  }
++  AfterglowWindowCommands* target = [[AfterglowWindowCommands alloc] init];
++  target->controller = controller_;
++  target->state = std::move(state);
++  [menus->_windows setObject:target forKey:window];
++}
+diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b432d9b904c06cacd86e8a0f868f14de7f1b848
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
+@@ -0,0 +1,1893 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import <AppKit/AppKit.h>
++#import <QuartzCore/QuartzCore.h>
++
++#include <optional>
++
++#include "base/apple/scoped_objc_class_swizzler.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/test/run_until.h"
++#include "base/test/scoped_feature_list.h"
++#include "base/test/test_future.h"
++#include "chrome/app/chrome_command_ids.h"
++#import "chrome/browser/app_controller_mac.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#import "chrome/browser/ui/webui_browser/workspace_material_mac.h"
++#include "chrome/common/chrome_features.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/prefs/pref_service.h"
++#import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
++#include "content/public/browser/context_menu_params.h"
++#include "content/public/browser/host_zoom_map.h"
++#include "content/public/browser/web_contents_delegate.h"
++#include "content/public/common/page_zoom.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
++#include "ui/display/screen.h"
++#include "ui/events/test/cocoa_test_event_utils.h"
++
++namespace webui_browser::test {
++
++void FocusVirtualWindow(WebUIBrowserWindow* window) {
++  if (display::Screen::Get()->IsHeadless()) {
++    [window->GetNativeWindow().GetNativeNSWindow() makeKeyWindow];
++  }
++}
++
++}  // namespace webui_browser::test
++
++namespace {
++NSPoint g_sidebar_test_point;
++int g_haptic_count = 0;
++int g_share_count = 0;
++
++class TestLittleListener : public ui::GlobalAcceleratorListener {
++ public:
++  bool reject = true;
++  bool listening = false;
++  ui::Accelerator key;
++  void Press() { NotifyKeyPressed(key); }
++
++ private:
++  void StartListening() override { listening = true; }
++  void StopListening() override { listening = false; }
++  bool StartListeningForAccelerator(
++      const ui::Accelerator& accelerator) override {
++    key = accelerator;
++    return !reject;
++  }
++  void StopListeningForAccelerator(
++      const ui::Accelerator& accelerator) override {
++    EXPECT_EQ(key, accelerator);
++  }
++};
++}
++
++@interface AfterglowTestPicker : NSObject
++- (void)showRelativeToRect:(NSRect)rect
++                    ofView:(NSView*)view
++             preferredEdge:(NSRectEdge)edge;
++@end
++@implementation AfterglowTestPicker
++- (void)showRelativeToRect:(NSRect)rect
++                    ofView:(NSView*)view
++             preferredEdge:(NSRectEdge)edge {
++  ++g_share_count;
++}
++@end
++
++@interface AfterglowTestFeedback : NSObject <NSHapticFeedbackPerformer>
+++ (id<NSHapticFeedbackPerformer>)defaultPerformer;
+++ (NSUInteger)pressedMouseButtons;
+++ (NSInteger)windowNumberAtPoint:(NSPoint)point
++     belowWindowWithWindowNumber:(NSInteger)number;
++@end
++
++@implementation AfterglowTestFeedback
+++ (NSUInteger)pressedMouseButtons {
++  return 0;
++}
+++ (id<NSHapticFeedbackPerformer>)defaultPerformer {
++  return [[AfterglowTestFeedback alloc] init];
++}
++- (void)performFeedbackPattern:(NSHapticFeedbackPattern)pattern
++               performanceTime:(NSHapticFeedbackPerformanceTime)time {
++  EXPECT_EQ(NSHapticFeedbackPatternAlignment, pattern);
++  EXPECT_EQ(NSHapticFeedbackPerformanceTimeNow, time);
++  ++g_haptic_count;
++}
+++ (NSInteger)windowNumberAtPoint:(NSPoint)point
++     belowWindowWithWindowNumber:(NSInteger)number {
++  return 0;
++}
++@end
++
++@interface AfterglowTestPointer : NSObject
+++ (NSPoint)mouseLocation;
++@end
++
++@implementation AfterglowTestPointer
+++ (NSPoint)mouseLocation {
++  return g_sidebar_test_point;
++}
++@end
++
++// A hidden AppKit title bar does not perform its system double-click action.
++// Substitute only the superclass action. Afterglow's frame must forward a
++// matching press/release exactly once, even if it receives a second release.
++@interface AfterglowTestTitleBar : NSObject
++- (void)mouseUp:(NSEvent*)event;
++- (void)zoom:(id)sender;
++- (BOOL)accessibilityDisplayShouldReduceMotion;
++@end
++
++@implementation AfterglowTestTitleBar
++- (void)mouseUp:(NSEvent*)event {
++  if (event.clickCount == 2) {
++    [((NSView*)self).window performZoom:nil];
++  }
++}
++// A virtual window's performZoom: sets its bounds immediately. Supply the
++// animated frame request AppKit would make on a visible window instead.
++- (void)zoom:(id)sender {
++  [(NSWindow*)self setFrame:[sender rectValue] display:YES animate:YES];
++}
++- (BOOL)accessibilityDisplayShouldReduceMotion {
++  return NO;
++}
++@end
++
++@interface AfterglowTestAccessibility : NSObject
++- (BOOL)accessibilityDisplayShouldReduceMotion;
++- (BOOL)accessibilityDisplayShouldReduceTransparency;
++@end
++
++@implementation AfterglowTestAccessibility
++- (BOOL)accessibilityDisplayShouldReduceMotion {
++  return YES;
++}
++- (BOOL)accessibilityDisplayShouldReduceTransparency {
++  return YES;
++}
++@end
++
++namespace {
++
++CAGradientLayer* WindowTint(WebUIBrowserWindow* window) {
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  for (NSView* material in native.contentView.subviews) {
++    if (![material isKindOfClass:NSVisualEffectView.class]) {
++      continue;
++    }
++    for (NSView* view in material.subviews) {
++      if ([view isKindOfClass:AfterglowWindowTint.class]) {
++        return (CAGradientLayer*)view.layer.sublayers.firstObject;
++      }
++    }
++  }
++  return nil;
++}
++
++class AfterglowMenusTest : public InProcessBrowserTest {
++ public:
++  void SetUp() override {
++    features_.InitAndEnableFeature(features::kWebium);
++    InProcessBrowserTest::SetUp();
++  }
++
++ protected:
++  NSMenu* Dock() {
++    return [AppController.sharedController applicationDockMenu:NSApp];
++  }
++
++  bool WaitForCommands() {
++    return base::test::RunUntil([] {
++      NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
++      webui_browser::AddWorkspaceDockActions(menu);
++      return [menu itemWithTitle:@"New Tab…"] != nil;
++    });
++  }
++
++  bool Invoke(NSMenuItem* item) {
++    return item && item.enabled && item.target &&
++           [NSApp sendAction:item.action to:item.target from:item];
++  }
++
++  auto SidebarScroller(NSWindow* native) {
++    // AppKit converts event coordinates using the backing window. Match the
++    // virtual frame origin to it before TestScrollEvent offsets the location.
++    if (display::Screen::Get()->IsHeadless()) {
++      NSRect frame = native.frame;
++      frame.origin = [native convertRectToScreen:NSZeroRect].origin;
++      [native setFrame:frame display:NO animate:NO];
++    }
++    return [native](int dx, NSEventPhase phase,
++                    NSEventPhase momentum = NSEventPhaseNone, int dy = 0,
++                    int x = 105) {
++      // TestScrollEvent supplies its own modifiers, but AppKit still reads
++      // live mouse buttons even when the test window is virtual.
++      base::apple::ScopedObjCClassSwizzler released(
++          NSEvent.class, AfterglowTestFeedback.class,
++          @selector(pressedMouseButtons));
++      [NSApp sendEvent:cocoa_test_event_utils::TestScrollEvent(
++                           NSMakePoint(x, 180), native, dx, dy, true, phase,
++                           momentum)];
++    };
++  }
++
++ private:
++  base::test::ScopedFeatureList features_;
++};
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ShareLinks) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  mojo::Remote<webui_browser::mojom::PageHandler> handler;
++  WebUIBrowserPageHandler::CreateForRenderFrameHost(
++      *shell->web_ui()->GetWebContents()->GetPrimaryMainFrame(),
++      handler.BindNewPipeAndPassReceiver(), shell);
++  // Do not present any services, contact a recipient or change the pasteboard.
++  base::apple::ScopedObjCClassSwizzler picker(
++      NSSharingServicePicker.class, AfterglowTestPicker.class,
++      @selector(showRelativeToRect:ofView:preferredEdge:));
++  g_share_count = 0;
++  auto share = [&](const std::string& link) {
++    base::test::TestFuture<bool> result;
++    handler->ShareLinks("Reading", {"https://example.test/one", link},
++                        result.GetCallback());
++    return result.Get();
++  };
++  EXPECT_FALSE(share("https://name:password@example.test/"));
++  EXPECT_FALSE(share("https://example.test/?token=private"));
++  EXPECT_FALSE(share("https://device.local/"));
++  EXPECT_FALSE(share("file:///tmp"));
++  EXPECT_EQ(0, g_share_count);
++  EXPECT_TRUE(share("https://example.test/two"));
++  EXPECT_EQ(1, g_share_count);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, LittleShortcutAndHaptics) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* ui = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return window->is_primary_workspace(); }));
++  webui_browser::test::FocusVirtualWindow(window);
++  TestLittleListener listener;
++  auto reset =
++      WebUIBrowserPageHandler::OverrideLittleListenerForTesting(&listener);
++  mojo::Remote<webui_browser::mojom::PageHandler> handler;
++  WebUIBrowserPageHandler::CreateForRenderFrameHost(
++      *ui->web_ui()->GetWebContents()->GetPrimaryMainFrame(),
++      handler.BindNewPipeAndPassReceiver(), ui);
++  auto toggle = [&](bool enabled) {
++    base::test::TestFuture<bool> result;
++    handler->ListenForLittle(enabled, result.GetCallback());
++    return result.Get();
++  };
++  EXPECT_FALSE(toggle(true));
++  EXPECT_FALSE(listener.listening);
++  listener.reject = false;
++  EXPECT_TRUE(toggle(true));
++  EXPECT_TRUE(toggle(true));
++  EXPECT_TRUE(listener.listening);
++  EXPECT_EQ(ui::Accelerator(ui::VKEY_N, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN),
++            listener.key);
++  if (listener.listening) {
++    listener.Press();
++  }
++  EXPECT_TRUE(toggle(false));
++  EXPECT_FALSE(listener.listening);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    bool found = false;
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* candidate) {
++          auto* child = WebUIBrowserWindow::FromBrowser(candidate);
++          found = child && child->little_parent();
++          return !found;
++        });
++    return found;
++  }));
++  base::apple::ScopedObjCClassSwizzler feedback(NSHapticFeedbackManager.class,
++                                                AfterglowTestFeedback.class,
++                                                @selector(defaultPerformer));
++  g_haptic_count = 0;
++  webui_browser::test::FocusVirtualWindow(window);
++  handler->AlignmentHaptic();
++  handler.FlushForTesting();
++  EXPECT_EQ(1, g_haptic_count);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, DragToDesktop) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* workspace = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  auto* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_test_server()->GetURL("/title1.html")));
++  auto* original = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(content::ExecJs(original,
++                              "document.body.appendChild(document."
++                              "createElement('input')).value='not saved'"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(workspace, R"JS((()=>{
++      const row=document.querySelector('.new ~ .row[data-current=true]');
++      if(!row)return false;
++      const bounds=row.getBoundingClientRect();
++      window.testY=Math.floor(bounds.top+bounds.height/2);
++      return row.contains(document.elementFromPoint(90,testY));
++    })())JS")
++        .ExtractBool();
++  }));
++  ASSERT_EQ(true, content::EvalJs(workspace, R"JS((async()=>{
++    const deadline=performance.now()+4000;
++    while(!document.querySelector(':root.ready:not(.inactive) .outline') && performance.now()<deadline) await new Promise(r=>setTimeout(r,16));
++    await new Promise(requestAnimationFrame);
++    return !!document.querySelector(':root.ready:not(.inactive) .outline')
++  })())JS"));
++  const CGFloat y = content::EvalJs(workspace, "testY").ExtractInt();
++  const NSPoint start = NSMakePoint(90, NSMaxY(native.contentView.frame) - y);
++  // Use an unoccupied point on the simulated display. The real mouse, Finder,
++  // and other applications must never receive an event from this test.
++  const NSRect usable = NSScreen.screens.firstObject.visibleFrame;
++  NSPoint end = [native convertPointFromScreen:NSMakePoint(NSMaxX(usable) - 8,
++                                                           NSMinY(usable) + 8)];
++  if (NSPointInRect(end, native.contentView.frame)) {
++    end = [native convertPointFromScreen:NSMakePoint(NSMinX(usable) + 8,
++                                                     NSMaxY(usable) - 8)];
++  }
++  ASSERT_FALSE(NSPointInRect(end, native.contentView.frame));
++  base::apple::ScopedObjCClassSwizzler released(NSEvent.class,
++                                                AfterglowTestFeedback.class,
++                                                @selector(pressedMouseButtons));
++  base::apple::ScopedObjCClassSwizzler empty(
++      NSWindow.class, AfterglowTestFeedback.class,
++      @selector(windowNumberAtPoint:belowWindowWithWindowNumber:));
++  auto send = [&](NSEventType type, NSPoint point) {
++    [NSApp sendEvent:cocoa_test_event_utils::MouseEventAtPointInWindow(
++                         point, type, native, 1)];
++  };
++  send(NSEventTypeLeftMouseDown, start);
++  // The virtual AppKit backend has no hardware pointer to capture.
++  // Use the actual row's listeners and the native mouse-up monitor.
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    const row=document.querySelector('.new ~ .row[data-current=true]');
++    row.setPointerCapture=()=>{};
++    const mouse=(type,x)=>new PointerEvent(type,{pointerId:41,pointerType:'mouse',button:0,buttons:1,clientX:x,clientY:testY,bubbles:true});
++    row.dispatchEvent(mouse('pointerdown',90));
++    delete row.setPointerCapture;
++    row.dispatchEvent(mouse('pointermove',106));
++    if (!document.body.classList.contains('dragging')) throw new Error('no drag');
++  )JS"));
++  send(NSEventTypeLeftMouseDragged, end);
++  send(NSEventTypeLeftMouseUp, end);
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.dispatchEvent(new PointerEvent('pointerup',{pointerId:41,pointerType:'mouse',button:0,clientX:-40,clientY:testY,bubbles:true}));
++  )JS"));
++  BrowserWindowInterface* other = nullptr;
++  const auto deadline = base::TimeTicks::Now() + base::Seconds(6);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* candidate) {
++          if (candidate != browser() &&
++              candidate->GetTabStripModel()->GetActiveWebContents() ==
++                  original) {
++            other = candidate;
++          }
++          return !other;
++        });
++    return other || base::TimeTicks::Now() > deadline;
++  }));
++  ASSERT_TRUE(other) << content::EvalJs(
++      workspace, "[document.body.className,document.querySelector('.toast')?."
++                 "textContent].join(' ')");
++  EXPECT_EQ("not saved",
++            content::EvalJs(original, "document.querySelector('input').value"));
++  EXPECT_EQ(browser()->GetProfile(), other->GetProfile());
++  EXPECT_FALSE(WebUIBrowserWindow::FromBrowser(other)->little_parent());
++  CloseBrowserSynchronously(other);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, VirtualWindow) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(display::Screen::Get()->IsHeadless());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* native =
++      (NativeWidgetMacNSWindow*)window->GetNativeWindow().GetNativeNSWindow();
++  ASSERT_TRUE(native.isHeadless);
++  EXPECT_TRUE(native.visible);
++  EXPECT_FALSE([native invokeOriginalIsVisibleForTesting]);
++  EXPECT_FALSE(NSApp.active);
++  EXPECT_EQ(NSApp.activationPolicy, NSApplicationActivationPolicyProhibited);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, InactiveSidebar) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  // Losing focus without a scroll must never reveal the overscroll indicator.
++  for (bool active : {true, false, true}) {
++    shell->page()->OnPaintAsActiveChanged(active);
++    EXPECT_EQ(true, content::EvalJs(contents, content::JsReplace(R"JS(
++      (async () => {
++        const frame = () => new Promise(requestAnimationFrame);
++        const root = document.documentElement;
++        const limit = performance.now() + 2000;
++        while (root.classList.contains('inactive') === $1) {
++          if (performance.now() > limit) return false;
++          await frame();
++        }
++        await frame();
++        const edge = document.querySelector('aside > .space-edge');
++        const panel = document.querySelector('.list-area');
++        const list = panel.querySelector('.outline:not(.outgoing)');
++        return getComputedStyle(edge).opacity === '0' &&
++            !edge.getAnimations().length &&
++            !panel.querySelector('.outgoing') &&
++            list.getBoundingClientRect().left === panel.getBoundingClientRect().left;
++      })()
++    )JS",
++                                                                 active)));
++  }
++}
++
++// A Space can go from bare glass to opaque tint without changing tab opacity.
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, WorkspaceStartup) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* shell = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell && shell->page());
++  auto* contents = shell->web_ui()->GetWebContents();
++  CAGradientLayer* tint = WindowTint(window);
++  ASSERT_TRUE(tint);
++  EXPECT_FLOAT_EQ(0.65, tint.opacity);
++  EXPECT_EQ(webui_browser::SystemUsesDarkAppearance(),
++            content::EvalJs(
++                contents, "document.documentElement.classList.contains('dark')")
++                .ExtractBool());
++  shell->page()->Shortcut("theme");
++  ASSERT_TRUE(content::EvalJs(contents, R"JS(
++    (async () => {
++      for (let i = 0; i < 60; ++i) {
++        const slider = document.querySelector('input[aria-label="Intensity"]');
++        if (slider) return !slider.closest('[inert]');
++        await new Promise(requestAnimationFrame);
++      }
++      return false;
++    })()
++  )JS")
++                  .ExtractBool());
++  auto cached_intensity = [&]() {
++    const auto* primary = browser()
++                              ->GetProfile()
++                              ->GetPrefs()
++                              ->GetDict("afterglow.window_material")
++                              .FindDict("primary");
++    return primary ? primary->FindInt("intensity").value_or(-1) : -1;
++  };
++  auto set_intensity = [&](int value, bool commit) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++      (() => {
++        const slider = document.querySelector('input[aria-label="Intensity"]');
++        slider.value = $1;
++        slider.dispatchEvent(new Event('input'));
++        if ($2) slider.dispatchEvent(new Event('change'));
++        return Number(document.documentElement.style.getPropertyValue('--frame-opacity'));
++      })()
++    )JS",
++                                                        value, commit))
++        .ExtractDouble();
++  };
++  EXPECT_EQ(0, set_intensity(0, false));
++  ASSERT_TRUE(base::test::RunUntil([&] { return tint.opacity == 0; }));
++  EXPECT_EQ(65, cached_intensity());
++  EXPECT_EQ(0u, tint.animationKeys.count);
++  EXPECT_EQ("none", content::EvalJs(
++                        contents,
++                        "getComputedStyle(document.body, '::after').content"));
++  EXPECT_EQ(1, set_intensity(100, true));
++  ASSERT_TRUE(base::test::RunUntil([&] { return cached_intensity() == 100; }));
++  EXPECT_EQ(1.f, tint.opacity);
++  auto* child = chrome::OpenEmptyWindow(
++      browser()->GetProfile(), /*should_trigger_session_restore=*/false);
++  ASSERT_TRUE(child);
++  auto* other = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(other);
++  CAGradientLayer* first = WindowTint(other);
++  ASSERT_TRUE(first);
++  EXPECT_EQ(1.f, first.opacity);
++  EXPECT_TRUE([first.colors isEqualToArray:tint.colors]);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return other->GetWebUIBrowserUI() && other->GetWebUIBrowserUI()->page();
++  }));
++  EXPECT_EQ(first, WindowTint(other));
++  CloseBrowserSynchronously(child);
++
++  auto* private_window = CreateIncognitoBrowser(browser()->GetProfile());
++  ASSERT_TRUE(private_window);
++  CAGradientLayer* private_tint =
++      WindowTint(WebUIBrowserWindow::FromBrowser(private_window));
++  ASSERT_TRUE(private_tint);
++  EXPECT_FLOAT_EQ(0.94, private_tint.opacity);
++  EXPECT_FALSE([private_tint.colors isEqualToArray:tint.colors]);
++  CloseBrowserSynchronously(private_window);
++  EXPECT_EQ(100, cached_intensity());
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, LinkedThemeColors) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  shell->page()->Shortcut("theme");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, "!!document.querySelector('.swatch-field')")
++        .ExtractBool();
++  }));
++  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const panel = document.querySelector('.theme-editor');
++      const frame = () => new Promise(requestAnimationFrame);
++      const settle = async () => {
++        await frame();
++        const animations = panel.getAnimations({subtree: true});
++        await Promise.allSettled(animations.map(a => a.finished));
++      };
++      await settle();
++      panel.querySelector('[title="Theme 7"]').click();
++      await frame();
++      panel.querySelector('[title="Add Color"]').click();
++      await settle();
++
++      const dots = [...panel.querySelectorAll('.point')];
++      if (dots.length !== 2) return false;
++      const colors = dots.map(dot => getComputedStyle(dot).backgroundColor);
++      const box = panel.querySelector('.swatch-field').getBoundingClientRect();
++      const handle = dots[1].getBoundingClientRect();
++      const send = (type, x, y) => dots[1].dispatchEvent(new PointerEvent(type, {
++        bubbles: true, pointerId: 42, button: 0, clientX: x, clientY: y
++      }));
++      dots[1].setPointerCapture = () => {};
++      send('pointerdown', handle.left + 3, handle.top + 3);
++      delete dots[1].setPointerCapture;
++      send('pointermove', box.left + box.width / 2 - 10, box.top + 26);
++      if (dots.some((dot, i) => getComputedStyle(dot).backgroundColor === colors[i]))
++        return false;
++      send('pointerup', box.left + box.width / 2 - 10, box.top + 26);
++      await settle();
++      // Both handles and both rows of buttons must stay reachable.
++      return [...panel.querySelectorAll('.swatch-field button')].every(button => {
++        const r = button.getBoundingClientRect();
++        return button.contains(document.elementFromPoint(
++            r.left + r.width / 2, r.top + r.height / 2));
++      });
++    })()
++  )JS"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ThemeNoiseDetents) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  [window->GetNativeWindow().GetNativeNSWindow() makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  shell->page()->Shortcut("theme");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, "!!document.querySelector('.noise')")
++        .ExtractBool();
++  }));
++
++  base::apple::ScopedObjCClassSwizzler feedback(NSHapticFeedbackManager.class,
++                                                AfterglowTestFeedback.class,
++                                                @selector(defaultPerformer));
++  g_haptic_count = 0;
++  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const panel = document.querySelector('.theme-editor');
++      const frame = () => new Promise(requestAnimationFrame);
++      await Promise.allSettled(panel.getAnimations().map(a => a.finished));
++      panel.querySelector('[title="Theme 4"]').click();
++      await frame();
++      const dial = panel.querySelector('.noise');
++      const slider = dial.querySelector('input');
++      const box = dial.getBoundingClientRect();
++      const send = (type, degrees) => {
++        const a = degrees * Math.PI / 180;
++        dial.dispatchEvent(new PointerEvent(type, {
++          bubbles: true, pointerId: 41, button: 0,
++          clientX: box.left + box.width / 2 + 32 * Math.sin(a),
++          clientY: box.top + box.height / 2 - 32 * Math.cos(a)
++        }));
++      };
++      // The virtual AppKit window has no hardware pointer to capture.
++      dial.setPointerCapture = () => {};
++      send('pointerdown', 0);
++      delete dial.setPointerCapture;
++      send('pointermove', 18);
++      send('pointermove', 19);
++      if (slider.valueAsNumber !== 5 ||
++          getComputedStyle(document.body, '::after').content === 'none')
++        return false;
++      send('pointerup', 54);
++      if (slider.valueAsNumber !== 15) return false;
++      // Start one stop before full grain and go past twelve o'clock.
++      dial.setPointerCapture = () => {};
++      send('pointerdown', 342);
++      delete dial.setPointerCapture;
++      send('pointermove', 360);
++      send('pointerup', 378);
++      if (slider.valueAsNumber !== 100) return false;
++      dial.dispatchEvent(new WheelEvent('wheel', {deltaY: 12, bubbles: true}));
++      await frame();
++      return slider.valueAsNumber === 95 &&
++          !document.documentElement.classList.contains('adjusting');
++    })()
++  )JS"));
++  // Three stops, one jump, the end stop and one wheel step.
++  EXPECT_EQ(6, g_haptic_count);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, WindowMaterialSnapshots) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* profile = browser()->GetProfile();
++  auto* child = chrome::OpenEmptyWindow(
++      profile, /*should_trigger_session_restore=*/false);
++  ASSERT_TRUE(child);
++  auto* other = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(other);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return other->workspace_id().has_value(); }));
++  const std::string id = *other->workspace_id();
++  ASSERT_FALSE(id.empty());
++  auto saved = [&]() -> const base::DictValue* {
++    return profile->GetPrefs()
++        ->GetDict("afterglow.window_material")
++        .FindDict(id);
++  };
++  ASSERT_TRUE(base::test::RunUntil([&] { return saved() != nullptr; }));
++  auto* ui = other->GetWebUIBrowserUI();
++  ui->page()->Shortcut("theme");
++  ASSERT_TRUE(content::EvalJs(ui->web_ui()->GetWebContents(), R"JS(
++    (async () => {
++      for (let i = 0; i < 60; ++i) {
++        const slider = document.querySelector('input[aria-label="Intensity"]');
++        if (slider) {
++          slider.value = 28;
++          slider.dispatchEvent(new Event('input'));
++          slider.dispatchEvent(new Event('pointercancel'));
++          return !document.documentElement.classList.contains('adjusting');
++        }
++        await new Promise(requestAnimationFrame);
++      }
++      return false;
++    })()
++  )JS")
++                  .ExtractBool());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return saved() && saved()->FindInt("intensity") == 28; }));
++  auto* primary = WebUIBrowserWindow::FromBrowser(browser());
++  EXPECT_FLOAT_EQ(0.65, WindowTint(primary).opacity);
++  webui_browser::RestoreWindowMaterial(other, "");
++  EXPECT_FLOAT_EQ(0.65, WindowTint(other).opacity);
++  webui_browser::RestoreWindowMaterial(other, id);
++  EXPECT_FLOAT_EQ(0.28, WindowTint(other).opacity);
++  CloseBrowserSynchronously(child);
++  EXPECT_FALSE(saved());
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, AccessibleWindowMaterial) {
++  ASSERT_TRUE(WaitForCommands());
++  base::apple::ScopedObjCClassSwizzler reduce_motion(
++      NSWorkspace.class, AfterglowTestAccessibility.class,
++      @selector(accessibilityDisplayShouldReduceMotion));
++  base::apple::ScopedObjCClassSwizzler reduce_transparency(
++      NSWorkspace.class, AfterglowTestAccessibility.class,
++      @selector(accessibilityDisplayShouldReduceTransparency));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  CAGradientLayer* tint = WindowTint(window);
++  ASSERT_TRUE(tint);
++  [NSWorkspace.sharedWorkspace.notificationCenter
++      postNotificationName:
++          NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
++                    object:nil];
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  native.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
++  EXPECT_EQ(1, CGColorGetAlpha(tint.superlayer.backgroundColor));
++  EXPECT_EQ(0u, tint.animationKeys.count);
++  NSArray* dark = tint.colors;
++  native.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
++  EXPECT_FALSE([dark isEqualToArray:tint.colors]);
++  EXPECT_EQ(1, CGColorGetAlpha(tint.superlayer.backgroundColor));
++  EXPECT_EQ(0u, tint.animationKeys.count);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, MenuBarAndDock) {
++  ASSERT_TRUE(WaitForCommands());
++  NSMenu* main = NSApp.mainMenu;
++  ASSERT_TRUE(main);
++  NSInteger index = [main indexOfItemWithTitle:@"Spaces"];
++  ASSERT_GE(index, 0);
++  for (NSString* title in @[ @"Spaces", @"Tabs", @"Archive", @"Extensions" ]) {
++    ASSERT_EQ(index, [main indexOfItemWithTitle:title]);
++    EXPECT_FALSE([main itemAtIndex:index].hidden);
++    ++index;
++  }
++  EXPECT_EQ(index, [main indexOfItemWithTag:IDC_WINDOW_MENU]);
++  EXPECT_TRUE([main itemWithTag:IDC_HISTORY_MENU].hidden);
++  EXPECT_TRUE([main itemWithTag:IDC_BOOKMARKS_MENU].hidden);
++  EXPECT_TRUE([main itemWithTag:IDC_TAB_MENU].hidden);
++
++  NSMenu* file = [main itemWithTag:IDC_FILE_MENU].submenu;
++  NSMenu* edit = [main itemWithTag:IDC_EDIT_MENU].submenu;
++  NSMenu* windows = [main itemWithTag:IDC_WINDOW_MENU].submenu;
++  EXPECT_TRUE([NSApp.helpMenu itemWithTitle:@"Keyboard Shortcuts…"]);
++  EXPECT_TRUE([edit itemWithTitle:@"Copy URL"]);
++  EXPECT_TRUE([edit itemWithTitle:@"Copy URL as Markdown"]);
++  EXPECT_TRUE([file itemWithTitle:@"New Easel"]);
++  EXPECT_TRUE([windows itemWithTitle:@"Open Library"]);
++  EXPECT_TRUE([windows itemWithTitle:@"View Media"]);
++  EXPECT_FALSE([windows itemWithTag:IDC_NAME_WINDOW]);
++  EXPECT_FALSE([windows itemWithTag:IDC_TASK_MANAGER_MAIN_MENU]);
++  NSMenuItem* on_top = [windows itemWithTitle:@"Stay On Top"];
++  auto* parent = WebUIBrowserWindow::FromBrowser(browser());
++  NSWindow* parent_window = parent->GetNativeWindow().GetNativeNSWindow();
++  ASSERT_TRUE(Invoke(on_top));
++  EXPECT_EQ(NSFloatingWindowLevel, parent_window.level);
++  ASSERT_TRUE(Invoke(on_top));
++  EXPECT_EQ(NSNormalWindowLevel, parent_window.level);
++  {
++    ui_test_utils::BrowserCreatedObserver blank_created;
++    ASSERT_TRUE(Invoke([file itemWithTitle:@"New Blank Window"]));
++    auto* blank = blank_created.Wait();
++    ASSERT_TRUE(blank);
++    auto* other = WebUIBrowserWindow::FromBrowser(blank);
++    ASSERT_TRUE(other && other->workspace_id());
++    EXPECT_NE(parent->workspace_id(), other->workspace_id());
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      auto* child_ui = other->GetWebUIBrowserUI();
++      return child_ui && child_ui->page() &&
++             content::EvalJs(child_ui->web_ui()->GetWebContents(),
++                             "!!document.querySelector('.ready .canvas')")
++                 .ExtractBool();
++    }));
++    EXPECT_EQ(false, content::EvalJs(
++                         other->GetWebUIBrowserUI()->web_ui()->GetWebContents(),
++                         "!!document.querySelector('.storage-error')"));
++    CloseBrowserSynchronously(blank);
++    parent->Activate();
++    ASSERT_TRUE(WaitForCommands());
++  }
++
++  NSMenu* dock = Dock();
++  ASSERT_TRUE(dock);
++  EXPECT_TRUE([dock itemWithTag:IDC_NEW_WINDOW]);
++  EXPECT_TRUE([dock itemWithTitle:@"New Tab…"]);
++  EXPECT_TRUE([dock itemWithTitle:@"View Archive…"]);
++  EXPECT_TRUE([dock itemWithTitle:@"Downloads"]);
++  EXPECT_FALSE([dock itemWithTitle:@"Hide All Little Afterglow Windows"]);
++
++  ui_test_utils::BrowserCreatedObserver created;
++  ASSERT_TRUE(Invoke([dock itemWithTitle:@"New Little Afterglow Window"]));
++  auto* child = created.Wait();
++  ASSERT_TRUE(child);
++  auto* window = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(window);
++  EXPECT_EQ(browser(), window->little_parent());
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  ASSERT_TRUE(native);
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.visible; }));
++
++  // The Open in Space shortcut must respect its disabled button.
++  base::test::TestFuture<WebUIBrowserUI*> ready;
++  window->WhenWorkspaceReady(ready.GetCallback());
++  ASSERT_TRUE(ready.Wait());
++  auto* shell = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell && shell->page());
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_EQ(
++      true,
++      content::EvalJs(
++          workspace,
++          "!!document.querySelector('.little-destination button:disabled')"));
++  const int parent_count = browser()->tab_strip_model()->count();
++  shell->page()->Shortcut("cmd+o");
++  ASSERT_EQ(true, content::EvalJs(workspace, R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      await new Promise(requestAnimationFrame);
++      return !!document.querySelector('.little-destination button:disabled');
++    })()
++  )JS"));
++  ASSERT_EQ(parent_count, browser()->tab_strip_model()->count());
++
++  ASSERT_TRUE(
++      Invoke([Dock() itemWithTitle:@"Hide All Little Afterglow Windows"]));
++  EXPECT_FALSE(native.visible);
++  EXPECT_FALSE([Dock() itemWithTitle:@"Hide All Little Afterglow Windows"]);
++  ASSERT_TRUE(
++      Invoke([Dock() itemWithTitle:@"Show All Little Afterglow Windows"]));
++  EXPECT_TRUE(native.visible);
++  CloseBrowserSynchronously(child);
++  EXPECT_FALSE([Dock() itemWithTitle:@"Hide All Little Afterglow Windows"]);
++}
++
++// A window can have a native tab without a page on the canvas.
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, EmptyCanvasCommands) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* shell = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell && shell->page());
++  auto* workspace = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.keyWindow; }));
++
++  webui_browser::test::FocusVirtualWindow(window);
++  auto command_key = [&](ui::KeyboardCode key) {
++    [NSApp sendEvent:cocoa_test_event_utils::SynthesizeKeyEvent(
++                         native, true, key, NSEventModifierFlagCommand)];
++  };
++  auto wait_for_editor = [&](bool open) {
++    return content::EvalJs(workspace, content::JsReplace(R"JS(
++      (async () => {
++        const until = performance.now() + 3000;
++        do {
++          const field = document.getElementById('query');
++          if ($1 ? field && field === document.activeElement : !field) return true;
++          await new Promise(requestAnimationFrame);
++        } while (performance.now() < until);
++        return false;
++      })()
++    )JS",
++                                                         open))
++        .ExtractBool();
++  };
++  for (const auto key : {ui::VKEY_T, ui::VKEY_L}) {
++    command_key(key);
++    ASSERT_TRUE(wait_for_editor(true));
++    command_key(key);
++    ASSERT_TRUE(wait_for_editor(false));
++  }
++  const auto zoom_key = [&](ui::KeyboardCode key) {
++    NSEventModifierFlags flags = NSEventModifierFlagCommand;
++    if (key == ui::VKEY_OEM_PLUS) {
++      flags |= NSEventModifierFlagShift;
++    }
++    NSEvent* event =
++        cocoa_test_event_utils::SynthesizeKeyEvent(native, true, key, flags);
++    [NSApp.mainMenu performKeyEquivalent:event];
++  };
++  const auto click_canvas = [&] {
++    content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(workspace);
++    // Wait for a delivered click, so an unpainted workspace cannot pass.
++    ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++      window.canvasClick = new Promise(resolve => {
++        document.addEventListener('click', event => {
++          requestAnimationFrame(() => resolve(
++              event.target.matches('.canvas') && !document.querySelector('.command')));
++        }, {capture: true, once: true});
++      });
++      true
++    )JS"));
++    content::SimulateMouseClickOrTapElementWithId(workspace, "stage");
++    ASSERT_EQ(true, content::EvalJs(workspace, "window.canvasClick"));
++  };
++  const auto check_canvas = [&] {
++    ASSERT_EQ(true, content::EvalJs(workspace, R"JS(
++      (async () => {
++        for (let i = 0; i < 60; ++i) {
++          if (document.querySelector('.ready .canvas')) return true;
++          await new Promise(requestAnimationFrame);
++        }
++        return false;
++      })()
++    )JS"));
++    ASSERT_NO_FATAL_FAILURE(click_canvas());
++    // Both deliberate entry points must keep opening the focused Command Bar.
++    ASSERT_EQ(true, content::EvalJs(workspace, R"JS(
++      (() => {
++        for (const selector of ['.row.new', '.address-text']) {
++          document.querySelector(selector).click();
++          if (!document.querySelector('#query:focus')) return false;
++          document.querySelector('.command-layer').dispatchEvent(
++              new PointerEvent('pointerdown', {bubbles: true}));
++          if (document.querySelector('.command')) return false;
++        }
++        return true;
++      })()
++    )JS"));
++    // Consuming a plain right-click prevents Chromium's page menu, including
++    // View Page Source and Inspect. Text fields still need their edit menu.
++    auto* frame = workspace->GetPrimaryMainFrame();
++    content::ContextMenuParams menu;
++    EXPECT_TRUE(workspace->GetDelegate()->HandleContextMenu(*frame, menu));
++    menu.is_editable = true;
++    EXPECT_FALSE(workspace->GetDelegate()->HandleContextMenu(*frame, menu));
++
++    auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
++    ASSERT_TRUE(tab);
++    const double initial = content::HostZoomMap::GetZoomLevel(tab);
++    for (auto key : {ui::VKEY_OEM_PLUS, ui::VKEY_OEM_MINUS, ui::VKEY_0}) {
++      zoom_key(key);
++      EXPECT_EQ(initial, content::HostZoomMap::GetZoomLevel(tab));
++    }
++    for (int command :
++         {IDC_ZOOM_PLUS, IDC_ZOOM_MINUS, IDC_ZOOM_NORMAL, IDC_FIND, IDC_RELOAD,
++          IDC_RELOAD_BYPASSING_CACHE, IDC_STOP, IDC_SAVE_PAGE, IDC_PRINT,
++          IDC_VIEW_SOURCE, IDC_DEV_TOOLS, IDC_ROUTE_MEDIA, IDC_NEW_SPLIT_TAB,
++          IDC_MOVE_TAB_TO_NEW_WINDOW, IDC_WINDOW_MUTE_SITE, IDC_WINDOW_PIN_TAB,
++          IDC_WINDOW_GROUP_TAB, IDC_WINDOW_CLOSE_OTHER_TABS,
++          IDC_WINDOW_CLOSE_TABS_TO_RIGHT}) {
++      EXPECT_FALSE(chrome::IsCommandEnabled(browser(), command)) << command;
++    }
++    EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_NEW_TAB));
++    EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_CLOSE_TAB));
++    EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_ZOOM_PLUS));
++    EXPECT_EQ(initial, content::HostZoomMap::GetZoomLevel(tab));
++    // Chromium's zoom action can bypass the legacy command dispatcher.
++    chrome::Zoom(browser(), content::PAGE_ZOOM_OUT);
++    EXPECT_EQ(initial, content::HostZoomMap::GetZoomLevel(tab));
++    // An empty canvas keeps the floating sidebar usable, even after Escape.
++    // Page commands must neither dock it nor open the Command Bar.
++    shell->page()->Shortcut("cmd+s");
++    shell->page()->Shortcut("escape");
++    shell->page()->Shortcut("ctrl+space");
++    shell->page()->Shortcut("ctrl+shift+=");
++    EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++      (async () => {
++        await new Promise(requestAnimationFrame);
++        await new Promise(requestAnimationFrame);
++        const aside = document.querySelector(':root.undocked aside:not([inert])');
++        if (!aside) return 'Missing floating sidebar on empty canvas';
++        await Promise.allSettled(aside.getAnimations().map(a => a.finished));
++        const address = aside.querySelector('.address-text');
++        const box = address.getBoundingClientRect();
++        if (!address.contains(document.elementFromPoint(box.x + box.width / 2,
++                                                       box.y + box.height / 2)))
++          return 'Cannot click the empty address field';
++        if (document.querySelector('.command')) return 'Command Bar opened';
++        if (document.querySelector('.toast[data-visible]')) return 'Zoom popup';
++        return true;
++      })()
++    )JS"));
++    ASSERT_NO_FATAL_FAILURE(click_canvas());
++    shell->page()->Shortcut("cmd+s");
++  };
++  ASSERT_NO_FATAL_FAILURE(check_canvas());
++
++  // A real internal page in the same tab must still zoom.
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://extensions/")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return page->GetSurfaceEmbedConnector(); }));
++  EXPECT_FALSE(page->GetDelegate()->HandleContextMenu(
++      *page->GetPrimaryMainFrame(), content::ContextMenuParams()));
++  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_FIND));
++  const double initial = content::HostZoomMap::GetZoomLevel(page);
++  zoom_key(ui::VKEY_OEM_PLUS);
++  EXPECT_GT(content::HostZoomMap::GetZoomLevel(page), initial);
++  zoom_key(ui::VKEY_0);
++  EXPECT_EQ(content::HostZoomMap::GetZoomLevel(page), initial);
++
++  zoom_key(ui::VKEY_OEM_MINUS);
++  EXPECT_LT(content::HostZoomMap::GetZoomLevel(page), initial);
++  zoom_key(ui::VKEY_0);
++  EXPECT_EQ(content::HostZoomMap::GetZoomLevel(page), initial);
++
++  // A new Space has a placeholder even while another Space has a live tab.
++  auto design = webui_browser::mojom::SpaceDesign::New();
++  design->name = "Reading";
++  design->appearance = "auto";
++  design->colors = {"#8685ff"};
++  base::test::TestFuture<bool> created;
++  shell->page()->CreateProfileSpace(std::move(design), created.GetCallback());
++  ASSERT_TRUE(created.Get());
++  ASSERT_TRUE(content::WaitForLoadStop(
++      browser()->tab_strip_model()->GetActiveWebContents()));
++  check_canvas();
++  EXPECT_EQ(content::HostZoomMap::GetZoomLevel(page), initial);
++
++  // The browser can undo a confirmed close until a text editor owns Undo.
++  const GURL closed("chrome://version/");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), closed));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(
++               workspace, "!!document.querySelector('.row[data-current=true]')")
++        .ExtractBool();
++  }));
++  NSMenu* edit = [NSApp.mainMenu itemWithTag:IDC_EDIT_MENU].submenu;
++  NSMenuItem* undo = [edit itemWithTitle:@"Undo Archive Tabs"];
++  ASSERT_TRUE(undo);
++  const auto wait_for_undo = [&](bool visible) {
++    return base::test::RunUntil([&] {
++      [edit.delegate menuNeedsUpdate:edit];
++      bool shown = !undo.hidden;
++      [edit.delegate menuDidClose:edit];
++      return shown == visible;
++    });
++  };
++  command_key(ui::VKEY_W);
++  ASSERT_TRUE(wait_for_undo(true));
++  command_key(ui::VKEY_T);
++  ASSERT_TRUE(wait_for_editor(true));
++  ASSERT_TRUE(wait_for_undo(false));
++  command_key(ui::VKEY_T);
++  ASSERT_TRUE(wait_for_editor(false));
++  ASSERT_TRUE(wait_for_undo(true));
++  command_key(ui::VKEY_Z);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
++    return tab && tab->GetLastCommittedURL() == closed;
++  }));
++  EXPECT_TRUE(wait_for_undo(false));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TitlebarDoubleClick) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.keyWindow; }));
++
++  // Request Zoom only in this test process. Leave the user's preference alone.
++  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
++  NSDictionary* saved = [defaults volatileDomainForName:NSArgumentDomain];
++  NSMutableDictionary* options = [(saved ?: @{}) mutableCopy];
++  options[@"AppleActionOnDoubleClick"] = @"Maximize";
++  [defaults setVolatileDomain:options forName:NSArgumentDomain];
++  base::ScopedClosureRunner restore(base::BindOnce(^{
++    if (saved) {
++      [defaults setVolatileDomain:saved forName:NSArgumentDomain];
++    } else {
++      [defaults removeVolatileDomainForName:NSArgumentDomain];
++    }
++  }));
++
++  // With the window against the menu bar the pointer remains over the
++  // title bar in screen coordinates after zooming.
++  NSRect start = NSInsetRect(native.screen.visibleFrame, 22, 80);
++  start.origin.y += 80;
++  [native setFrame:start display:YES];
++  webui_browser::test::FocusVirtualWindow(window);
++  const NSRect original = native.frame;
++  ASSERT_FALSE(native.zoomed);
++  std::optional<base::apple::ScopedObjCClassSwizzler> zoom;
++  if (display::Screen::Get()->IsHeadless()) {
++    zoom.emplace(NativeWidgetMacNSWindowTitledFrame.superclass,
++                 AfterglowTestTitleBar.class, @selector(mouseUp:));
++  }
++  auto double_click = [&](CGFloat x, CGFloat y) {
++    // AppKit hit tests in the content view's superview coordinates. The
++    // virtual screen frame can differ from the hidden backing window.
++    const NSPoint point = NSMakePoint(x, NSMaxY(native.contentView.frame) - y);
++    ASSERT_TRUE(base::test::RunUntil(
++        [&] { return [native.contentView hitTest:point] == nil; }));
++    const NSPoint screen = [native convertPointToScreen:point];
++    auto send = [&](NSEventType type, int count) {
++      NSEvent* event = cocoa_test_event_utils::MouseEventAtPointInWindow(
++          [native convertPointFromScreen:screen], type, native, count);
++      if (zoom) {
++        NSView* frame = native.contentView.superview;
++        ASSERT_TRUE(
++            [frame isKindOfClass:NativeWidgetMacNSWindowTitledFrame.class]);
++        if (type == NSEventTypeLeftMouseDown) {
++          [frame mouseDown:event];
++        } else {
++          [frame mouseUp:event];
++        }
++      } else {
++        [native sendEvent:event];
++      }
++    };
++    send(NSEventTypeLeftMouseDown, 1);
++    send(NSEventTypeLeftMouseUp, 1);
++    send(NSEventTypeLeftMouseDown, 2);
++    send(NSEventTypeLeftMouseUp, 2);
++    // Redelivery after the frame moves must not undo the gesture.
++    send(NSEventTypeLeftMouseUp, 2);
++  };
++  double_click(125, 9);  // Blank space in the sidebar header.
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.zoomed; }));
++  EXPECT_GT(NSHeight(native.frame), NSHeight(original));
++  double_click(NSMidX(native.contentView.bounds), 8);  // Above the page.
++  EXPECT_TRUE(base::test::RunUntil(
++      [&] { return NSEqualRects(native.frame, original); }));
++  EXPECT_FALSE(native.zoomed);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, WindowZoomResizesPageDuringMotion) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  constexpr int kSmallWidth = 800;
++  constexpr int kLargeWidth = 1120;
++  auto wait_for_width = [&](int width) {
++    return base::test::RunUntil([&] {
++      return window->GetContentsSize().width() == width &&
++             content::EvalJs(page, "innerWidth") == width;
++    });
++  };
++  window->SetContentsSize(gfx::Size(kSmallWidth, 600));
++  ASSERT_TRUE(wait_for_width(kSmallWidth));
++  const NSRect small = native.frame;
++  const NSRect large = NSMakeRect(
++      0, 0, NSWidth(small) + kLargeWidth - kSmallWidth, NSHeight(small) + 100);
++  base::apple::ScopedObjCClassSwizzler motion(
++      NSWorkspace.class, AfterglowTestTitleBar.class,
++      @selector(accessibilityDisplayShouldReduceMotion));
++  base::apple::ScopedObjCClassSwizzler zoom(
++      NSWindow.class, AfterglowTestTitleBar.class, @selector(zoom:));
++  ASSERT_TRUE(content::ExecJs(page, R"JS(
++    window.widths = [];
++    addEventListener('resize', () => widths.push(innerWidth));
++  )JS"));
++  for (const auto& target : {large, small}) {
++    ASSERT_TRUE(content::ExecJs(page, "widths.length = 0"));
++    [native zoom:[NSValue valueWithRect:target]];
++    // A blocking zoom used to return at the target with the page still
++    // displaying its old size. The page should reflow on the way there.
++    EXPECT_FALSE(NSEqualRects(native.frame, target));
++    ASSERT_TRUE(base::test::RunUntil(
++        [&] { return NSEqualRects(native.frame, target); }));
++    ASSERT_TRUE(wait_for_width(NSEqualRects(target, large) ? kLargeWidth
++                                                           : kSmallWidth));
++    EXPECT_EQ(true,
++              content::EvalJs(
++                  page, content::JsReplace("widths.some(w => w > $1 && w < $2)",
++                                           kSmallWidth, kLargeWidth)));
++  }
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SpaceSwipeReversesThroughMomentum) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  const GURL url("chrome://extensions/");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
++  auto design = webui_browser::mojom::SpaceDesign::New();
++  design->name = "Reading";
++  design->intensity = 65;
++  design->appearance = "auto";
++  design->colors = {"#8685ff"};
++  base::test::TestFuture<bool> created;
++  shell->page()->CreateProfileSpace(std::move(design), created.GetCallback());
++  ASSERT_TRUE(created.Get());
++
++  auto visible = [&](std::string name) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++      (async () => {
++        const deadline = performance.now() + 2500;
++        do {
++          const row = document.querySelector('.outline:not(.outgoing) .heading .title');
++          if (row?.textContent === $1) return true;
++          await new Promise(requestAnimationFrame);
++        } while (performance.now() < deadline);
++        return false;
++      })()
++    )JS",
++                                                        name))
++        .ExtractBool();
++  };
++  auto scroll = SidebarScroller(native);
++  ASSERT_TRUE(visible("Reading"));
++  base::apple::ScopedObjCClassSwizzler feedback(NSHapticFeedbackManager.class,
++                                                AfterglowTestFeedback.class,
++                                                @selector(defaultPerformer));
++  g_haptic_count = 0;
++  // Finishing a swipe against the last edge must not lock out a new gesture.
++  scroll(-115, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  scroll(-72, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(-14, NSEventPhaseNone, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseBegan, NSEventPhaseNone, 1);
++  scroll(36, NSEventPhaseChanged);
++  scroll(65, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(visible("Personal"));
++  EXPECT_EQ(1, g_haptic_count);
++  EXPECT_EQ(
++      url,
++      browser()->tab_strip_model()->GetActiveWebContents()->GetVisibleURL());
++
++  // Go straight back while the first slide is still settling.
++  scroll(102, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(-96, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(visible("Reading"));
++  EXPECT_EQ(2, g_haptic_count);
++  scroll(112, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseCancelled);
++  scroll(112, NSEventPhaseBegan, NSEventPhaseNone, 175);
++  scroll(99, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  scroll(124, NSEventPhaseBegan, NSEventPhaseNone, 0, 415);
++  scroll(0, NSEventPhaseEnded, NSEventPhaseNone, 0, 415);
++  auto settled = [&](std::string name) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      await new Promise(requestAnimationFrame);
++      const panel = document.querySelector('.list-area');
++      await Promise.allSettled(panel.getAnimations({subtree:true}).map(a => a.finished));
++      await new Promise(requestAnimationFrame);
++      const lists = panel.querySelectorAll('.outline');
++      return lists.length === 1 &&
++          lists[0].querySelector('.heading .title').textContent === $1 &&
++          lists[0].getBoundingClientRect().left === panel.getBoundingClientRect().left;
++    })()
++  )JS",
++                                                        name))
++        .ExtractBool();
++  };
++  ASSERT_TRUE(settled("Reading"));
++
++  // Moving back to the start before lifting should leave Reading untouched.
++  scroll(64, NSEventPhaseBegan);
++  // EvalJs and the native swipe use separate pipes. Wait for the begin
++  // notification, then check geometry without allowing another input.
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const deadline = performance.now() + 2500;
++      while (!document.querySelector('.space-edge.pulling')) {
++        if (performance.now() >= deadline) throw Error('Swipe did not begin');
++        await new Promise(requestAnimationFrame);
++      }
++      const panel = document.querySelector('.list-area');
++      const current = panel.querySelector('.outline:not(.outgoing)');
++      const preview = panel.querySelector('.outgoing[inert]');
++      if (current.querySelector('.heading .title').textContent !== 'Reading') return false;
++      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return !preview;
++      const offset = node => node.getBoundingClientRect().left - panel.getBoundingClientRect().left;
++      return preview?.querySelector('.heading .title').textContent === 'Personal' &&
++             !!preview.querySelector('[data-current="true"]') &&
++             offset(current) === 64 && offset(preview) === 64 - panel.clientWidth;
++    })()
++  )JS"));
++  scroll(-60, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  EXPECT_TRUE(settled("Reading"));
++
++  // A driver can send the first momentum sample in place of a separate lift.
++  scroll(110, NSEventPhaseBegan);
++  scroll(22, NSEventPhaseNone, NSEventPhaseBegan);
++  ASSERT_TRUE(visible("Personal"));
++  ASSERT_TRUE(settled("Personal"));
++
++  // Two complete gestures can arrive between paints on a busy renderer.
++  scroll(-108, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  scroll(112, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  EXPECT_TRUE(settled("Personal"));
++
++  // A focus change can arrive between the last movement and finger-up.
++  // Neither the old gesture nor a queued wheel delta may cross that boundary.
++  using Phase = webui_browser::mojom::SidebarSwipePhase;
++  scroll(-110, NSEventPhaseBegan);
++  shell->page()->OnPaintAsActiveChanged(false);
++  shell->page()->SidebarSwipe(Phase::kEnded, 0, 1000);
++  shell->page()->OnPaintAsActiveChanged(true);
++  ASSERT_TRUE(settled("Personal"));
++  shell->page()->SidebarSwipe(Phase::kWheel, 48, 1100);
++  shell->page()->OnPaintAsActiveChanged(false);
++  shell->page()->SidebarSwipe(Phase::kWheel, 100, 1110);
++  shell->page()->OnPaintAsActiveChanged(true);
++  shell->page()->SidebarSwipe(Phase::kWheel, 48, 1120);
++  ASSERT_TRUE(settled("Personal"));
++
++  scroll(-110, NSEventPhaseNone);
++  EXPECT_TRUE(visible("Reading"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SpaceSwipePreview) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  auto scroll = SidebarScroller(native);
++  auto create = [&](const char* name, int intensity, const char* appearance) {
++    auto design = webui_browser::mojom::SpaceDesign::New();
++    design->name = name;
++    design->intensity = intensity;
++    design->appearance = appearance;
++    design->colors = {"#70bcd6"};
++    base::test::TestFuture<bool> created;
++    shell->page()->CreateProfileSpace(std::move(design), created.GetCallback());
++    return created.Get();
++  };
++  const bool dark = webui_browser::SystemUsesDarkAppearance();
++  ASSERT_TRUE(create("Reading", 25, dark ? "light" : "dark"));
++  ASSERT_TRUE(create("Writing", 85, "auto"));
++  auto settled = [&](const char* name) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++      (async () => {
++        const panel = document.querySelector('.list-area');
++        const deadline = performance.now() + 2500;
++        do {
++          await new Promise(requestAnimationFrame);
++          const lists = panel.querySelectorAll('.outline');
++          if (lists.length === 1 && lists[0].querySelector('.title').textContent === $1 &&
++              lists[0].getBoundingClientRect().left === panel.getBoundingClientRect().left &&
++              document.querySelector('.dock [aria-current=true]').title === $1) return true;
++        } while (performance.now() < deadline);
++        return false;
++      })()
++    )JS",
++                                                        name))
++        .ExtractBool();
++  };
++  ASSERT_TRUE(settled("Writing"));
++  ASSERT_TRUE(content::ExecJs(
++      contents, "document.querySelector('.dock button').click()"));
++  ASSERT_TRUE(settled("Personal"));
++  CAGradientLayer* tint = WindowTint(window);
++  ASSERT_TRUE(tint);
++  NSArray* original_colors = tint.colors;
++  const auto* prefs = browser()->GetProfile()->GetPrefs();
++  const auto saved = prefs->GetDict("afterglow.window_material").Clone();
++  const int width =
++      content::EvalJs(contents,
++                      "document.querySelector('.list-area').clientWidth")
++          .ExtractInt();
++  const bool reduced =
++      content::EvalJs(contents,
++                      "matchMedia('(prefers-reduced-motion: reduce)').matches")
++          .ExtractBool();
++
++  // Only the visible tint follows the drag. Selection and prefs stay put.
++  scroll(-width / 2, NSEventPhaseBegan);
++  ASSERT_TRUE(content::ExecJs(contents, "new Promise(requestAnimationFrame)"));
++  if (!reduced) {
++    EXPECT_NEAR(0.45, tint.opacity, 0.01);
++    EXPECT_FALSE([original_colors isEqualToArray:tint.colors]);
++    EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++      (() => {
++        const source = document.querySelector('.outline:not(.outgoing) .heading');
++        const preview = document.querySelector('.outgoing .heading');
++        return !!preview && getComputedStyle(source).color !== getComputedStyle(preview).color;
++      })()
++    )JS"));
++  }
++  scroll(-width, NSEventPhaseChanged);
++  if (!reduced) {
++    EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++      (async () => {
++        await new Promise(requestAnimationFrame);
++        const panel = document.querySelector('.list-area');
++        const edge = panel.getBoundingClientRect().right;
++        const lists = [...panel.querySelectorAll('.outgoing[inert]')];
++        const bounds = name => lists.find(node =>
++            node.querySelector('.title').textContent === name)?.getBoundingClientRect();
++        const reading = bounds('Reading'), writing = bounds('Writing');
++        return !!reading && !!writing && Math.abs(reading.right - writing.left) < 0.5 &&
++            writing.left < edge && writing.left > edge - panel.clientWidth / 4 &&
++            document.querySelector('.dock [aria-current=true]').title === 'Personal';
++      })()
++    )JS"));
++    EXPECT_GT(tint.opacity, 0.25);
++    EXPECT_LT(tint.opacity, 0.45);
++  }
++  EXPECT_EQ(saved, prefs->GetDict("afterglow.window_material"));
++
++  // Reversing the full distance must not spill into Library.
++  scroll(width + width / 2, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled("Personal"));
++  EXPECT_FLOAT_EQ(0.65, tint.opacity);
++  EXPECT_EQ(false,
++            content::EvalJs(
++                contents,
++                "document.documentElement.classList.contains('library-open')"));
++  scroll(-width / 2, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseCancelled);
++  ASSERT_TRUE(settled("Personal"));
++  EXPECT_FLOAT_EQ(0.65, tint.opacity);
++  EXPECT_TRUE([original_colors isEqualToArray:tint.colors]);
++
++  // Releasing past Reading advances just one Space and removes both previews.
++  scroll(-width * 2, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled("Reading"));
++  EXPECT_FLOAT_EQ(0.25, tint.opacity);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SwipeBetweenFirstSpaceAndLibrary) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://extensions/")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  auto scroll = SidebarScroller(native);
++  auto settled = [&](bool open) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++      (async () => {
++        const deadline = performance.now() + 2500;
++        do {
++          await new Promise(requestAnimationFrame);
++          const sidebar = document.querySelector(':root.ready:not(.inactive) aside');
++          const library = document.querySelector('.library');
++          const stage = document.querySelector('#stage').getBoundingClientRect();
++          if (!sidebar || !sidebar.querySelector('.row[data-current=true]')) continue;
++          if ($1) {
++            if (library?.querySelector('input:focus') &&
++                library.getBoundingClientRect().left === 0 &&
++                stage.left === library.offsetWidth) return true;
++          } else if (!library && !sidebar.inert && stage.left === sidebar.offsetWidth) {
++            return true;
++          }
++        } while (performance.now() < deadline);
++        return false;
++      })()
++    )JS",
++                                                        open))
++        .ExtractBool();
++  };
++  ASSERT_TRUE(settled(false));
++  const int width = content::EvalJs(page, "innerWidth").ExtractInt();
++
++  // Pulling beyond the first Space used to bounce against an empty edge.
++  scroll(64, NSEventPhaseBegan);
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      const library = document.querySelector('.library');
++      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return !library;
++      const bounds = library?.getBoundingClientRect();
++      return !!bounds && bounds.left < 0 && bounds.right > 0 &&
++             !library.contains(document.activeElement) &&
++             document.querySelector('#stage').getBoundingClientRect().left >
++                 document.querySelector('aside').offsetWidth;
++    })()
++  )JS"));
++  scroll(0, NSEventPhaseCancelled);
++  ASSERT_TRUE(settled(false));
++
++  scroll(110, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  scroll(80, NSEventPhaseNone, NSEventPhaseBegan);
++  ASSERT_TRUE(settled(true));
++  EXPECT_EQ(width, content::EvalJs(page, "innerWidth"));
++  // Start on the results, outside the original sidebar's width.
++  scroll(-110, NSEventPhaseBegan, NSEventPhaseNone, 0, 284);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled(false));
++
++  // A new swipe can begin in the preceding gesture's momentum tail.
++  scroll(-50, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(105, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled(true));
++  scroll(-110, NSEventPhaseBegan);
++  scroll(104, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled(true));
++  scroll(-110, NSEventPhaseNone);
++  ASSERT_TRUE(settled(false));
++  EXPECT_EQ(page, browser()->tab_strip_model()->GetActiveWebContents());
++  EXPECT_EQ(width, content::EvalJs(page, "innerWidth"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SidebarSwipeHaptics) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  auto scroll = SidebarScroller(native);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, "!!document.querySelector("
++                                     "':root.ready:not(.inactive) .outline')")
++        .ExtractBool();
++  }));
++  base::apple::ScopedObjCClassSwizzler feedback(NSHapticFeedbackManager.class,
++                                                AfterglowTestFeedback.class,
++                                                @selector(defaultPerformer));
++  g_haptic_count = 0;
++  auto count = [&] {
++    // Let the renderer process the scroll and deliver its AppKit request.
++    EXPECT_TRUE(content::ExecJs(contents, R"JS(
++      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
++    )JS"));
++    return g_haptic_count;
++  };
++
++  // At the last Space, tick as the + fills, while the fingers are still down.
++  scroll(-90, NSEventPhaseBegan);
++  EXPECT_EQ(0, count());
++  scroll(-70, NSEventPhaseChanged);
++  EXPECT_EQ(1, count());
++  scroll(-35, NSEventPhaseChanged);
++  scroll(70, NSEventPhaseChanged);
++  scroll(-55, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseCancelled);
++  EXPECT_EQ(1, count());
++
++  // A fresh swipe towards Library has its own detent. Inertia adds no tick.
++  scroll(25, NSEventPhaseBegan);
++  EXPECT_EQ(1, count());
++  scroll(80, NSEventPhaseChanged);
++  EXPECT_EQ(2, count());
++  scroll(0, NSEventPhaseEnded);
++  scroll(100, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(50, NSEventPhaseNone, NSEventPhaseChanged);
++  EXPECT_EQ(2, count());
++
++  // Disabling feedback in Settings leaves the gesture itself available.
++  content::WebContentsAddedObserver settings;
++  window->GetWebUIBrowserUI()->page()->Shortcut("cmd+,");
++  auto* popup = settings.GetWebContents();
++  ASSERT_EQ(true, content::EvalJs(popup, R"JS(
++    (async () => {
++      const deadline = performance.now() + 3000;
++      do {
++        await new Promise(requestAnimationFrame);
++        const tab = document.querySelector('#pane-Advanced');
++        if (tab?.getAttribute('aria-selected') === 'false') tab.click();
++        const toggle = [...document.querySelectorAll('label')]
++            .find(label => /haptic/i.test(label.textContent))?.control;
++        if (toggle?.checked) {
++          toggle.click();
++          return !toggle.checked;
++        }
++      } while (performance.now() < deadline);
++      return false;
++    })()
++  )JS"));
++  popup->Close();
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_TRUE(WaitForCommands());
++  scroll(-180, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  EXPECT_EQ(2, count());
++  EXPECT_EQ(true, content::EvalJs(contents,
++                                  "!!document.querySelector('.create #name')"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, PullPastLastSpace) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  auto scroll = SidebarScroller(native);
++  // Wait for the actual workspace and the first frame with the scroll monitor.
++  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const deadline = performance.now() + 4000;
++      while (!document.querySelector(':root.ready:not(.inactive) .outline') &&
++             performance.now() < deadline) await new Promise(requestAnimationFrame);
++      await new Promise(requestAnimationFrame);
++      return !!document.querySelector(':root.ready:not(.inactive) .outline');
++    })()
++  )JS"));
++
++  // A normal swipe, momentum, reversing the pull or a cancelled gesture must
++  // leave the last Space alone. The opposite edge has no creation gesture.
++  scroll(-96, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  scroll(-120, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(-210, NSEventPhaseBegan);
++  scroll(180, NSEventPhaseChanged);
++  scroll(0, NSEventPhaseEnded);
++  scroll(-210, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseCancelled);
++  scroll(210, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  scroll(-210, NSEventPhaseNone);
++
++  // The plus used to spring back on release even after a full pull.
++  scroll(-90, NSEventPhaseBegan);
++  scroll(-120, NSEventPhaseChanged);
++  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      const edge = document.querySelector('aside > .space-edge');
++      return !!edge && Number(getComputedStyle(edge).opacity) > 0 &&
++             !document.querySelector('.create');
++    })()
++  )JS"));
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      const name = document.querySelector('.create #name:focus');
++      return !!name && !name.value && document.querySelector('.create .primary').disabled;
++    })()
++  )JS"));
++  shell->page()->Shortcut("escape");
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      await new Promise(requestAnimationFrame);
++      return !!document.querySelector('.outline') &&
++             document.querySelectorAll('.dock button').length === 1;
++    })()
++  )JS"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, OutsideSidebarEdge) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* shell = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell && shell->page());
++  auto* contents = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.keyWindow; }));
++
++  // Keep the simulated location stable across AppKit animation events. The
++  // scope is this test process only. Never reposition the user's cursor.
++  g_sidebar_test_point = [native convertPointToScreen:NSMakePoint(320, 100)];
++  base::apple::ScopedObjCClassSwizzler cursor(
++      NSEvent.class, AfterglowTestPointer.class, @selector(mouseLocation));
++  auto move = [&](CGFloat x, CGFloat y) {
++    g_sidebar_test_point = [native convertPointToScreen:NSMakePoint(x, y)];
++    [NSApp
++        sendEvent:[NSEvent
++                      mouseEventWithType:NSEventTypeMouseMoved
++                                location:NSMakePoint(x, y)
++                           modifierFlags:0
++                               timestamp:NSProcessInfo.processInfo.systemUptime
++                            windowNumber:native.windowNumber
++                                 context:nil
++                             eventNumber:0
++                              clickCount:0
++                                pressure:0]];
++  };
++  auto wait_for = [&](const char* selector) {
++    return content::EvalJs(contents, content::JsReplace(R"JS(
++      (async () => {
++        const end = performance.now() + 2500;
++        while (performance.now() < end) {
++          if (document.querySelector($1)) return true;
++          await new Promise(resolve => setTimeout(resolve, 20));
++        }
++        return false;
++      })()
++    )JS",
++                                                        selector))
++        .ExtractBool();
++  };
++  shell->page()->Shortcut("cmd+s");
++  ASSERT_TRUE(
++      wait_for(":root.undocked.overlay aside:not([inert]) .address.empty"));
++  // Opening a page restores the hidden sidebar and its usual edge gestures.
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  // Start the hover from rest, so a reversed docking transition cannot
++  // shorten the motion. Sample the actual animated bounds at the crest.
++  ASSERT_TRUE(content::ExecJs(contents, R"JS(
++    (async () => {
++      const aside = document.querySelector('aside');
++      await Promise.allSettled(aside.getAnimations().map(a => a.finished));
++      window.sidebarProbe = new Promise(resolve => {
++        if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
++          resolve('reduced');
++          return;
++        }
++        const observer = new MutationObserver(() => {
++          if (!document.documentElement.classList.contains('overlay')) return;
++          observer.disconnect();
++          const slide = aside.getAnimations().find(a => a.transitionProperty === 'transform');
++          if (!slide) {
++            resolve('missing transform');
++            return;
++          }
++          const duration = slide.effect.getTiming().duration;
++          slide.pause();
++          slide.currentTime = duration * .67;
++          const peak = aside.getBoundingClientRect().left;
++          slide.finish();
++          const overshoot = peak - aside.getBoundingClientRect().left;
++          resolve(duration >= 210 && duration <= 245 && overshoot > 1 && overshoot < 6 ?
++              'pass' : JSON.stringify({duration, overshoot}));
++        });
++        observer.observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
++      });
++    })()
++  )JS"));
++  const CGFloat middle = NSHeight(native.frame) / 2;
++  move(-8, middle);
++  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    window.sidebarProbe.then(result => ['pass', 'reduced'].includes(result) || result)
++  )JS"));
++  // This point falls in the gap between the floating sidebar and the frame.
++  // Removing its hover target on reveal creates an open/close loop.
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const aside = document.querySelector('aside');
++      await Promise.all(aside.getAnimations().map(animation => animation.finished));
++      return document.elementFromPoint(2, innerHeight / 2)?.matches('.edge');
++    })()
++  )JS"));
++  // The live pointer can cross from a sidebar row into a surface that
++  // handles input directly. No DOM pointerleave is required for dismissal.
++  move(130, middle);
++  ASSERT_TRUE(wait_for(":root.undocked.overlay"));
++  move(450, middle);
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  move(2, middle);
++  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
++  move(-8, NSHeight(native.frame) + 2);
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  move(-10, middle);
++  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
++  move(-80, middle);
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  move(-6, middle);
++  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
++  shell->page()->Shortcut("escape");
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  move(320, middle);
++  shell->page()->Shortcut("cmd+w");
++  ASSERT_TRUE(
++      wait_for(":root.undocked.overlay aside:not([inert]) .address.empty"));
++  // Only hovering New Tab with Command held offers to open a copied link.
++  const auto new_tab_label = [&] {
++    return content::EvalJs(
++               contents, "document.querySelector('.row.new').innerText.trim()")
++        .ExtractString();
++  };
++  const int y = content::EvalJs(contents, R"JS(
++    (async () => {
++      const aside = document.querySelector('aside');
++      await Promise.allSettled(aside.getAnimations().map(a => a.finished));
++      return Math.round(aside.querySelector('.row.new').getBoundingClientRect().top + 16);
++    })()
++  )JS")
++                    .ExtractInt();
++  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
++                              gfx::Point(72, y));
++  ASSERT_TRUE(wait_for(".row.new:hover"));
++  shell->page()->CommandModifierChanged(true);
++  ASSERT_TRUE(wait_for(".command-held .row.new:hover"));
++  EXPECT_EQ("Paste and Go", new_tab_label());
++  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
++                              gfx::Point(72, y + 60));
++  ASSERT_TRUE(wait_for("aside:hover .row.new:not(:hover)"));
++  EXPECT_EQ("New Tab", new_tab_label());
++  // Keep the selected label and leave Clear within reach after submission.
++  shell->page()->Shortcut("cmd+t");
++  ASSERT_TRUE(wait_for(".choosing #query:focus"));
++  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
++                              gfx::Point(72, y));
++  ASSERT_TRUE(wait_for(".choosing .row.new:hover"));
++  EXPECT_EQ("New Tab", new_tab_label());
++  shell->page()->CommandModifierChanged(false);
++  ASSERT_TRUE(content::ExecJs(contents, R"JS(
++    const query = document.getElementById('query');
++    query.value = 'chrome://version/';
++    query.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));
++    query.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
++  )JS"));
++  ASSERT_TRUE(
++      wait_for(":root.undocked.overlay aside:hover:not([inert]) .clear"));
++  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
++                              gfx::Point(360, y));
++  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  shell->page()->Shortcut("cmd+s");
++  ASSERT_TRUE(wait_for(":root:not(.undocked) aside:not([inert])"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, PrivateDockHasNoHistory) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE([Dock() itemWithTitle:@"View Archive…"]);
++  auto* incognito = CreateIncognitoBrowser(browser()->GetProfile());
++  ASSERT_TRUE(incognito);
++  auto* window = WebUIBrowserWindow::FromBrowser(incognito);
++  ASSERT_TRUE(window);
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_TRUE(base::test::RunUntil([&] { return NSApp.mainWindow == native; }));
++  ASSERT_TRUE(WaitForCommands());
++  NSMenu* dock = Dock();
++  EXPECT_TRUE([dock itemWithTitle:@"New Tab…"]);
++  EXPECT_FALSE([dock itemWithTitle:@"View Archive…"]);
++  EXPECT_FALSE([dock itemWithTitle:@"Downloads"]);
++  auto* shell = window->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell && shell->page());
++  auto* workspace = shell->web_ui()->GetWebContents();
++  shell->page()->Shortcut("escape");
++  const GURL url("chrome://version/");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(incognito, url));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(
++               workspace, "!!document.querySelector('.row[data-current=true]')")
++        .ExtractBool();
++  }));
++  NSMenu* tabs = [NSApp.mainMenu itemWithTitle:@"Tabs"].submenu;
++  [tabs.delegate menuNeedsUpdate:tabs];
++  ASSERT_TRUE([tabs itemWithTitle:@"Clear Today"]);
++  EXPECT_FALSE([tabs itemWithTitle:@"Clear Today"].enabled);
++  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++      incognito, url, ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++  auto* model = incognito->tab_strip_model();
++  auto* current = model->GetActiveWebContents();
++  ASSERT_TRUE(content::ExecJs(current, R"JS(
++    const draft = document.body.appendChild(document.createElement('input'));
++    draft.value = 'Draft7';
++    draft.focus();
++  )JS"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(workspace, "!!document.querySelector('.clear')")
++        .ExtractBool();
++  }));
++  ASSERT_TRUE(
++      content::ExecJs(workspace, "document.querySelector('.clear').click()"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return model->count() == 1 && model->GetActiveWebContents() == current;
++  }));
++  EXPECT_EQ("Draft7", content::EvalJs(current, "document.activeElement.value"));
++  shell->page()->Shortcut("cmd+w");
++  NSMenu* archive = [NSApp.mainMenu itemWithTitle:@"Archive"].submenu;
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    [archive.delegate menuNeedsUpdate:archive];
++    return !![archive itemWithTitle:@"Restore Last Closed Tab"].enabled;
++  }));
++  EXPECT_FALSE([archive itemWithTitle:@"View Archive…"].enabled);
++  EXPECT_FALSE([archive itemWithTitle:@"Clear Archive…"].enabled);
++  shell->page()->Shortcut("cmd+shift+l");
++  EXPECT_EQ(false, content::EvalJs(workspace, R"JS(
++    new Promise(resolve => requestAnimationFrame(() =>
++      requestAnimationFrame(() => resolve(!!document.querySelector('.library')))))
++  )JS"));
++  ASSERT_TRUE(Invoke([archive itemWithTitle:@"Restore Last Closed Tab"]));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* contents = incognito->tab_strip_model()->GetActiveWebContents();
++    return contents && contents->GetLastCommittedURL() == url;
++  }));
++  CloseBrowserSynchronously(incognito);
++  webui_browser::test::FocusVirtualWindow(
++      WebUIBrowserWindow::FromBrowser(browser()));
++  ASSERT_TRUE(WaitForCommands());
++  EXPECT_TRUE([Dock() itemWithTitle:@"View Archive…"]);
++}
++
++}  // namespace
