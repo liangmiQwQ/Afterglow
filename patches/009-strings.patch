@@ -1,0 +1,1169 @@
+diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
+index 1cbf3e728d7482c6474207250892e3a55d6c7c2d..4e24a15b2a6ed9a5ca95c0666136cd4179d9ecbf 100644
+--- a/chrome/app/chromium_strings.grd
++++ b/chrome/app/chromium_strings.grd
+@@ -294,15 +294,15 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+         </then>
+         <else>
+           <message name="IDS_PRODUCT_NAME" desc="The Chrome application name" translateable="false">
+-            Chromium
++            Afterglow
+           </message>
+           <message name="IDS_SHORT_PRODUCT_NAME" desc="The Chrome application short name." translateable="false">
+-            Chromium
++            Afterglow
+           </message>
+         </else>
+       </if>
+       <message name="IDS_APP_MENU_YOUR_CHROME_HEADER" desc="Header title for the Your Chromium section in the main App Menu">
+-        Your Chromium
++        Your Afterglow
+       </message>
+       <if expr="is_win">
+         <message name="IDS_SXS_SHORTCUT_NAME" desc="Unused in Chromium builds" translateable="false">
+@@ -376,7 +376,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+       </if>
+       <if expr="not is_macosx and not is_chromeos">
+         <message name="IDS_TASK_MANAGER_TITLE" desc="The title of the Task Manager window">
+-          Task Manager - Chromium
++          Task Manager - Afterglow
+         </message>
+       </if>
+       <message name="IDS_TASK_MANAGER_SEARCH_PLACEHOLDER" desc="The placeholder text for the Search bar in the Task Manager window">
+@@ -464,7 +464,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+           </then>
+           <else>
+             <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabs and popup windows">
+-              <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium
++              <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Afterglow
+             </message>
+           </else>
+         </if>
+@@ -472,7 +472,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+       <if expr="is_chromeos">
+         <!-- Browser Window Title Format -->
+         <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabbed browser windows">
+-          Chromium - <ph name="PAGE_TITLE">$1<ex>Google</ex></ph>
++          Afterglow - <ph name="PAGE_TITLE">$1<ex>Google</ex></ph>
+         </message>
+       </if>
+       <if expr="not is_chromeos and not is_macosx">
+@@ -503,7 +503,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+         </then>
+         <else>
+           <message name="IDS_ACCESSIBLE_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window">
+-            <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium
++            <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Afterglow
+           </message>
+         </else>
+       </if>
+@@ -604,7 +604,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+       <!-- General app failure messages -->
+       <if expr="not is_chromeos and not is_android">
+         <message name="IDS_COULDNT_STARTUP_PROFILE_ERROR" desc="Error displayed when Chrome cannot start because profiles were not opened correctly.">
+-          Cannot start Chromium because something went wrong when opening your profile. Try to restart Chromium.
++          Cannot start Afterglow because something went wrong when opening your profile. Try to restart Afterglow.
+         </message>
+       </if>
+       <!-- Sharing messages -->
+@@ -704,7 +704,7 @@ Chromium is unable to recover your settings.
+         Chromium lets you know if your passwords are ever compromised
+       </message>
+       <message name="IDS_PASSWORD_MANAGER_TITLE_BRAND" desc="The product name used in the title of the password bubble." translateable="false">
+-        Chromium
++        Afterglow
+       </message>
+       <message name="IDS_PASSWORD_MANAGER_BRAND_NAME" desc="This string is used both as a standalone label and injected into sentences. Please translate this as a standalone noun in the Nominative case to ensure it looks correct in titles. Sentence structures surrounding it may read slightly awkwardly.">
+         Password Manager
+@@ -717,7 +717,7 @@ Chromium is unable to recover your settings.
+       </message>
+       <if expr="is_macosx">
+       <message name="IDS_PASSWORDS_AUTHENTICATION_PROMPT_PREFIX" desc="Text shown in the beginning of the OS-level user authentication prompt before performing a seneitive operation such as show passwords in plain text.">
+-          Chromium is trying to <ph name="AUTHENTICATION_PURPOSE">$1<ex>show passwords</ex></ph>
++          Afterglow is trying to <ph name="AUTHENTICATION_PURPOSE">$1<ex>show passwords</ex></ph>
+         </message>
+       </if>
+       <if expr="is_win">
+@@ -783,10 +783,10 @@ Chromium is unable to recover your settings.
+       </if>
+       <if expr="not is_android">
+         <message name="IDS_PASSWORD_MANAGER_IMPORT_DIALOG_TITLE" desc="The title of the file selection dialog for importing passwords">
+-          Import Passwords To Chromium
++          Import Passwords To Afterglow
+         </message>
+         <message name="IDS_PASSWORD_MANAGER_EXPORT_DIALOG_TITLE" desc="The title of the file selection dialog for exporting passwords">
+-          Export Passwords From Chromium
++          Export Passwords From Afterglow
+         </message>
+       </if>
+       <!-- Options Dialog -->
+@@ -930,79 +930,79 @@ Chromium is unable to recover your settings.
+       <!-- Download Bubble Items -->
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_UNKNOWN_SOURCE"
+                desc="Summary of dangerous warning for a file (like an extension) from an unknown source.">
+-        Extensions, apps, and themes from unknown sources can harm your device. Chromium recommends only installing them from the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph>
++        Extensions, apps, and themes from unknown sources can harm your device. Afterglow recommends only installing them from the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph>
+       </message>
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_WARNING_BLOCKED_LEARN_MORE_LINK"
+                desc="Text for the link to the help page about why Chromium blocks some downloaded files.">
+-        Learn why Chromium blocks some downloads
++        Learn why Afterglow blocks some downloads
+       </message>
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_DEEP_SCANNING_PROMPT_LOCAL_DECRYPTION"
+         desc="Subpage summary of warning for a file where we recommend providing the password for on-device decryption">
+-        This file may be dangerous<ph name="LINE_BREAK">$1</ph>Chromium can check this download for you if you provide the password. Info about the file gets sent to Google Safe Browsing, but the file content and password stay on your device.
++        This file may be dangerous<ph name="LINE_BREAK">$1</ph>Afterglow can check this download for you if you provide the password. Info about the file gets sent to Google Safe Browsing, but the file content and password stay on your device.
+       </message>
+ 
+       <!-- Download Shelf Items -->
+       <message name="IDS_DOWNLOAD_STATUS_CRX_INSTALL_RUNNING"
+                desc="Message shown when a CRX has been downloaded and is being unpacked.">
+-        Adding to Chromium...
++        Adding to Afterglow...
+       </message>
+ 
+       <message name="IDS_PROMPT_DOWNLOAD_CHANGES_SETTINGS"
+                desc="Message shown on the download shelf when the download is known to change settings in the browser in a malicious way.">
+-        <ph name="FILE_NAME">$1<ex>bla.exe</ex></ph> may be dangerous, so Chromium has blocked it.
++        <ph name="FILE_NAME">$1<ex>bla.exe</ex></ph> may be dangerous, so Afterglow has blocked it.
+       </message>
+ 
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_URL"
+          desc="Message shown to the user to validate the download when the download url is classified to lead to malware by the safebrowsing database.">
+-        This file is dangerous, so Chromium has blocked it.
++        This file is dangerous, so Afterglow has blocked it.
+       </message>
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_CONTENT"
+          desc="Message shown to the user to validate the download when the download content is classified to lead to malware by safebrowsing.">
+-        <ph name="FILE_NAME">$1<ex>malware.exe</ex></ph> is dangerous, so Chromium has blocked it.
++        <ph name="FILE_NAME">$1<ex>malware.exe</ex></ph> is dangerous, so Afterglow has blocked it.
+       </message>
+       <message name="IDS_BLOCK_REASON_PROMPT_FOR_SCANNING"
+          desc="Message shown to the user on chrome://downloads page to explain that this download is recommended to be scanned.">
+-        Chromium recommends scanning this file because it may be dangerous.
++        Afterglow recommends scanning this file because it may be dangerous.
+       </message>
+ 
+       <!-- chrome://downloads page dangerous file description strings -->
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS_FILETYPE"
+                desc="On the chrome://downloads page, the description shown for a blocked file with a dangerous filetype.">
+-        Chromium blocked this download because the file type isn't commonly downloaded and it may be dangerous
++        Afterglow blocked this download because the file type isn't commonly downloaded and it may be dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is dangerous.">
+-        Chromium blocked this download because the file is dangerous
++        Afterglow blocked this download because the file is dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS_COOKIE_THEFT"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is dangerous because of cookie theft.">
+-        Chromium blocked this download because the file can harm your personal and social network accounts
++        Afterglow blocked this download because the file can harm your personal and social network accounts
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNCOMMON"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is uncommon.">
+-        Chromium blocked this download because the file isn't commonly downloaded and it may be dangerous
++        Afterglow blocked this download because the file isn't commonly downloaded and it may be dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNCOMMON_SUSPICIOUS_ARCHIVE"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is suspicious archive.">
+-        Chromium blocked this download because the archive file includes other files that may hide malware
++        Afterglow blocked this download because the archive file includes other files that may hide malware
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_POTENTIALLY_UNWANTED"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is potentially unwanted.">
+-        Chromium blocked this download because the file is deceptive and may make unexpected changes to your device
++        Afterglow blocked this download because the file is deceptive and may make unexpected changes to your device
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_INSECURE"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is insecure.">
+-        Chromium blocked this download because the site isn't using a secure connection and the file may have been tampered with
++        Afterglow blocked this download because the site isn't using a secure connection and the file may have been tampered with
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNVERIFIED_NO_SAFE_BROWSING"
+                desc="On the chrome://downloads page, the description shown for a blocked file that could not be verified because Safe Browsing is off.">
+-        Chromium blocked this download because you turned Safe Browsing off and the file can't be verified
++        Afterglow blocked this download because you turned Safe Browsing off and the file can't be verified
+       </message>
+ 
+       <!-- chrome://downloads page bypass dangerous download warning prompt-->
+       <message name="IDS_DOWNLOAD_WARNING_BYPASS_PROMPT_LEARN_MORE_LINK"
+                desc="On the downloads page, the label for the link to the help center in the prompt to bypass a dangerous download warning.">
+-        Learn why Chromium blocks some files
++        Learn why Afterglow blocks some files
+       </message>
+       <message name="IDS_DOWNLOAD_WARNING_BYPASS_PROMPT_LEARN_MORE_LINK_ACCESSIBLE"
+                desc="On the downloads page, accessible text for the link to the help center in the prompt to bypass a dangerous download warning.">
+@@ -1036,40 +1036,40 @@ Chromium is unable to recover your settings.
+       <if expr="enable_extensions_core">
+         <!-- Extension installed bubble -->
+         <message name="IDS_EXTENSION_INSTALLED_HEADING" desc="Title of the extension-installed bubble. Instructs that the extension was installed.">
+-          <ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph> has been added to Chromium
++          <ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph> has been added to Afterglow
+         </message>
+         <if expr="is_android">
+           <message name="IDS_EXTENSION_INSTALLED_MANAGE_INFO_IN_MAIN_MENU" desc="Text displayed in the post install dialog when the extensions menu is unpinned on Android informing them they can manage their extensions in the main menu.">
+-            Manage your extensions by clicking Extensions in the Chromium main menu.
++            Manage your extensions by clicking Extensions in the Afterglow main menu.
+           </message>
+         </if>
+ 
+         <!-- Extension uninstall prompt -->
+         <message name="IDS_EXTENSION_UNINSTALL_PROMPT_REMOVE_DATA_CHECKBOX" desc="Checkbox text to ask the user whether they want to remove associated data at uninstall time. Only used when uninstalling an app associated with a particular website.">
+-          Also delete data from Chromium (<ph name="URL">$1<ex>www.google.com</ex></ph>)
++          Also delete data from Afterglow (<ph name="URL">$1<ex>www.google.com</ex></ph>)
+         </message>
+ 
+         <!-- Extension alerts. -->
+         <message name="IDS_EXTENSION_ALERT_ITEM_BLOCKLISTED_MALWARE" desc="A statement that an extension has been newly blocklisted for malware.">
+-          Chromium found that "<ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph>" contains malware
++          Afterglow found that "<ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph>" contains malware
+         </message>
+         <message name="IDS_EXTENSIONS_ALERT_ITEM_BLOCKLISTED_MALWARE_TITLE" desc="A statement that multiple extension/apps have been newly blocklisted for malware.">
+-          Chromium found that these items contain malware:
++          Afterglow found that these items contain malware:
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_MESSAGE_DISABLED_SUBTITLE" desc="Subtitle text displayed in the manifest v2 deprecation message for a specific extension during the disabled stage.">
+-          Chromium recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>
++          Afterglow recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_PANEL_DISABLED_SUBTITLE" desc="Subtitle text displayed in the manifest v2 deprecation panel for the disabled stage.">
+           {NUM_EXTENSIONS, plural,
+-            =1 {Chromium recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
+-            other {Chromium recommends that you remove them. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
++            =1 {Afterglow recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
++            other {Afterglow recommends that you remove them. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
+           }
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_PANEL_REMOVE_BUTTON_ACC_LABEL" desc="The (accessible) label for the button to remove an extension.">
+-          Remove <ph name="EXTENSION_NAME">$1<ex>Google Translate</ex></ph> from Chromium
++          Remove <ph name="EXTENSION_NAME">$1<ex>Google Translate</ex></ph> from Afterglow
+         </message>
+         <message name="IDS_EXTENSIONS_MENU_ZERO_STATE_DESC" desc="Description in the Extensions Menu when there are no extensions installed." formatter_data="android_java">
+-          Extensions are add-ons that let you customize Chromium. From staying organized, to simplifying everyday tasks, extensions help you make Chromium your own.
++          Extensions are add-ons that let you customize Afterglow. From staying organized, to simplifying everyday tasks, extensions help you make Afterglow your own.
+         </message>
+         <message name="IDS_OPEN_WEB_STORE_BUTTON_TEXT" desc="Text for the open Chrome Web Store button." formatter_data="android_java">
+           Open Chrome Web Store
+@@ -1078,61 +1078,61 @@ Chromium is unable to recover your settings.
+ 
+       <!-- Extension Safety Check Detail Page strings -->
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_MALWARE" desc="The text explaining the reason for disabling extension. The extension in question contains malware.">
+-        This extension contains malware and is unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension contains malware and is unsafe. Remove it from Afterglow so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_POLICY_VIOLATION" desc="The text explaining the reason for disabling extension. The extension in question violates Chrome Web Store policy.">
+-        This extension violates the Chrome Web Store policy, and might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension violates the Chrome Web Store policy, and might be unsafe. Remove it from Afterglow so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_UNPUBLISHED" desc="The text explaining the reason for disabling extension. The extension in question was unpublished by the developer.">
+-        This extension was unpublished by its developer, and might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension was unpublished by its developer, and might be unsafe. Remove it from Afterglow so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_PRIMARY_LABEL" desc="Alerts the user that the extension should be reviewed.">
+-        Chromium recommends you review this extension
++        Afterglow recommends you review this extension
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        Chromium can't verify where this extension comes from, and it might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including personal info.
++        Afterglow can't verify where this extension comes from, and it might be unsafe. Remove it from Afterglow so it can no longer see and change your data on sites you visit, including personal info.
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE_ON" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        On • Chromium can't verify where this extension comes from
++        On • Afterglow can't verify where this extension comes from
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE_OFF" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        Off • Chromium can't verify where this extension comes from
++        Off • Afterglow can't verify where this extension comes from
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_NO_PRIVACY_PRACTICES" desc="Alerts the user that the extension has not disclosed its privacy practices.">
+-        This extension hasn't published privacy practices, such as how it collects and uses data. Chromium recommends that you remove it.
++        This extension hasn't published privacy practices, such as how it collects and uses data. Afterglow recommends that you remove it.
+       </message>
+ 
+       <!-- chrome://extensions page -->
+   <message name="IDS_EXTENSIONS_SC_DESCRIPTION" desc="Detailed message displayed in the Safety Check description section.">
+     {NUM_EXTENSIONS, plural,
+-     =1 {Chromium recommends that you remove it}
+-     other {Chromium recommends that you remove them}}
++     =1 {Afterglow recommends that you remove it}
++     other {Afterglow recommends that you remove them}}
+   </message>
+       <message name="IDS_EXTENSIONS_ITEM_SHOW_ACCESS_REQUESTS_IN_TOOLBAR" desc="The label on the toggle to allow the extension to show site access requests in the toolbar.">
+-        Allow extension to show access requests in the Chromium toolbar
++        Allow extension to show access requests in the Afterglow toolbar
+       </message>
+       <message name="IDS_EXTENSIONS_INCOGNITO_WARNING" desc="Warns the user that Chromium cannot prevent extensions from recording history in Incognito mode. Displayed in extensions management UI after an extension is selected to be run in Incognito mode.">
+-        Warning: Chromium cannot prevent extensions from recording your browsing history. To disable this extension in Incognito mode, unselect this option.
++        Warning: Afterglow cannot prevent extensions from recording your browsing history. To disable this extension in Incognito mode, unselect this option.
+       </message>
+       <message name="IDS_EXTENSIONS_ISOLATED_MODE_WARNING" desc="Warns the user that Chromium cannot prevent extensions from recording history in Isolated mode. Displayed in extensions management UI after an extension is selected to be run in Isolated mode.">
+-        Warning: Chromium cannot prevent extensions from recording your browsing history. To disable this extension in Isolated mode, unselect this option.
++        Warning: Afterglow cannot prevent extensions from recording your browsing history. To disable this extension in Isolated mode, unselect this option.
+       </message>
+       <message name="IDS_EXTENSIONS_UNINSTALL" desc="The label for a control that triggers an extension uninstall.">
+-        Remove from Chromium
++        Remove from Afterglow
+       </message>
+       <message name="IDS_EXTENSIONS_SHORTCUT_SCOPE_IN_CHROME" desc="The label to indicate that a shortcut will be triggerable only from within the Chrome application.">
+-        In Chromium
++        In Afterglow
+       </message>
+       <message name="IDS_PENDING_CHANGE_WARNING" desc="The message shown to users when an extension setting change will ba applied after Chrome restarts.">
+-        Changes to this setting will be applied once Chromium restarts.
++        Changes to this setting will be applied once Afterglow restarts.
+       </message>
+ 
+       <if expr="enable_extensions">
+         <message name="IDS_EXTENSIONS_MULTIPLE_UNSUPPORTED_DISABLED_BODY" desc="Body of the dialog shown when multiple unsupported extensions have been disabled.">
+-          To make Chromium safer, we disabled some extensions that aren't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
++          To make Afterglow safer, we disabled some extensions that aren't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
+         </message>
+         <message name="IDS_EXTENSIONS_SINGLE_UNSUPPORTED_DISABLED_BODY" desc="Body of the dialog shown when a single unsupported extension has been disabled.">
+-          To make Chromium safer, we disabled the following extension that isn't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
++          To make Afterglow safer, we disabled the following extension that isn't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
+         </message>
+       </if>
+ 
+@@ -1219,10 +1219,10 @@ Chromium is unable to recover your settings.
+           C&amp;ustomize your Chromium
+         </message>
+         <message name="IDS_OTHER_CHROME_PROFILES_TITLE" desc="The title of the Other Chrome profiles section">
+-          Other Chromium profiles
++          Other Afterglow profiles
+         </message>
+         <message name="IDS_MANAGE_CHROME_PROFILES" desc="The text label of the manage chrome profile item">
+-          &amp;Manage Chromium profiles
++          &amp;Manage Afterglow profiles
+         </message>
+       </if>
+ 
+@@ -1322,7 +1322,7 @@ Chromium is unable to recover your settings.
+          To use this extension as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph>, sign in to Chromium.
+         </message>
+         <message name="IDS_EXTENSION_ASKS_IDENTITY_WHILE_SIGNED_IN_WEB_ONLY_TITLE_FALLBACK" desc="This string is the heading of a dialog intended to inform the user that one of their installed extensions wants them to sign in to Chrome to be able to use their Google Account. Used when the extension name couldn't be retrieved.">
+-          An extension wants you to sign in to Chromium
++          An extension wants you to sign in to Afterglow
+         </message>
+       </if>
+ 
+@@ -1338,7 +1338,7 @@ Chromium is unable to recover your settings.
+ 
+       <!-- NTP strings -->
+       <message name="IDS_NTP_CUSTOMIZE_TOOLBAR_CATEGORY_YOUR_CHROME" desc="The label for the category of actions that involve your Chrome data, such as opening the password manager or clearing browsing data.">
+-        Your Chromium
++        Your Afterglow
+       </message>
+       <if expr="_is_chrome_for_testing_branded">
+         <then>
+@@ -1425,19 +1425,19 @@ Chromium is unable to recover your settings.
+ 
+       <if expr="not is_chromeos and not is_android">
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_CREATE_BUBBLE_TITLE_V2" desc="Title of the web signin interception bubble used when Explicit browser Sign in is enabled">
+-          Sign in to Chromium in a new profile?
++          Sign in to Afterglow in a new profile?
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_SWITCH_BUBBLE_TITLE" desc="Title for the profile switch interception bubble">
+-          Switch to existing Chromium profile?
++          Switch to existing Afterglow profile?
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_SWITCH_BUBBLE_DESC_V2" desc="This string is the body text for a dialog that appears when the user is already signed in to Chromium, but they just tried to sign in to a Google service (like Gmail) with a different Google Account that already has its own Chromium profile on this device. The body text is after the 'Switch to existing Chromium profile?' string. The tone should be inviting and helpful.">
+-          You're already signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph> in another Chromium profile
++          You're already signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph> in another Afterglow profile
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_SWITCH_BUBBLE_DESC_V2_SUPERVISED" desc="This string is the body text for a dialog that appears when the user is already signed in to Chromium, but they just tried to sign in to a Google service (like Gmail) with a different supervised Google Account that already has its own Chromium profile on this device. The body text is after the 'Switch to existing Chromium profile?' string. The tone should be inviting and helpful.">
+-          To stay safer online with your parent’s choices, switch to your Chromium profile where you’re already signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph>
++          To stay safer online with your parent’s choices, switch to your Afterglow profile where you’re already signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph>
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_CONSUMER_BUBBLE_DESC" desc="Body of the web signin interception bubble">
+-          <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in to this Chromium profile. To keep your browsing separate, Chromium can create your own profile for you.
++          <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in to this Afterglow profile. To keep your browsing separate, Afterglow can create your own profile for you.
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_CREATE_BUBBLE_DESC" desc="Body of the web signin interception bubble. It is shown when the user signs in on the web while they already have another account present in the current profile.">
+           <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in.  To keep your browsing separate, sign in to Chromium in your own profile as <ph name="USER_EMAIL_ADDRESS">$2<ex>foo@gmail.com</ex></ph>.
+@@ -1502,7 +1502,7 @@ Chromium is unable to recover your settings.
+           To get your reading list and more on all your devices, sign in to Chromium
+         </message>
+         <message name="IDS_ACCOUNT_PREVIEW_SETTINGS_PROMO_SUBTITLE_EXTENSIONS" desc="Subtitle of a sign-in promo in Settings informing the user they can access their extensions on all their devices.">
+-          To get your extensions and more on all your devices, sign in to Chromium
++          To get your extensions and more on all your devices, sign in to Afterglow
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_BUBBLE_CHROME_SIGNIN_SUBTITLE_WITH_BOOKMARKS" desc="Subtitle of the Chromium Signin Bubble intercept that is shown when a signed out user signs in on the web with it's first account.">
+           To get your passwords, bookmarks, and more on all your devices, sign in to Chromium
+@@ -1575,10 +1575,10 @@ Chromium is unable to recover your settings.
+       <if expr="not is_chromeos and not is_android">
+         <!-- Profile Customization Web UI -->
+         <message name="IDS_PROFILE_CUSTOMIZATION_TEXT" desc="Text of the profile customization bubble">
+-          Customize your new Chromium profile
++          Customize your new Afterglow profile
+         </message>
+         <message name="IDS_PROFILE_CUSTOMIZATION_TITLE_V2" desc="Title of the profile customization dialog">
+-          Customize your Chromium profile
++          Customize your Afterglow profile
+         </message>
+       </if>
+ 
+@@ -1618,42 +1618,42 @@ Chromium is unable to recover your settings.
+         Sign in to Chromium
+       </message>
+       <message name="IDS_PROFILE_MENU_PLACEHOLDER_PROFILE_NAME" desc="Placeholder profile name, used when the user did not enter a name for their profile.">
+-        Your Chromium
++        Your Afterglow
+       </message>
+       <if expr="not use_titlecase">
+         <message name="IDS_PROFILE_MENU_SIGN_OUT_WHEN_SIGNIN_PENDING" desc="The text label of the Sign out of Chromium button in the Profile Menu when the user is in sign in pending state.">
+           Remove account from Chromium
+         </message>
+         <message name="IDS_PROFILE_MENU_PROFILES_LIST_TITLE" desc="Title in the profile menu for the list of 'other Chromium profiles'.">
+-          Other Chromium profiles
++          Other Afterglow profiles
+         </message>
+         <message name="IDS_PROFILE_MENU_MANAGE_PROFILES" desc="The text label of the Manage Chromium Profiles item in the Profile Menu.">
+-          Manage Chromium profiles
++          Manage Afterglow profiles
+         </message>
+         <message name="IDS_PROFILE_MENU_SIGN_OUT"
+           desc="The text label of the Sign out of Chromium button in the Profile Menu.">
+-          Sign out of Chromium
++          Sign out of Afterglow
+         </message>
+         <message name="IDS_PROFILE_MENU_ADD_PROFILE" desc="The text label of the add new profile item in the profile menu.">
+-          Add Chromium profile
++          Add Afterglow profile
+         </message>
+       </if>
+       <if expr="use_titlecase">
+         <message name="IDS_PROFILE_MENU_SIGN_OUT_WHEN_SIGNIN_PENDING" desc="The text label of the Sign out of Chromium button in the Profile Menu when the user is in sign in pending state.">
+-          Remove Account from Chromium
++          Remove Account from Afterglow
+         </message>
+         <message name="IDS_PROFILE_MENU_PROFILES_LIST_TITLE" desc="Title in the profile menu for the list of 'other Chromium profiles'.">
+-          Other Chromium Profiles
++          Other Afterglow Profiles
+         </message>
+         <message name="IDS_PROFILE_MENU_MANAGE_PROFILES" desc="The text label of the Manage Chromium Profiles item in the Profile Menu.">
+-          Manage Chromium Profiles
++          Manage Afterglow Profiles
+         </message>
+         <message name="IDS_PROFILE_MENU_SIGN_OUT"
+           desc="The text label of the Sign out of Chromium button in the Profile Menu.">
+-          Sign Out of Chromium
++          Sign Out of Afterglow
+         </message>
+         <message name="IDS_PROFILE_MENU_ADD_PROFILE" desc="The text label of the add new profile item in the profile menu.">
+-          Add Chromium Profile
++          Add Afterglow Profile
+         </message>
+       </if>
+ 
+@@ -1668,7 +1668,7 @@ Chromium is unable to recover your settings.
+       <!-- App list -->
+       <if expr="is_chromeos">
+         <message name="IDS_APP_LIST_EXTENSIONS_UNINSTALL" desc="Title text for the context menu item of a non-platform-app app list item that removes the app.">
+-          Remove from Chromium...
++          Remove from Afterglow...
+         </message>
+       </if>
+ 
+@@ -1705,17 +1705,17 @@ Chromium is unable to recover your settings.
+         <!-- WebHID system tray icon -->
+         <message name="IDS_WEBHID_SYSTEM_TRAY_ICON_TITLE" desc="Title for the WebHID system tray icon">
+             {NUM_DEVICES, plural,
+-              =0 {1 HID device was being accessed by one or more Chromium extensions}
+-              =1 {1 HID device is being accessed by one or more Chromium extensions}
+-            other {# HID devices are being accessed by one or more Chromium extensions}}
++              =0 {1 HID device was being accessed by one or more Afterglow extensions}
++              =1 {1 HID device is being accessed by one or more Afterglow extensions}
++            other {# HID devices are being accessed by one or more Afterglow extensions}}
+         </message>
+ 
+         <!-- WebUSB system tray icon -->
+          <message name="IDS_WEBUSB_SYSTEM_TRAY_ICON_TITLE" desc="Title for the WebUSB system tray icon">
+             {NUM_DEVICES, plural,
+-              =0 {1 USB device was being accessed by one or more Chromium extensions}
+-              =1 {1 USB device is being accessed by one or more Chromium extensions}
+-            other {# USB devices are being accessed by one or more Chromium extensions}}
++              =0 {1 USB device was being accessed by one or more Afterglow extensions}
++              =1 {1 USB device is being accessed by one or more Afterglow extensions}
++            other {# USB devices are being accessed by one or more Afterglow extensions}}
+         </message>
+       </if>
+ 
+@@ -1785,23 +1785,23 @@ Chromium is unable to recover your settings.
+ 
+       <!-- Settings API bubble -->
+       <message name="IDS_EXTENSIONS_SETTINGS_API_SECOND_LINE_START_PAGES" desc="Second line in the Settings API bubble. Only shown if the secondary change by the extension was just the start pages. The triple single quotes are needed to preserve the space before and after the sentence which is needed when the language (Chrome is being translated to) uses space as word separator. Please preserve them, unless the language being translated to does not use space as word separator.">
+-        ''' It also controls what page is shown when you start Chromium. '''
++        ''' It also controls what page is shown when you start Afterglow. '''
+       </message>
+       <message name="IDS_EXTENSIONS_SETTINGS_API_SECOND_LINE_START_AND_SEARCH" desc="Second line in the Settings API bubble. Only shown if the secondary change by the extension was both the start page and the search engine. See IDS_EXTENSIONS_SETTINGS_API_SECOND_LINE_START_PAGES for reason for triple quotes.">
+-        ''' It also controls what page is shown when you start Chromium or search from the Omnibox. '''
++        ''' It also controls what page is shown when you start Afterglow or search from the Omnibox. '''
+       </message>
+ 
+       <!-- Search Settings Page -->
+       <message name="IDS_SETTINGS_SEARCH_EXTENSION_ENGINES_ACTIVE_SHORTCUTS_EXPLANATION" desc="Subtitle for the active features and extensions subsection, explaining how they can be used.">
+-        To search a specific Chromium feature or extension, type its shortcut in the address bar, followed by your selected keyboard key
++        To search a specific Afterglow feature or extension, type its shortcut in the address bar, followed by your selected keyboard key
+       </message>
+       <message name="IDS_SETTINGS_SEARCH_EXTENSION_ENGINES_INACTIVE_SHORTCUTS_EXPLANATION" desc="Subtitle for the inactive features and extensions subsection, explaining how they can be used.">
+-        Some Chromium features and extensions come with shortcuts. You can choose to turn them back on.
++        Some Afterglow features and extensions come with shortcuts. You can choose to turn them back on.
+       </message>
+ 
+       <!-- Webstore strings -->
+       <message name="IDS_WEBSTORE_APP_DESCRIPTION" desc="Description for the WebStore app.">
+-        Discover great apps, games, extensions and themes for Chromium.
++        Discover great apps, games, extensions and themes for Afterglow.
+       </message>
+ 
+       <!-- Windows firewall rule strings. -->
+@@ -2825,7 +2825,7 @@ Chromium is unable to recover your settings.
+       <!-- Chrome parent extension/app install blocking dialog. -->
+       <if expr="enable_extensions_core">
+         <message name="IDS_EXTENSION_PERMISSIONS_BLOCKED_BY_PARENT_PROMPT_MESSAGE" desc="Text for the dialog indicating that a parent has blocked extensions and apps.">
+-         Your parent has turned off "Permissions for sites, apps and extensions" for Chromium
++         Your parent has turned off "Permissions for sites, apps and extensions" for Afterglow
+         </message>
+       </if>
+ 
+@@ -2836,28 +2836,28 @@ Chromium is unable to recover your settings.
+         </message>
+         <!-- Profile Picker -->
+         <message name="IDS_PROFILE_PICKER_MAIN_VIEW_TITLE" desc="Profile picker main view title">
+-          Welcome to Chromium profiles
++          Welcome to Afterglow profiles
+         </message>
+         <message name="IDS_PROFILE_PICKER_MAIN_VIEW_TITLE_V2" desc="Title of a screen that lets the user choose which profile to use when browsing the web. *If the EN source doesn't translate well in your language, an alternative string 'Which Chromium profile would you like to use?' may be used instead">
+-          Who's using Chromium?
++          Who's using Afterglow?
+         </message>
+         <message name="IDS_PROFILE_PICKER_MAIN_VIEW_SUBTITLE" desc="Profile picker main view subtitle">
+-          With Chromium profiles, you can separate all your Chromium stuff. Create profiles for friends and family, or split between work and fun.
++          Each profile has its own Spaces, browsing history, cookies and extensions.
+         </message>
+         <message name="IDS_PROFILE_PICKER_PROFILE_CREATION_FLOW_PROFILE_TYPE_CHOICE_TITLE" desc="Profile picker profile type choice title">
+-          Set up your new Chromium profile
++          Set up your new Afterglow profile
+         </message>
+         <message name="IDS_PROFILE_PICKER_IPH_FOR_PROFILES_TEXT" desc="Text of the IPH bubble for introducing profiles.">
+-          Each profile holds its own Chromium info like bookmarks, history, passwords, and more
++          Each profile holds its own Afterglow info like bookmarks, history, passwords, and more
+         </message>
+         <message name="IDS_PROFILE_PICKER_IPH_FOR_ADD_PROFILE_TEXT" desc="Text of the IPH bubble for adding new profiles.">
+-          If you share a device, friends and family can browse separately and set up Chromium just the way they want
++          If you share a device, friends and family can browse separately and set up Afterglow just the way they want
+         </message>
+         <message name="IDS_PROFILE_PICKER_PROFILE_SWITCH_TITLE" desc="Profile picker profile switch title">
+-          Switch to existing Chromium profile?
++          Switch to existing Afterglow profile?
+         </message>
+         <message name="IDS_PROFILE_PICKER_PROFILE_SWITCH_SUBTITLE" desc="Profile picker profile switch subtitle">
+-          A Chromium profile with this account already exists on this device
++          An Afterglow profile with this account already exists on this device
+         </message>
+         <message name="IDS_PROFILE_PICKER_FORCE_SIGN_IN_ERROR_DIALOG_NOT_SUPPORTED_BY_GLIC_FLOW_BODY" desc="Body of the force sign in error dialog, the dialog is shown when the user attempts to reauth a profile while in the Glic version. This flow is not supported in this version of the picker. The overall purpose of the dialog is to redirect the user to the regular picker to finalize the reauth." translateable="false">
+           To use this profile with Glic, open Chromium and sign in
+@@ -2909,13 +2909,13 @@ Chromium is unable to recover your settings.
+ 
+         <!-- Profile switch IPH -->
+         <message name="IDS_PROFILE_SWITCH_PROMO" desc="Text of the In-Product-Help bubble for profile switching.">
+-          You can switch between Chromium profiles here
++          You can switch between Afterglow profiles here
+         </message>
+         <message name="IDS_PROFILE_SWITCH_PROMO_SCREENREADER" desc="Text announced by screenreaders to explain how to switch between profiles.">
+-          <ph name="SHORTCUT">$1<ex>CTRL+SHIFT+M</ex></ph> can switch between Chromium profiles
++          <ph name="SHORTCUT">$1<ex>CTRL+SHIFT+M</ex></ph> can switch between Afterglow profiles
+         </message>
+         <message name="IDS_PASSWORD_MANAGER_IPH_BODY_WEB_APP_PROFILE_SWITCH" desc="Body of the in Product Help for profile switching shown in the password manager web app.">
+-          You can switch to see passwords from another Chromium profile
++          You can switch to see passwords from another Afterglow profile
+         </message>
+ 
+         <!-- Web Signout Intercept IPH -->
+@@ -3473,7 +3473,7 @@ Chromium is unable to recover your settings.
+         Search with Chromium
+       </message>
+       <message name="IDS_OMNIBOX_EVERYWHERE_PROFILE_TOOLTIP" desc="Tooltip header for the profile icon in Omnibox Everywhere.">
+-        Chromium profile
++        Afterglow profile
+       </message>
+       <message name="IDS_OMNIBOX_EVERYWHERE_NAME" desc="Name of the desktop search feature (Omnibox Everywhere) used for window titles and shortcuts.">
+         Search with Chromium
+diff --git a/chrome/app/settings_chromium_strings.grdp b/chrome/app/settings_chromium_strings.grdp
+index 155e9b4e4d55601a8abd96423a59a4ce9cae371c..7f47e91e0dd8849ba5f5aced423b1f40feb16eaf 100644
+--- a/chrome/app/settings_chromium_strings.grdp
++++ b/chrome/app/settings_chromium_strings.grdp
+@@ -4,7 +4,7 @@
+   <!-- Shared across multiple page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_RELAUNCH_CONFIRMATION_DIALOG_TITLE" desc="The title of the modal dialog that we show when users click on relaunch and they have open Incognito windows. The dialog serves to warn the users about losing their Incognito windows if they proceed with the relaunch.">
+-      Relaunch Chromium?
++      Relaunch Afterglow?
+     </message>
+   </if>
+   <!-- About Page -->
+@@ -19,7 +19,7 @@
+     </then>
+     <else>
+       <message name="IDS_SETTINGS_ABOUT_PROGRAM" desc="Menu title for the About Chromium page.">
+-        About Chromium
++        About Afterglow
+       </message>
+       <message name="IDS_SETTINGS_GET_HELP_USING_CHROME" desc="Text of the button which takes the user to the Chrome help page.">
+         Get help with Chromium
+@@ -28,16 +28,16 @@
+   </if>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING" desc="Status label: Updating Chromium">
+-      Updating Chromium
++      Updating Afterglow
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING_PERCENT" desc="Status label: Updating Chromium (90%)">
+-      Updating Chromium (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
++      Updating Afterglow (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_SUCCESSFUL_RELAUNCH" desc="Status label: Successfully updated Chromium">
+-      Nearly up to date! Relaunch Chromium to finish updating.
++      Nearly up to date! Relaunch Afterglow to finish updating.
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UP_TO_DATE" desc="Status label: Already up to date (Chromium)">
+-      Chromium is up to date
++      Afterglow is up to date
+     </message>
+   </if>
+   <if expr="is_chromeos">
+@@ -51,26 +51,26 @@
+ 
+   <!-- Autofill Page -->
+   <message name="IDS_SETTINGS_SIGNED_OUT_USER_LABEL" desc="Label which is shown at the top of the compromised password section if user is signed out.">
+-    To check if your passwords are safe from data breaches and other security issues, <ph name="BEGIN_LINK">&lt;a target='_blank' href='$1'&gt;</ph>sign in to Chromium<ph name="END_LINK">&lt;/a&gt;</ph>.
++    To check if your passwords are safe from data breaches and other security issues, <ph name="BEGIN_LINK">&lt;a target='_blank' href='$1'&gt;</ph>sign in to Afterglow<ph name="END_LINK">&lt;/a&gt;</ph>.
+   </message>
+ 
+   <!-- Autofill AI Page-->
+   <message name="IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_USE_TO_FILL"  desc="Bullet 2 of 2 that appears beneath the “When on” title. “Later”: this is a two-step feature. 1) data is saved, 2) it becomes valuable to the user later when they want to fill in a form with similar data. “Chromium can ask”: the user has a choice, every time, whether their data is saved and also whether they want to autofill their saved info into forms.">
+-    Later, Chromium can ask if you want to use saved info to autofill forms for you
++    Later, Afterglow can ask if you want to use saved info to autofill forms for you
+   </message>
+   <!-- Default Browser Page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT" desc="The text displayed when Chrome is the default browser">
+-      Chromium is your default browser
++      Afterglow is your default browser
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT_THANK_YOU" desc="The text displayed when Chromium is the default browser">
+-      Thanks for choosing Chromium as your default browser!
++      Thanks for choosing Afterglow as your default browser!
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT" desc="Default browser checkbox label">
+-      Make Chromium the default browser
++      Make Afterglow the default browser
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_USER_VALUE" desc="The text displayed when Chromium is not the default browser. This string describes the effect (user benefit) of setting a browser as the default.">
+-      You can use Chromium anytime you click links in messages, documents, and other apps
++      You can use Afterglow anytime you click links in messages, documents, and other apps
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_AND_PIN" desc="The text of the button to make Chromium the default browser and pin it to the taskbar.">
+       Make Chromium the default browser and pin to the taskbar
+@@ -79,7 +79,7 @@
+       You can use Chromium anytime you click links in messages, documents, and other apps. It will also be pinned to your taskbar.
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_ERROR" desc="The text displayed when Chrome cannot determine or set the default browser">
+-      Chromium cannot determine or set the default browser
++      Afterglow cannot determine or set the default browser
+     </message>
+     <if expr="_is_chrome_for_testing_branded">
+       <then>
+@@ -89,7 +89,7 @@
+       </then>
+       <else>
+         <message name="IDS_SETTINGS_DEFAULT_BROWSER_SECONDARY" desc="The text displayed when Chromium is installed in side-by-side mode, which does not support setting as the default browser.">
+-          This is a secondary installation of Chromium, and cannot be made your default browser.
++          This is a secondary installation of Afterglow, and cannot be made your default browser.
+         </message>
+       </else>
+     </if>
+@@ -97,144 +97,144 @@
+ 
+   <!-- Preloading Page-->
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_STANDARD_PRELOADING_WHEN_ON_BULLET_TWO" desc="Bullet point in the standard preloading and when on column. Informs the user about what the standard preloading setting does.">
+-    Chromium preloads pages you're likely to visit, so that they load more quickly when you visit them
++    Afterglow preloads pages you're likely to visit, so that they load more quickly when you visit them
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_EXTENDED_PRELOADING_WHEN_ON_BULLET_TWO" desc="Bullet point in the extended preloading and when on column. Informs the user about what the extended preloading setting does.">
+-    Chromium preloads even more pages that you're likely to visit, so that they load more quickly when you visit them
++    Afterglow preloads even more pages that you're likely to visit, so that they load more quickly when you visit them
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_EXTENDED_PRELOADING_THINGS_TO_CONSIDER_BULLET_TWO" desc="Bullet point in the extended preloading and things to consider column. Informs the user about what the extended preloading setting does.">
+-    When a site asks to privately preload links on their page, Chromium uses Google servers. This hides your identity from the preloaded site, but Google learns what sites get preloaded.
++    When a site asks to privately preload links on their page, Afterglow uses Google servers. This hides your identity from the preloaded site, but Google learns what sites get preloaded.
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_THINGS_TO_CONSIDER_BULLET_ONE" desc="Bullet point in the things to consider column. Informs the user about what the preloading setting does.">
+-    If you allow cookies, Chromium may use them when preloading
++    If you allow cookies, Afterglow may use them when preloading
+   </message>
+ 
+   <!-- Privacy Page -->
+   <message name="IDS_SETTINGS_SPELLING_PREF_DESC" desc="Description of using a web serviced to help resolve spelling errors. It is important to convey that what the user types will be sent to Google.">
+-    To fix spelling errors, Chromium sends the text you type in text fields to Google
++    To fix spelling errors, Afterglow sends the text you type in text fields to Google
+   </message>
+   <message name="IDS_SETTINGS_RESTART_TO_APPLY_CHANGES" desc="Description in the snackbar to restart Chrome and apply changes.">
+-    To apply your changes, relaunch Chromium
++    To apply your changes, relaunch Afterglow
+   </message>
+ 
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED" desc="The title of the preference to allow to sign-in to Chrome">
+-    Allow Chromium sign-in
++    Allow Afterglow sign-in
+     </message>
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC" desc="The description of the preference to allow to sign-in to Chrome">
+-    By turning this off, you can sign in to Google sites like Gmail without signing in to Chromium
++    By turning this off, you can sign in to Google sites like Gmail without signing in to Afterglow
+     </message>
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC_2" desc="The description of the preference to allow to sign-in to Chrome">
+-    Shows prompts to sign in to Chromium
++    Shows prompts to sign in to Afterglow
+     </message>
+   </if>
+ 
+   <!-- Site Settings -->
+   <message name="IDS_SETTINGS_SITE_SETTINGS_PDFS_BLOCKED" desc="Label for the disabled option of the pdfs content setting.">
+-    Open PDFs in Chromium
++    Open PDFs in Afterglow
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_CAMERA_BLOCKED_BY_OS" desc="The description for the camera permission with a link to system settings.">
+-      To use your camera, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your camera, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_MICROPHONE_BLOCKED_BY_OS" desc="The description for the microphone permission with a link to system settings.">
+-      To use your microphone, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your microphone, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_LOCATION_BLOCKED_BY_OS" desc="The description for the location permission with a link to system settings.">
+-      To use your location, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your location, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_CAMERA_BLOCKED_BY_OS" desc="Warning for camera content setting when the camera is disabled on OS level." translateable="false">
+-    To use your camera on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your camera on these sites, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_LOCATION_BLOCKED_BY_OS" desc="Warning for location content setting when the camera is disabled on OS level." translateable="false">
+-    To use your location on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your location on these sites, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_MIC_BLOCKED_BY_OS" desc="Warning for microphone content setting when the camera is disabled on OS level." translateable="false">
+-    To use your microphone on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your microphone on these sites, give Afterglow access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+ 
+     <!-- Site Settings - Site Data Page-->
+   <message name="IDS_SETTINGS_SITE_DATA_PAGE_CLEAR_ON_EXIT_WITH_EXCEPTION_RADIO_SUBLABEL" desc="A description of the benefit/cost of choosing 'Sites can save content on your device. In short, a site will remember your preferences, shopping cart content, etc. during this browser session. But once you close all open windows, and then visit the site again, it's as if you're coming to the site for the first time.">
+-    Sites will probably work as expected. You'll be signed out of most sites when you close all Chromium windows, except your Google Account if you're signed in to Chromium.
++    Sites will probably work as expected. You'll be signed out of most sites when you close all Afterglow windows, except your Google Account if you're signed in to Afterglow.
+   </message>
+   <message name="IDS_SETTINGS_SITE_DATA_PAGE_DELETE_ON_EXIT_EXCEPTIONS_SUB_HEADING" desc="2 of 3. A label within 'Customized behaviors' that allows for exceptions to the 'On-device site data' setting. This label and the list of sites that can appear beneath it is only relevant if the user has chosen to allow 'on-device site data' as the default value above.">
+-    Always delete site data from your device when you close Chromium
++    Always delete site data from your device when you close Afterglow
+   </message>
+ 
+   <!-- Privacy Guide -->
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_PROMO_BODY" desc="Body text of a card in the settings page that explains what the 'Privacy Guide' feature is.">
+-    Review key privacy and security controls in Chromium
++    Review key privacy and security controls in Afterglow
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_SAFE_BROWSING_CARD_STANDARD_PROTECTION_FEATURE_DESCRIPTION2" desc="A part of the feature description of the standard protection section of the safe browsing card in the 'Privacy Guide'.">
+-    Checks URLs with a list of unsafe sites stored in Chromium
++    Checks URLs with a list of unsafe sites stored in Afterglow
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_SAFE_BROWSING_CARD_STANDARD_PROTECTION_PRIVACY_DESCRIPTION1" desc="A part of the privacy description of the standard protection section of the safe browsing card in the 'Privacy Guide'.">
+-    If a site tries to steal your password, or when you download a harmful file, Chromium may also send URLs, including bits of page content, to Safe Browsing
++    If a site tries to steal your password, or when you download a harmful file, Afterglow may also send URLs, including bits of page content, to Safe Browsing
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_COMPLETION_CARD_WAA_SUB_LABEL" desc="Text of the Web and App Activity sublabel in the completion card of the 'Privacy Guide'.">
+-    Choose whether to include Chromium history for more personalized experiences in Google services
++    Choose whether to include Afterglow history for more personalized experiences in Google services
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_MSBB_FEATURE_DESCRIPTION3" desc="A part of the feature description of 'make searches and browsing better' in the 'Privacy Guide'.">
+-    If you also save your bookmarks in your Google Account, you can track product prices in Chromium and get notified when the price drops
++    If you also save your bookmarks in your Google Account, you can track product prices in Afterglow and get notified when the price drops
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_MSBB_PRIVACY_DESCRIPTION2" desc="A part of the privacy description of 'make searches and browsing better' in the 'Privacy Guide'.">
+-    If you also share Chromium usage reports, those reports include the URLs you visit
++    If you also share Afterglow usage reports, those reports include the URLs you visit
+   </message>
+ 
+ 
+   <!-- Safety check -->
+   <message name="IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_SETTING_SUBLABEL" desc="By default Chrome auto-revokes (disables) permissions (e.g. Camera, Location, etc.) for websites that were not visited for a while. This sublabel is for the toggle that allows users to switch off/on this functionality.">
+-    To protect your data, let Chromium remove permissions from sites you haven't visited recently. Doesn't stop notifications.
++    To protect your data, let Afterglow remove permissions from sites you haven't visited recently. Doesn't stop notifications.
+   </message>
+     <message name="IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_AND_NOTIFICATIONS_SETTING_SUBLABEL" desc="By default Chrome auto-revokes (disables) permissions (e.g. Camera, Location, etc.) for websites that were not visited for a while. This sublabel is for the toggle that allows users to switch off/on this functionality.">
+-    To protect your data, let Chromium remove permissions from sites you haven't visited recently.
++    To protect your data, let Afterglow remove permissions from sites you haven't visited recently.
+   </message>
+ 
+   <!-- Safe Browsing -->
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_BULLET_TWO" desc="Bullet point under the safe browsing enhanced protection mode">
+-    Keeps you safe on Chromium and may be used to improve your security in other Google apps when you are signed in
++    Keeps you safe on Afterglow and may be used to improve your security in other Google apps when you are signed in
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_STANDARD_BULLET_TWO" desc="Bullet point under the safe browsing standard protection mode">
+-    Checks URLs with a list of unsafe sites stored in Chromium. If a site tries to steal your password, or when you download a harmful file, Chromium may also send URLs, including bits of page content, to Safe Browsing.
++    Checks URLs with a list of unsafe sites stored in Afterglow. If a site tries to steal your password, or when you download a harmful file, Afterglow may also send URLs, including bits of page content, to Safe Browsing.
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_WHEN_ON_BULLET_ONE" desc="Bullet point under the Safe Browsing enhanced protection mode section titled 'When on'">
+-    Warns you about dangerous sites, even ones Google didn't know about before, by analyzing more data from sites than standard protection. You can choose to skip Chromium warnings.
++    Warns you about dangerous sites, even ones Google didn't know about before, by analyzing more data from sites than standard protection. You can choose to skip Afterglow warnings.
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_LEARN_MORE_LABEL" desc="The text for a link to a help center article that gives more information about Safe Browsing.">
+-    Learn more about <ph name="BEGIN_LINK">&lt;a href="#" id="enhancedProtectionLearnMoreLink"&gt;</ph>how Chromium keeps your data private<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    Learn more about <ph name="BEGIN_LINK">&lt;a href="#" id="enhancedProtectionLearnMoreLink"&gt;</ph>how Afterglow keeps your data private<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SECURE_DNS_DESCRIPTION" desc="Secondary, continued explanation of secure DNS in Privacy options">
+-    Make it harder for people with access to your internet traffic to see which sites you visit. Chromium uses a secure connection to look up a site's IP address in the DNS (Domain Name System).
++    Make it harder for people with access to your internet traffic to see which sites you visit. Afterglow uses a secure connection to look up a site's IP address in the DNS (Domain Name System).
+   </message>
+ 
+   <!-- People Page -->
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITH_COUNTS_SINGULAR" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete 1 item from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
++    This will delete 1 item from this device. To retrieve your data later, sign in to Afterglow as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITH_COUNTS_PLURAL" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete <ph name="ITEMS_COUNT">$1<ex>66</ex></ph> items from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$2<ex>foo@example.com</ex></ph>.
++    This will delete <ph name="ITEMS_COUNT">$1<ex>66</ex></ph> items from this device. To retrieve your data later, sign in to Afterglow as <ph name="USER_EMAIL">$2<ex>foo@example.com</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITHOUT_COUNTS" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete your browsing data from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
++    This will delete your browsing data from this device. To retrieve your data later, sign in to Afterglow as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
+   </message>
+ <if expr="not is_chromeos">
+   <message name="IDS_SETTINGS_CUSTOMIZE_YOUR_CHROME_PROFILE" desc="Label of the link that takes you to the page to customize your chrome profile.">
+-    Customize your Chromium profile
++    Customize your Afterglow profile
+   </message>
+   <message name="IDS_SETTING_NAME_YOUR_PROFILE" desc="Title of the edit local profile name section on the manage profile page.">
+-    Name your Chromium profile
++    Name your Afterglow profile
+   </message>
+ </if>
+   <message name="IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is alredy present in Chromium.">
+-    Sync and personalize Chromium across your devices
++    Sync and personalize Afterglow across your devices
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
+-    To get your passwords and more on all your devices, sign in to Chromium
++    To get your passwords and more on all your devices, sign in to Afterglow
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
+-    To get your passwords, bookmarks, and more on all your devices, sign in to Chromium
++    To get your passwords, bookmarks, and more on all your devices, sign in to Afterglow
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_TITLE" desc="The title of the avatar row shown to users who are signed in only to the web">
+-    Your Chromium
++    Your Afterglow
+   </message>
+ <if expr="is_chromeos">
+   <message name="IDS_SETTINGS_ACCOUNT_MANAGER_DESCRIPTION_V2" desc="Description of the Account Manager Settings page. Shown just below the title of the page.">
+@@ -242,195 +242,195 @@
+   </message>
+ </if>
+   <message name="IDS_SETTINGS_SIGNIN_CHROME_SIGNIN_OPTIONS_TITLE" desc="Title of the settings that controls whether a user gets signed in to Chromium when signing in to Google Services.">
+-    Sign in to Chromium when you sign in to other Google services
++    Sign in to Afterglow when you sign in to other Google services
+   </message>
+   <message name="IDS_SETTINGS_SIGNIN_CHROME_SIGNIN_OPTIONS_DESC" desc="Description of the settings that controls whether a user gets signed in to Chromium when signing in to Google Services.">
+     When signing into Google services like Gmail or Youtube with <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>, you can automatically sign in to Chromium with the same account
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_SIGNIN_SECTION_SIGNED_OUT_TITLE" desc="The text displayed to prompt users to sign in to Chromium. Shown on top of the account card in the people settings page when the user is signed out.">
+-    Make Chromium your own
++    Make Afterglow your own
+   </message>
+ 
+   <!-- Sync Page / Account Settings Page -->
+   <message name="IDS_SETTINGS_SYNC_DATA_ENCRYPTED_TEXT" desc="Text alerting the user that synced data is encrypted.">
+-    For added security, Chromium will encrypt your data.
++    For added security, Afterglow will encrypt your data.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_TITLE" desc="The title of the dialog to stop syncing and sign out.">
+-    Sign out of Chromium?
++    Sign out of Afterglow?
+   </message>
+   <message name="IDS_SETTINGS_SUGGEST_PREF_DESC" desc="The description of the checkbox to enable/disable sending omnibox input to the user's default search engine to get additional suggestions.">
+-    When you type in the address bar or search box, Chromium sends what you type to your default search engine to get better suggestions. This is off in Incognito.
++    When you type in the address bar or search box, Afterglow sends what you type to your default search engine to get better suggestions. This is off in Incognito.
+   </message>
+   <message name="IDS_SETTINGS_SEARCH_AGGREGATOR_PREF_DESC" desc="The description of the 'Show suggestions and results from your organization' checkbox, which enables/disables sending omnibox input to the user's organization's search aggregator to get additional suggestions. Note that this setting is controlled by enterprise policy and, while a checkbox is shown, it is always enabled and cannot be disabled.">
+-    When you type in the address bar or search box, Chromium sends what you type to your organization's search, AI, and agent tools to get suggestions.
++    When you type in the address bar or search box, Afterglow sends what you type to your organization's search, AI, and agent tools to get suggestions.
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_DESC" desc="This is the subtitle of a setting that directs users to other settings where they can control how Chrome history can be used to personalize other Google services. This subtitle appears in Chrome's Advanced Sync settings, after the 'Control how browsing history is used with your other data across Google services' string. The 'Web &#38; App Activity' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=77d3b75.">
+-    To get personalization, include Chromium in Web &#38; App Activity
++    To get personalization, include Afterglow in Web &#38; App Activity
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_DESC_WITH_LINKED_SERVICES" desc="This is the subtitle of a setting that directs users to other settings where they can control how Chrome history can be used to personalize other Google services. This subtitle appears in Chrome's Advanced Sync settings, after the 'Control how browsing history is used with your other data across Google services' string. The 'Web &#38; App Activity' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=77d3b75. The 'linked Google services' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=517bace2.">
+-    To get personalization and other features, include Chromium in Web &#38; App Activity and linked Google services
++    To get personalization and other features, include Afterglow in Web &#38; App Activity and linked Google services
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_LINKED_SERVICES_DESC" desc="This is the subtitle of a setting that links to 'Linked Google services' in the Google Account's Data &#38; privacy settings. This subtitle appears in Chrome's Advanced Sync settings and is after the 'Linked Google services' string.">
+-    Link Chromium and other Google services for personalization and other purposes
++    Link Afterglow and other Google services for personalization and other purposes
+   </message>
+     <message name="IDS_SETTINGS_ERROR_PASSPHRASE_USER_ERROR_DESCRIPTION" desc="Subtitle of settings page that indicates user must re-enter their sync password.">
+-    To use and save Chromium data in your Google Account, enter your passphrase
++    To use and save Afterglow data in your Google Account, enter your passphrase
+   </message>
+   <message name="IDS_SETTINGS_ERROR_TRUSTED_VAULT_USER_ERROR_DESCRIPTION" desc="Error description of the sync/signin error header of the settings page.">
+-    To use and save Chromium data in your Google Account, verify it's you
++    To use and save Afterglow data in your Google Account, verify it's you
+   </message>
+     <message name="IDS_SETTINGS_ERROR_UPGRADE_CLIENT_USER_ERROR_DESCRIPTION" desc="Error message to resolve sync protocol error for out-of-date client.">
+-    To use and save Chromium data in your Google Account, update Chromium
++    To use and save Afterglow data in your Google Account, update Afterglow
+   </message>
+   <message name="IDS_SETTINGS_PENDING_STATE_DESCRIPTION" desc="Subtitle of settings page that indicates user is in pending state and should sign in.">
+-    Verify it's you to use and save Chromium data in your account, <ph name="ACCOUNT_EMAIL">$1<ex>elisa.beckett@gmail.com</ex></ph>
++    Verify it's you to use and save Afterglow data in your account, <ph name="ACCOUNT_EMAIL">$1<ex>elisa.beckett@gmail.com</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_ERROR_PASSPHRASE_USER_ERROR_DESCRIPTION_WITH_EMAIL" desc="Subtitle of settings page that indicates user must re-enter their sync password.">
+-    Enter your passphrase to use and save Chromium data in your account, <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>
++    Enter your passphrase to use and save Afterglow data in your account, <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SIGN_OUT" desc="The text label of the Sign out of Chrome button in the settings page.">
+-    Sign out of Chromium
++    Sign out of Afterglow
+   </message>
+   <message name="IDS_SETTINGS_ACCOUNT_DATA_DASHBOARD" desc="This string is found in the Account settings page in Chromium settings to let a user manage the Chromium data that they've saved in their Google Account. It is important that it is consistent with the destination's title 'Chrome data in your account' (except using 'Chromium' instead of 'Chrome') (TC ID 2983573066282140756).">
+-    Chromium data in your account
++    Afterglow data in your account
+   </message>
+   <message name="IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_LABEL" desc="Label for the radio button which, when selected, causes synced settings to be encrypted with a user-provided password.">
+     Use your <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>own passphrase<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph> to encrypt all the Chromium data in your Google Account. Payment methods and addresses from Google Pay won’t be encrypted. Browsing history from Chromium won’t sync.
+   </message>
+   <message name="IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_EXPLANATION_TEXT" desc="Message shown when explicit passphrase is selected.">
+-    Only someone with your passphrase can read your encrypted data. The passphrase is not sent to or stored by Google. If you forget your passphrase or want to change this setting, you’ll need to <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Chromium data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>.
++    Only someone with your passphrase can read your encrypted data. The passphrase is not sent to or stored by Google. If you forget your passphrase or want to change this setting, you’ll need to <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Afterglow data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_PASSPHRASE_RESET_HINT_ACCOUNT_DATA_ENCRYPTION" desc="Informs user how to change their encryption setting.">
+-    If you forgot your passphrase or want to change this setting, <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Chromium data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    If you forgot your passphrase or want to change this setting, <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Afterglow data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+ 
+   <!-- Performance Page -->
+   <message name="IDS_SETTINGS_PERFORMANCE_MEMORY_SAVER_MODE_SETTING_DESCRIPTION" desc="Description for the memory saver mode setting">
+-    Chromium frees up memory from inactive tabs. This gives active tabs and other apps more computer resources and keeps Chromium fast. Your inactive tabs automatically become active again when you go back to them. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Memory Saver<ph name="END_LINK">&lt;/a&gt;</ph>
++    Afterglow frees up memory from inactive tabs. This gives active tabs and other apps more computer resources and keeps Afterglow fast. Your inactive tabs automatically become active again when you go back to them. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Memory Saver<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <message name="IDS_SETTINGS_PERFORMANCE_BATTERY_SAVER_MODE_SETTING_DESCRIPTION" desc="Description for the energy saver mode setting">
+-    Chromium conserves battery power by limiting background activity and visual effects, such as smooth scrolling and video frame rates. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Energy Saver<ph name="END_LINK">&lt;/a&gt;</ph>
++    Afterglow conserves battery power by limiting background activity and visual effects, such as smooth scrolling and video frame rates. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Energy Saver<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <message name="IDS_SETTINGS_PERFORMANCE_PRELOAD_TOGGLE_SUMMARY" desc="Summary for the preload pages setting">
+-    Chromium preloads pages which makes browsing and searching faster. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about preload pages<ph name="END_LINK">&lt;/a&gt;</ph>
++    Afterglow preloads pages which makes browsing and searching faster. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about preload pages<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+ 
+   <!-- Languages Page -->
+   <if expr="is_win">
+     <message name="IDS_SETTINGS_LANGUAGES_IS_DISPLAYED_IN_THIS_LANGUAGE" desc="The label for a language that is currently used as the UI display language.">
+-      This language is used to display menus, settings, alerts, and other text in Chromium
++      This language is used to display menus, settings, alerts, and other text in Afterglow
+     </message>
+     <message name="IDS_SETTINGS_LANGUAGES_DISPLAY_IN_THIS_LANGUAGE" desc="The label used for a button that changes the UI language.">
+-      Display Chromium in this language
++      Display Afterglow in this language
+     </message>
+   </if>
+ 
+   <!-- System Page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SYSTEM_BACKGROUND_APPS_LABEL" desc="Label for the checkbox to allow apps to run in the background, when Chrome is closed.">
+-      Continue running background apps when Chromium is closed
++      Continue running background apps when Afterglow is closed
+     </message>
+     <if expr="is_win">
+       <message name="IDS_SETTINGS_SYSTEM_ISOLATION_STATE_LABEL" desc="Label for the Enable process isolation toggle.">
+-        Isolate Chromium from other apps
++        Isolate Afterglow from other apps
+       </message>
+       <message name="IDS_SETTINGS_SYSTEM_ISOLATION_STATE_SUBLABEL" desc="Sublabel for the Enable process isolation toggle.">
+-        Protects Chromium's memory from other applications on your computer.
++        Protects Afterglow's memory from other applications on your computer.
+       </message>
+     </if>
+   </if>
+ 
+   <!-- Reset Page -->
+   <message name="IDS_SETTINGS_RESET_PROFILE_FEEDBACK" desc="Feedback label in the Reset Profile Settings dialog">
+-    Help make Chromium better by reporting the <ph name="BEGIN_LINK">&lt;a is="action-link" target="_blank"&gt;</ph>current settings<ph name="END_LINK">&lt;/a&gt;</ph>
++    Help make Afterglow better by reporting the <ph name="BEGIN_LINK">&lt;a is="action-link" target="_blank"&gt;</ph>current settings<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+ 
+   <!-- Safety Hub -->
+   <message name="IDS_SETTINGS_SAFETY_HUB_ENTRY_POINT_NOTHING_TO_DO" desc="This text describes what Safety Hub does (regularly checking whether Chromium settings are safe) and indicates whether the user should take action. This text is shown when Safety Hub has not identified any issues at this time. There is nothing to do for the user. As future checks of Safety Hub may identify issues, this state may change. This text is shown on a card in privacy settings next to a button that leads to Safety Hub.">
+-    Chromium regularly checks to make sure your browser has the safest settings. We'll let you know if anything needs your review.
++    Afterglow regularly checks to make sure your browser has the safest settings. We'll let you know if anything needs your review.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_ENTRY_POINT_HEADER" desc="Title of a row in Chrome's privacy settings (chrome://settings/privacy) explaining that Chrome recommends for the user to take action to improve their safety. Next to this text there is a button labeled 'Go to SafetyHub' that will take users to a dedicated page where users can take action.">
+-    Chromium found some safety recommendations for your review
++    Afterglow found some safety recommendations for your review
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_EMPTY_STATE_MODULE_SUBHEADER" desc="The header of the 'Empty State Module' in the Safety Hub page. The 'Empty State Module' is visible if there is no safety recommendation.">
+-    Chromium will let you know if anything needs your review
++    Afterglow will let you know if anything needs your review
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_MODULE_UPPERCASE_NAME" desc="The entry point shown on the screenshot leads to Safety Check settings page (chrome://settings/safetyCheck) when at least on of the SC modules have recommendations. The subheader of the entry point lists the modules with recommendations. This string is the upper case version (i.e. version that comes first in the sentence) for the name of Chromium update module.">
+-    Chromium update
++    Afterglow update
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_MODULE_LOWERCASE_NAME" desc="The entry point shown on the screenshot leads to Safety Check settings page (chrome://settings/safetyCheck) when at least on of the SC modules have recommendations. The subheader of the entry point lists the modules with recommendations. This string is the lower case version (i.e. version that comes in the middle of the sentence) for the name of Chromium update module.">
+-    Chromium update
++    Afterglow update
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_PASSWORD_CHECK_SUBHEADER_NO_PASSWORDS" desc="This text explains that passwords saved in Chrome are automatically checked for issues (e.g. password is leaked or weak) by SafetyHub. However the user does not have any passwords stored in Chrome, therefore the feature does not operate. This text is shown as a subtitle of the passwords card of SafetyHub. It sits below the title 'No saved passwords'.">
+-    Chromium can check your passwords when you save them
++    Afterglow can check your passwords when you save them
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_MODULE_HEADER" desc="The header of the 'User Education Module' in the Safety Hub page. The 'User Education Module' is visible if there is no safety recommendation and gives information about some Chrome features.">
+-    Learn how Chromium keeps you safe
++    Learn how Afterglow keeps you safe
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_DATA_HEADER" desc="The header of the first item in the 'User Education Module' in the Safety Hub page. This item explains how Chrome's tools help user to keep their data safe.">
+-    Chromium's safety tools
++    Afterglow's safety tools
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_DATA_SUBHEADER" desc="The subheader of the first item in the 'User Education Module' in the Safety Hub page. This item explains how Chrome's tools help user to keep their data safe.">
+-    With <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>tools from Chromium<ph name="END_LINK">&lt;/a&gt;</ph>, you can browse safely and stay in control
++    With <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>tools from Afterglow<ph name="END_LINK">&lt;/a&gt;</ph>, you can browse safely and stay in control
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_INCOGNITO_HEADER" desc="The header of the second item in the 'User Education Module' in the Safety Hub page. This item explains Incognito mode.">
+-    Chromium Incognito
++    Afterglow Incognito
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_SAFE_BROWSING_SUBHEADER" desc="The header of the second item in the 'User Education Module' in the Safety Hub page. This item explains Safe Browsing.">
+-    <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>Chromium warns you<ph name="END_LINK">&lt;/a&gt;</ph> about unsafe sites and downloads
++    <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>Afterglow warns you<ph name="END_LINK">&lt;/a&gt;</ph> about unsafe sites and downloads
+   </message>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_RESTART" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is not up to date but there is an update available and the user needs to restart their browser to finish the update. Shown above the subtitle 'Relaunch to finish update. Your tabs will reopen'.">
+-      Chromium is out of date
++      Afterglow is out of date
+     </message>
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_UPDATED" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is up to date and the user does not need to take any action. Shown above the subtitle that is the Chrome version.">
+-      Chromium is up to date
++      Afterglow is up to date
+     </message>
+   </if>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_NAVIGATION_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out where to navigation will happen (chrome://settings/help) if the card is clicked.">
+-    Go to About Chromium page
++    Go to About Afterglow page
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_RELAUNCH_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out the click on card will result restarting the browser.">
+-    Relaunch Chromium
++    Relaunch Afterglow
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_ONE_PERMISSION_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permission was removed from an unused site and is shown if there is exactly one permission.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
++    You haven't visited recently. Afterglow removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_TWO_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are exactly two permissions.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>.
++    You haven't visited recently. Afterglow removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_THREE_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are exactly three permissions.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, <ph name="PERMISSION_3">$3<ex>camera</ex></ph>.
++    You haven't visited recently. Afterglow removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, <ph name="PERMISSION_3">$3<ex>camera</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_FOUR_OR_MORE_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are four or more permissions. The number indicates the count of permisions that are not shown explicitly. The number is always two or larger.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, and <ph name="COUNT">$3<ex>2</ex></ph> more.
++    You haven't visited recently. Afterglow removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, and <ph name="COUNT">$3<ex>2</ex></ph> more.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_ABUSIVE_NOTIFICATION_PERMISSIONS_SETTING_SUBLABEL" desc="'Revoked Permissions' module shows the revoked permissions of websites. This text describes that abusive notification permissions were removed.">
+-    Dangerous site. Chromium removed notifications.
++    Dangerous site. Afterglow removed notifications.
+   </message>
+ 
+   <!-- Secure connections -->
+   <message name="IDS_SETTINGS_SECURE_CONNECTIONS_SECTION_DESCRIPTION" desc="Description for the Secure Connections section in Security settings, explaining the baseline behavior of the browser even if the 'Always use secure connections' toggle is disabled.">
+-    Chromium upgrades insecure connections to HTTPS automatically when possible
++    Afterglow upgrades insecure connections to HTTPS automatically when possible
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_SUBTITLE" desc="Subtitle for HTTPS-First Mode section in Security settings">
+-    Chromium will try to upgrade navigations to HTTPS
++    Afterglow will try to upgrade navigations to HTTPS
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_ENABLED_FULL_SUBLABEL" desc="Sublabel for radio button to fully enable HTTPS-First Mode">
+-    Chromium will warn you before loading any site using an insecure connection
++    Afterglow will warn you before loading any site using an insecure connection
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_ENABLED_INCOGNITO_SUBLABEL" desc="Sublabel for radio button to enable HTTPS-First Mode in Incognito">
+-    When browsing in Incognito mode, Chromium will warn you before loading a site using an insecure connection
++    When browsing in Incognito mode, Afterglow will warn you before loading a site using an insecure connection
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_DISABLED_SUBLABEL" desc="Sublabel for radio button to disable HTTPS-First Mode">
+-    When HTTPS isn't available, Chromium will use an insecure connection without warning you
++    When HTTPS isn't available, Afterglow will use an insecure connection without warning you
+   </message>
+   <!-- Skills Settings Page -->
+   <message name="IDS_SETTINGS_SKILLS_SETTING_LABEL" desc="Label for the Skills setting entry point in Settings > AI page.">
+-    Skills in Chromium
++    Skills in Afterglow
+   </message>
+   <message name="IDS_SETTINGS_SKILLS_TOGGLE_LABEL" desc="Label for the toggle button on the Skills settings subpage.">
+-    Enable Skills in Chromium
++    Enable Skills in Afterglow
+   </message>
+   <message name="IDS_SETTINGS_SYNC_SKILLS_SEPARATE_INFORMATION" desc="Info text on the Sync page explaining that skills are managed separately from sync.">
+     AI innovations like skills are saved to your Google Account and managed separately from Chromium sync
+@@ -444,25 +444,25 @@
+     Dictation
+   </message>
+   <message name="IDS_SETTINGS_DICTATION_SETTING_SUBLABEL" translateable="false" desc="Sublabel for the Dictation setting entry point in Settings > AI page.">
+-    Chromium uses your microphone to capture your voice and fill in text fields with cleaned up content
++    Afterglow uses your microphone to capture your voice and fill in text fields with cleaned up content
+   </message>
+   <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
+     Open Dictation with a keyboard shortcut
+   </message>
+   <!-- Appearance Page -->
+   <message name="IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_CONTEXTUAL_TASKS_IN_CHROME" desc="Label for configuring Google Search side panel alignment.">
+-    Google Search in Chromium
++    Google Search in Afterglow
+   </message>
+ 
+   <!-- On-device AI Settings Page -->
+   <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_SUB_LABEL" desc="This string describes what turning off the toggle implies.">
+-    To power features like scam detection, Chromium can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
++    To power features like scam detection, Afterglow can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <!-- TODO(crbug.com/573643364): Make these translatable when finalized. -->
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_ROW_SUB_LABEL" translateable="false" desc="Sublabel for the On-device AI entry point row in Settings > AI page.">
+-    To power features like scam detection, Chromium can use AI models that run directly on your device
++    To power features like scam detection, Afterglow can use AI models that run directly on your device
+   </message>
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_LABEL" translateable="false" desc="Label for the global toggle in the On-device AI settings subpage.">
+-    On-device AI capabilities in Chromium
++    On-device AI capabilities in Afterglow
+   </message>
+ </grit-part>
+diff --git a/chrome/browser/profiles/profile_attributes_entry.cc b/chrome/browser/profiles/profile_attributes_entry.cc
+index 687bbe669bbc66aca723366f6e1a64a66dab9051..8a6328cda55e413aa0c1a840f6dc71ab86082610 100644
+--- a/chrome/browser/profiles/profile_attributes_entry.cc
++++ b/chrome/browser/profiles/profile_attributes_entry.cc
+@@ -212,7 +212,11 @@ std::u16string ProfileAttributesEntry::GetLocalProfileName() const {
+   if (!GetEnterpriseProfileLabel().empty()) {
+     return GetEnterpriseProfileLabel();
+   }
+-  return GetString16(kNameKey);
++  // Keep legacy default names consistent in Settings and the macOS profile
++  // menus. Never rename a user-supplied profile or rewrite stored identity.
++  auto name = GetString16(kNameKey);
++  return IsUsingDefaultName() && name == u"Your Chromium" ? u"Your Afterglow"
++                                                         : name;
+ }
+ 
+ std::u16string ProfileAttributesEntry::GetEnterpriseProfileLabel() const {
