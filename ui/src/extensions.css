@@ -1,0 +1,293 @@
+/* Native bubbles still need a point inside the window when a shortcut
+   invokes a hidden toolbar action. These never participate in hit testing. */
+.popup-anchor {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  width: 24px;
+  height: 2px;
+  pointer-events: none;
+}
+
+.profile-anchor {
+  right: auto;
+  left: 14px;
+}
+
+.extension-tiles,
+.extension-toolbar {
+  display: flex;
+  align-items: center;
+}
+
+.extension-tiles {
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: min(192px, 35vh);
+  scrollbar-width: none;
+}
+
+.extension-toolbar {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.extension-tiles .extension-tile,
+.extension-toolbar .extension-tile {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  transition:
+    background-color 85ms,
+    transform 100ms var(--curve);
+}
+
+.extension-tiles .extension-tile {
+  position: relative;
+  background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 5%));
+  border-radius: 6px;
+  width: 48px;
+  height: 32px;
+}
+
+.extension-toolbar .extension-tile {
+  width: 28px;
+  height: 28px;
+}
+
+.extension-tile:active {
+  transform: scale(0.91);
+}
+
+.extension-tiles .extension-access {
+  width: 100%;
+  min-height: 30px;
+  gap: 5px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.extension-tile[data-bubble],
+.extension-more[data-bubble] {
+  background: var(--hover);
+}
+
+.extension-tile[data-movable] {
+  touch-action: none;
+}
+
+.extension-tile[data-moving] {
+  z-index: 1;
+  transform: none;
+  cursor: grabbing;
+}
+
+.extension-tile[data-moving] > * {
+  translate: var(--pin-x) var(--pin-y);
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 22%));
+}
+
+.extension-tile[data-drop='before'] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.extension-tile[data-drop='after'] {
+  box-shadow: inset -2px 0 var(--accent);
+}
+
+.extension-tile[data-available='false'] > * {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+
+.extension-art,
+.extension-initial {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  pointer-events: none;
+}
+
+.extension-initial {
+  display: grid;
+  place-items: center;
+  position: relative;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.extension-mark {
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: none;
+  pointer-events: none;
+  width: 44px;
+  height: 28px;
+}
+
+.extension-details .extension-mark {
+  width: 24px;
+}
+
+.extension-toolbar .extension-mark {
+  width: 28px;
+}
+
+.extension-toolbar .extension-badge {
+  bottom: 1px;
+  min-width: 10px;
+  height: 10px;
+  padding: 0 1.5px;
+  line-height: 10px;
+  font-size: 8px;
+}
+
+.extension-details .extension-badge {
+  right: -8px;
+  bottom: -1px;
+}
+
+.extension-mark .extension-art {
+  transform: translate(-2px, -1px);
+}
+
+.extension-badge,
+.extension-initial span {
+  position: absolute;
+  bottom: -2px;
+  right: -3px;
+  border-radius: 3px;
+  padding: 0 2px;
+  max-width: 25px;
+  overflow: hidden;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.extension-badge {
+  right: 0;
+  bottom: 0;
+  min-width: 12px;
+  max-width: 24px;
+  height: 12px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--panel);
+}
+
+.extension-settings .option-group > button > span,
+.extension-settings small,
+.extension-heading,
+.extension-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.extension-heading {
+  justify-content: space-between;
+  margin: 20px 0 10px;
+  font-size: 13px;
+}
+
+.extension-heading input {
+  width: min(180px, 44%);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--outline);
+}
+
+.extension-heading input:focus {
+  outline: 2px solid var(--accent);
+}
+
+/* Keep the list under its search field with a single scroll area. */
+@media (min-height: 500px) {
+  .extension-settings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    max-height: 100%;
+  }
+
+  .extension-list {
+    max-height: 288px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+
+.extension-list p,
+.extension-settings small {
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.extension-list p {
+  text-align: center;
+}
+
+.extension-row {
+  gap: 4px;
+  min-height: 48px;
+}
+
+.extension-row button {
+  flex: none;
+  width: auto;
+  min-height: 27px;
+  justify-content: center;
+}
+
+.extension-row .extension-details {
+  flex: 1;
+  justify-content: start;
+  gap: 12px;
+  text-align: left;
+}
+
+.extension-details > span:last-child {
+  min-width: 0;
+}
+
+.extension-details strong {
+  display: block;
+  font-weight: 550;
+  margin-bottom: 1px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.extension-row .extension-options {
+  padding: 4px 9px;
+  font-size: 12px;
+  background: var(--soft);
+}
+
+.extension-row .extension-more,
+.extension-row .extension-pin {
+  color: var(--secondary);
+  width: 28px;
+  padding: 0;
+}
+
+.extension-row .extension-pin[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.extension-pin[aria-pressed='true'] path {
+  fill: currentColor;
+}

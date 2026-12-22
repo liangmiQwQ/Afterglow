@@ -1,0 +1,1358 @@
+diff --git a/chrome/browser/extensions/api/developer_private/extension_info_generator.cc b/chrome/browser/extensions/api/developer_private/extension_info_generator.cc
+index 71a1a3e558502b59b9a4438ac2eeac72e2c2f332..79e1a90574b51e7e79953ae76749cc6e6756203c 100644
+--- a/chrome/browser/extensions/api/developer_private/extension_info_generator.cc
++++ b/chrome/browser/extensions/api/developer_private/extension_info_generator.cc
+@@ -56,6 +56,7 @@
+ #include "extensions/browser/user_script_manager.h"
+ #include "extensions/browser/warning_service.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "extensions/common/api/extension_action/action_info.h"
+ #include "extensions/common/command.h"
+ #include "extensions/common/extension_features.h"
+ #include "extensions/common/extension_set.h"
+@@ -915,22 +916,31 @@ void ExtensionInfoGenerator::FillExtensionInfo(const Extension& extension,
+       ui_util::ShouldShowReviewPrompt(extension, *profile);
+ 
+   // The icon. This section must come last as it moves `info`.
+-  ExtensionResource icon = IconsInfo::GetIconResource(
+-      &extension, extension_misc::EXTENSION_ICON_MEDIUM,
+-      ExtensionIconSet::Match::kBigger);
+-  if (icon.empty()) {
++  // Prefer artwork that can fill a 32-DIP card icon at 2x. Some extensions
++  // ship only a smaller icon or supply artwork only for their action.
++  constexpr int kPreferredPixels = 64;
++  const ExtensionIconSet* icons = &IconsInfo::GetIcons(&extension);
++  if (icons->empty()) {
++    if (const auto* action = ActionInfo::GetExtensionActionInfo(&extension)) {
++      icons = &action->default_icon;
++    }
++  }
++  std::string path =
++      icons->Get(kPreferredPixels, ExtensionIconSet::Match::kBigger);
++  if (path.empty()) {
++    path = icons->Get(kPreferredPixels, ExtensionIconSet::Match::kSmaller);
++  }
++  if (path.empty()) {
+     info.icon_url = GetPlaceholderIconUrl(extension_misc::EXTENSION_ICON_MEDIUM,
+                                           extension.name())
+                         .spec();
+     list_.push_back(std::move(info));
+   } else {
+     ++pending_image_loads_;
+-    // Max size of 128x128 is a random guess at a nice balance between being
+-    // overly eager to resize and sending across gigantic data urls. (The icon
+-    // used by the url is 48x48).
++    // Retain Chromium's decoded size limit for unexpectedly large artwork.
+     gfx::Size max_size(128, 128);
+     image_loader_->LoadImageAsync(
+-        &extension, icon, max_size,
++        &extension, extension.GetResource(path), max_size,
+         base::BindOnce(&ExtensionInfoGenerator::OnImageLoaded,
+                        weak_factory_.GetWeakPtr(), std::move(info)));
+   }
+diff --git a/chrome/browser/extensions/extension_keybinding_registry.cc b/chrome/browser/extensions/extension_keybinding_registry.cc
+index 5430d392eaa4b95bfef1ee2e1e2875842b96cea0..12da691f1937cba40ae484e6da672a0e71ee68a5 100644
+--- a/chrome/browser/extensions/extension_keybinding_registry.cc
++++ b/chrome/browser/extensions/extension_keybinding_registry.cc
+@@ -22,6 +22,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/browser/event_router.h"
+ #include "extensions/browser/extension_registry_factory.h"
++#include "extensions/browser/extension_util.h"
+ #include "extensions/browser/permissions/active_tab_permission_granter.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/command.h"
+@@ -68,6 +69,14 @@ namespace extensions {
+ 
+ namespace {
+ 
++// An off-the-record profile shares the installed extension registry with
++// its parent profile. Check eligibility before registering shortcuts, before
++// an activeTab grant and again if that grant completed asynchronously.
++bool CanUseCommand(const Extension* extension, content::BrowserContext* context) {
++  return extension && (!context->IsOffTheRecord() ||
++                       util::IsIncognitoEnabled(extension, context));
++}
++
+ // Dispatches the `commands.onCommand` event for `command` to the extension
+ // with `extension_id` (if the extension is still enabled).  `web_contents` is
+ // the active tab (or null if there is no active tab).
+@@ -78,7 +87,7 @@ void DispatchCommandEvent(content::BrowserContext& browser_context,
+   const Extension* extension = ExtensionRegistry::Get(&browser_context)
+                                    ->enabled_extensions()
+                                    .GetByID(extension_id);
+-  if (!extension) {
++  if (!CanUseCommand(extension, &browser_context)) {
+     return;
+   }
+ 
+@@ -160,7 +169,8 @@ void ExtensionKeybindingRegistry::AddExtensionKeybindings(
+     return;
+   }
+   // This object only handles named commands, not toolbar action execution.
+-  if (ShouldIgnoreCommand(command_name)) {
++  if (ShouldIgnoreCommand(command_name) ||
++      !CanUseCommand(extension, browser_context_)) {
+     return;
+   }
+ 
+@@ -281,8 +291,10 @@ void ExtensionKeybindingRegistry::CommandExecuted(
+   const Extension* extension = ExtensionRegistry::Get(browser_context_)
+                                    ->enabled_extensions()
+                                    .GetByID(extension_id);
+-  if (!extension)
++  if (shortcut_handling_suspended() ||
++      !CanUseCommand(extension, browser_context_)) {
+     return;
++  }
+ 
+   content::WebContents* web_contents = nullptr;
+   if (tab_list_interface_) {
+@@ -462,7 +474,7 @@ bool ExtensionKeybindingRegistry::ExtensionMatchesFilter(
+ bool ExtensionKeybindingRegistry::ExecuteCommands(
+     const ui::Accelerator& accelerator,
+     const ExtensionId& extension_id) {
+-  if (!browser_context_) {
++  if (!browser_context_ || shortcut_handling_suspended()) {
+     return false;
+   }
+   auto targets = event_targets_.find(accelerator);
+diff --git a/chrome/browser/resources/extensions/detail_view.css b/chrome/browser/resources/extensions/detail_view.css
+index 78bfa9d7db5ea3bafe9bff2b71a0e4e2a45735c7..a0dd2e86098a55da947ba6f36228b81430098a9d 100644
+--- a/chrome/browser/resources/extensions/detail_view.css
++++ b/chrome/browser/resources/extensions/detail_view.css
+@@ -19,8 +19,22 @@
+   height: 100%;
+ }
+ 
++.page-content {
++  --cr-section-min-height: 44px;
++  --cr-section-padding: clamp(14px, 3vw, 24px);
++  --cr-section-vertical-padding: 11px;
++  margin-block: 16px;
++  padding-bottom: 8px;
++  width: min(var(--cr-toolbar-field-width), 100% - 28px);
++}
++
++.page-header {
++  height: auto;
++  min-height: 40px;
++}
++
+ #enable-section {
+-  margin-bottom: 8px;
++  margin-bottom: 0;
+ }
+ 
+ #enable-section cr-tooltip-icon {
+@@ -47,16 +61,20 @@
+ }
+ 
+ #icon {
+-  height: 24px;
+-  margin-inline-end: 12px;
+-  margin-inline-start: 16px;
+-  width: 24px;
++  flex: none;
++  height: 28px;
++  margin-inline: 10px;
++  object-fit: contain;
++  width: 28px;
+ }
+ 
+ #name {
+   flex-grow: 1;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
++  font-size: 115%;
++  font-weight: 600;
++  min-width: 0;
++  overflow-wrap: anywhere;
++  white-space: normal;
+ }
+ 
+ .section {
+@@ -68,8 +86,10 @@
+   align-items: center;
+   background-color: var(--google-grey-50);
+   display: flex;
+-  padding: 15px;
++  flex-wrap: wrap;
+   margin-top: 2px;
++  padding: 14px;
++  row-gap: 10px;
+ }
+ 
+ .message-icon {
+@@ -88,8 +108,19 @@
+ }
+ 
+ .message-text {
+-  flex: 1;
+-  margin-inline-start: 15px;
++  flex: 1 1 210px;
++  margin-inline-start: 10px;
++  overflow-wrap: anywhere;
++}
++
++@media (max-width: 500px) {
++  .message-text {
++    flex-basis: calc(100% - 60px);
++  }
++
++  .keep-button {
++    margin-inline-start: auto;
++  }
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -111,8 +142,34 @@
+   justify-content: space-between;
+ }
+ 
++.section-title {
++  font-weight: 550;
++}
++
+ .section-content {
+   color: var(--cr-secondary-text-color);
++  line-height: 1.5;
++  overflow-wrap: anywhere;
++}
++
++.metadata:not([hidden]) {
++  align-items: baseline;
++  display: flex;
++  flex-wrap: wrap;
++  gap: 2px 12px;
++}
++
++.metadata .section-title {
++  flex: 0 1 24%;
++}
++
++.metadata .section-content {
++  flex: 1 1 12em;
++}
++
++#id-section .section-content {
++  font-family: ui-monospace, monospace;
++  font-size: 94%;
+ }
+ 
+ .actionable {
+diff --git a/chrome/browser/resources/extensions/detail_view.html.ts b/chrome/browser/resources/extensions/detail_view.html.ts
+index dd73b3bc34177aaf9a8faf6ea00c2e7ef7dbadef..b6b43a74521665bb78926b466a49328011e0bbf3 100644
+--- a/chrome/browser/resources/extensions/detail_view.html.ts
++++ b/chrome/browser/resources/extensions/detail_view.html.ts
+@@ -218,13 +218,13 @@ this text can be found by Ctrl + F because it isn't hidden. -->
+         ${this.getDescription_()}
+       </div>
+     </div>
+-    <div class="section hr">
++    <div class="section hr metadata">
+       <div class="section-title" role="heading" aria-level="2">
+         $i18n{itemVersion}
+       </div>
+       <div class="section-content">${this.data.version}</div>
+     </div>
+-    <div class="section hr">
++    <div class="section hr metadata">
+       <div class="section-title" role="heading" aria-level="2">
+         $i18n{itemSize}
+       </div>
+@@ -233,7 +233,7 @@ this text can be found by Ctrl + F because it isn't hidden. -->
+         <div class="spinner" ?hidden="${!!this.size_}"></div>
+       </div>
+     </div>
+-    <div class="section hr" id="id-section" ?hidden="${!this.inDevMode}">
++    <div class="section hr metadata" id="id-section" ?hidden="${!this.inDevMode}">
+       <div class="section-title" role="heading" aria-level="2">
+         $i18n{itemIdHeading}
+       </div>
+diff --git a/chrome/browser/resources/extensions/extensions.html b/chrome/browser/resources/extensions/extensions.html
+index ac398cfc332d7965ff19bc0a2353bfbaf1180ad9..267874b896a8f431a4b1358fa3fedd7a9c0461aa 100644
+--- a/chrome/browser/resources/extensions/extensions.html
++++ b/chrome/browser/resources/extensions/extensions.html
+@@ -13,10 +13,10 @@
+       touch-action: manipulation;
+     }
+ 
+-    @media (prefers-color-scheme: dark) {
+-      html {
+-        background: var(--md-background-color);
+-      }
++    html body {
++      background: light-dark(#f7f7fa, #222126);
++      font: 13px/1.45 system-ui, sans-serif;
++      -webkit-font-smoothing: antialiased;
+     }
+ 
+     /* Mimics the developer mode toolbar until the real one loads. Note:
+@@ -38,9 +38,6 @@
+       width: 100%;
+     }
+ 
+-    html[webui-refresh-2026] {
+-      background: var(--color-webui-page-background);
+-    }
+   </style>
+   <script type="module" src="extensions.js"></script>
+ </head>
+diff --git a/chrome/browser/resources/extensions/item.css b/chrome/browser/resources/extensions/item.css
+index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e4213583569d 100644
+--- a/chrome/browser/resources/extensions/item.css
++++ b/chrome/browser/resources/extensions/item.css
+@@ -14,6 +14,11 @@
+  * #include=cr-icons-lit cr-hidden-style-lit cr-shared-style-lit action-link-lit shared-style
+  * #css_wrapper_metadata_end */
+ 
++:host {
++  display: flex;
++  min-width: 0;
++}
++
+ .layout-horizontal-center {
+   display: flex;
+   flex-direction: row;
+@@ -52,13 +57,15 @@ cr-tooltip-icon {
+ #icon-wrapper {
+   align-self: flex-start;
+   display: flex;
+-  padding: 6px;
++  flex: none;
++  padding: 2px;
+   position: relative;
+ }
+ 
+ #icon {
+-  height: 36px;
+-  width: 36px;
++  height: 32px;
++  object-fit: contain;
++  width: 32px;
+ }
+ 
+ #card {
+@@ -66,45 +73,31 @@ cr-tooltip-icon {
+   border-radius: var(--cr-card-border-radius);
+   box-shadow: var(--cr-card-shadow);
+   display: flex;
++  flex: 1;
+   flex-direction: column;
+-  height: var(--extensions-card-height);
+-  /* Duration matches --drawer-transition from toolbar.html. */
+-  transition: height 300ms cubic-bezier(.25, .1, .25, 1);
++  min-height: var(--extensions-card-height);
++  min-width: 0;
++  transition: box-shadow 150ms ease-out;
+ }
+ 
+-#card.review-prompting-enabled {
+-  height: 180px;
+-}
+-
+-#card.dev-mode {
+-  height: 208px;
+-}
+-
+-#card.dev-mode.review-prompting-enabled {
+-  height: 228px;
+-}
+-
+-#card.dev-mode.review-prompting-enabled #description {
+-  min-height: 60px;
++@media (prefers-reduced-motion: reduce) {
++  #card {
++    transition: none;
++  }
+ }
+ 
+ #main {
+   display: flex;
+   flex: 1;
+-  min-height: 0;
+-  padding: 16px 20px;
+-}
+-
+-#card.review-prompting-enabled #main {
+-  padding: 12px 20px 8px;
++  padding: 14px 16px 10px;
+ }
+ 
+ #content {
+   display: flex;
+   flex: 1;
+   flex-direction: column;
+-  margin-inline-start: 24px;
+-  overflow: hidden;
++  margin-inline-start: 12px;
++  min-width: 0;
+ }
+ 
+ #name-and-version {
+@@ -112,28 +105,25 @@ cr-tooltip-icon {
+   margin-bottom: 4px;
+ }
+ 
+-#card.review-prompting-enabled #name-and-version {
+-  margin-bottom: 2px;
+-}
+-
+ #name {
++  font-size: 108%;
++  font-weight: 600;
+   margin-inline-end: 8px;
++  overflow-wrap: anywhere;
++  white-space: normal;
+ }
+ 
+ #description {
+-  flex: 1;
+-}
+-
+-#card.review-prompting-enabled #description {
+-  flex: initial;
+-  flex-shrink: 0;
+-  margin-bottom: 0;
+-  max-height: 60px;
++  display: -webkit-box;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++  -webkit-box-orient: vertical;
++  -webkit-line-clamp: 3;
+ }
+ 
+ #rate-link-container {
+   flex-shrink: 0;
+-  margin-top: 3px;
++  margin-top: 6px;
+ }
+ 
+ #rate-link {
+@@ -174,15 +164,16 @@ cr-tooltip-icon {
+ }
+ 
+ #extension-id {
+-  flex-shrink: 0;
+-}
+-
+-#card.review-prompting-enabled #extension-id {
+-  margin-top: 8px;
++  font-family: ui-monospace, monospace;
++  font-size: 94%;
++  margin-top: 6px;
++  overflow-wrap: anywhere;
++  white-space: normal;
+ }
+ 
+ #inspect-views {
+   display: flex;
++  margin-top: 3px;
+   white-space: nowrap;
+ }
+ 
+@@ -190,23 +181,31 @@ cr-tooltip-icon {
+   margin-inline-end: 4px;
+ }
+ 
++#button-strip,
++#button-strip .flex {
++  flex-wrap: wrap;
++  gap: 6px;
++}
++
+ #button-strip {
+   box-sizing: border-box;
+   flex-shrink: 0;
+-  height: var(--cr-section-min-height);
+-  padding-bottom: 8px;
+-  padding-inline-end: 20px;
+-  padding-top: 8px;
++  padding: 0 14px 12px;
++}
++
++#button-strip .flex {
++  flex: 1 1 auto;
+ }
+ 
+ #button-strip cr-button {
+-  margin-inline-start: 8px;
++  margin: 0;
++  padding-inline: 13px;
+ }
+ 
+ #source-indicator {
+-  margin-inline-start: 24px;
+-  margin-top: 24px;
++  inset-inline-end: -4px;
+   position: absolute;
++  top: 22px;
+ }
+ 
+ .source-icon-wrapper {
+@@ -216,15 +215,15 @@ cr-tooltip-icon {
+   box-shadow: 0 1px 1px 0 rgba(0, 0, 0, 0.22),
+               0 2px 2px 0 rgba(0, 0, 0, 0.12);
+   display: flex;
+-  height: 22px;
++  height: 18px;
+   justify-content: center;
+-  width: 22px;
++  width: 18px;
+ }
+ 
+ #source-indicator cr-icon {
+   color: white;
+-  height: 16px;
+-  width: 16px;
++  height: 14px;
++  width: 14px;
+ }
+ 
+ cr-tooltip {
+@@ -244,7 +243,7 @@ cr-tooltip {
+ }
+ 
+ #enableToggle {
+-  margin-inline-start: 12px;
++  margin-inline-start: 6px;
+ }
+ 
+ #blocklisted-warning:empty {
+diff --git a/chrome/browser/resources/extensions/item.html.ts b/chrome/browser/resources/extensions/item.html.ts
+index de14373633682cf90f0391ecc1a75dfde63c5d82..87b91abecf2ec954e4d652f036cda375635ed751 100644
+--- a/chrome/browser/resources/extensions/item.html.ts
++++ b/chrome/browser/resources/extensions/item.html.ts
+@@ -55,7 +55,7 @@ export function getHtml(this: ItemElement) {
+         </div>
+       </div>
+       <div id="description" class="cr-secondary-text multiline-clippable-text"
+-          ?hidden="${!this.showDescription_()}">
++          title="${this.data.description}" ?hidden="${!this.showDescription_()}">
+         ${this.data.description}
+       </div>
+       ${this.showSevereWarnings() ? html`
+diff --git a/chrome/browser/resources/extensions/item_list.css b/chrome/browser/resources/extensions/item_list.css
+index 05cc88e7a72b9ab0f865afab0a5ebe0d39473639..9a5fd17c8e38804cc416a05925e9ebebed6f7dbb 100644
+--- a/chrome/browser/resources/extensions/item_list.css
++++ b/chrome/browser/resources/extensions/item_list.css
+@@ -19,8 +19,7 @@
+ }
+ 
+ #content-wrapper {
+-  min-width: var(--extensions-card-width);
+-  padding: 24px 60px 64px;
++  padding: 14px clamp(14px, 2.5vw, 36px) 48px;
+ }
+ 
+ #content-wrapper:has(extensions-review-panel),
+@@ -29,17 +28,23 @@
+ }
+ 
+ .empty-list-message {
+-  color: #6e6e6e;
+-  font-size: 123%;  /* Should be 16px when 100% is 13px. */
+-  font-weight: 500;
+-  margin-top: 80px;
++  color: var(--cr-secondary-text-color);
++  font-size: 14px;
++  line-height: 1.55;
++  margin: clamp(36px, 14vh, 120px) auto 0;
++  max-width: 330px;
+   text-align: center;
+ }
+ 
+-@media (prefers-color-scheme: dark) {
+-  .empty-list-message {
+-    color: var(--cr-secondary-text-color);
+-  }
++#no-items::before {
++  background: center / contain no-repeat image-set(
++      url(chrome://theme/current-channel-logo@1x) 1x,
++      url(chrome://theme/current-channel-logo@2x) 2x);
++  content: '';
++  display: block;
++  height: 32px;
++  margin: 0 auto 12px;
++  width: 32px;
+ }
+ 
+ .items-container {
+@@ -47,7 +52,7 @@
+   display: grid;
+   grid-column-gap: var(--grid-gutter);
+   grid-row-gap: var(--grid-gutter);
+-  grid-template-columns: repeat(auto-fill, var(--extensions-card-width));
++  grid-template-columns: repeat(auto-fill, minmax(min(100%, 346px), 1fr));
+   justify-content: center;
+   margin: auto;
+   max-width: calc(var(--extensions-card-width) * var(--max-columns) +
+@@ -78,18 +83,19 @@ extensions-item {
+ 
+ .section-header {
+   color: var(--cr-primary-text-color);
+-  font-size: 123%;
+-  font-weight: 400;
+-  letter-spacing: .25px;
++  font-size: 16px;
++  font-weight: 600;
++  letter-spacing: -.2px;
+   margin-bottom: 12px;
+-  margin-top: 21px;
+-  padding-bottom: 4px;
+-  padding-top: 8px;
++  margin-top: 4px;
++  padding-block: 4px;
+ }
+ 
+ .section-header-contents {
+   align-items: center;
+   display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
+   grid-column: 1 / -1;
+   justify-content: space-between;
+   width: 100%;
+@@ -107,15 +113,27 @@ extensions-item {
+   font-weight: normal;
+ }
+ 
++@media (max-width: 600px) {
++  #content-wrapper {
++    padding: 10px 14px 36px;
++  }
++
++  .items-container {
++    --grid-gutter: 10px;
++  }
++
++  .section-header {
++    margin-block: 0 8px;
++  }
++
++  #pinned-toggle-container {
++    margin-inline-start: auto;
++  }
++}
++
+ managed-footnote {
+   border-top: none;
+-  /* #content-wrapper has a 24px margin-top. This overrides that
+-   * margin-top, so the only space left is this element's 12px
+-   * padding-bottom.
+-   */
+-  margin-bottom: -24px;
+-  padding-bottom: 12px;
+-   padding-top: 12px;
++  padding-block: 12px;
+   /* The next element spills over this element. This ensures the link
+    * is clickable. */
+   z-index: 1;
+diff --git a/chrome/browser/resources/extensions/keyboard_shortcuts.css b/chrome/browser/resources/extensions/keyboard_shortcuts.css
+index 075b92d90a32e1541d621c05b7416e01b64f3dbb..d8036fceb8776a2342e0f12aa64bbc0c6be1dd47 100644
+--- a/chrome/browser/resources/extensions/keyboard_shortcuts.css
++++ b/chrome/browser/resources/extensions/keyboard_shortcuts.css
+@@ -103,3 +103,22 @@
+   margin-inline-end: 20px;
+   margin-inline-start: 60px;
+ }
++
++@media (max-width: 620px) {
++  .card-controls {
++    margin-inline: 16px;
++  }
++
++  .command-entry {
++    flex-wrap: wrap;
++    gap: 10px;
++  }
++
++  .command-name {
++    flex-basis: 100%;
++  }
++
++  .shortcut-input-container {
++    margin-inline-end: 0;
++  }
++}
+diff --git a/chrome/browser/resources/extensions/manager.css b/chrome/browser/resources/extensions/manager.css
+index e13459ca14e7ebffc5bdd6a472ea19a11fe6f0e9..e7c1c35fbd1a2307a66f77045588f0b2b33072f0 100644
+--- a/chrome/browser/resources/extensions/manager.css
++++ b/chrome/browser/resources/extensions/manager.css
+@@ -13,6 +13,15 @@
+  * #css_wrapper_metadata_end */
+ 
+ :host {
++  --cr-card-background-color: light-dark(white, #2c2b31);
++  --cr-card-border-radius: 12px;
++  --cr-card-shadow: 0 0 0 1px var(--cr-separator-color),
++      0 2px 5px rgb(0 0 0 / 3%);
++  --cr-separator-color: light-dark(rgb(31 26 48 / 10%), rgb(255 255 255 / 13%));
++  --cr-separator-line: 1px solid var(--cr-separator-color);
++  --cr-toolbar-header-font-weight: 600;
++  --cr-toolbar-field-width: min(680px, 100vw - 32px);
++  --sidebar-width: 224px;
+   color: var(--cr-primary-text-color);
+   display: flex;
+   flex-direction: column;
+@@ -22,6 +31,7 @@
+ #viewManager {
+   flex: 1 1 var(--cr-toolbar-field-width);
+   height: 100%;
++  min-width: 0;
+   position: relative;
+ }
+ 
+diff --git a/chrome/browser/resources/extensions/shared_style.css b/chrome/browser/resources/extensions/shared_style.css
+index d1ec505830bfe8e572f7bc6e15f0267eb095857e..1e746a42ae7b151247470f0b271fa51fcbef982d 100644
+--- a/chrome/browser/resources/extensions/shared_style.css
++++ b/chrome/browser/resources/extensions/shared_style.css
+@@ -63,20 +63,20 @@ a[href] {
+ 
+ .page-content {
+   background-color: var(--cr-card-background-color);
++  border-radius: var(--cr-card-border-radius);
+   box-shadow: var(--cr-card-shadow);
+   box-sizing: border-box;
+-  margin: auto;
+-  min-height: 100%;
+-  padding-bottom: 64px;
++  margin: 20px auto;
++  padding-bottom: 24px;
+   width: var(--cr-toolbar-field-width);
+ }
+ 
+ .page-header {
+   align-items: center;
++  border-bottom: var(--cr-separator-line);
+   display: flex;
+   height: 40px;
+-  margin-bottom: 12px;
+-  padding: 8px 12px 0;
++  padding: 8px 12px;
+ }
+ 
+ .link-icon-button {
+diff --git a/chrome/browser/resources/extensions/shared_vars.css b/chrome/browser/resources/extensions/shared_vars.css
+index 2c4ab4018cf8c935f627b5caeccad3b623ee4f2c..086eefc590d8603fdab80f90c91f29fe96f68ea3 100644
+--- a/chrome/browser/resources/extensions/shared_vars.css
++++ b/chrome/browser/resources/extensions/shared_vars.css
+@@ -15,7 +15,7 @@ html {
+   --warning-color: rgb(242, 153, 0);
+   /* Warning text color with sufficient contrast against white background */
+   --warning-text-color: #B16300;
+-  --extensions-card-height: 160px;
++  --extensions-card-height: 112px;
+   --separator-gap: 9px;
+   --sidebar-width: 256px;
+   --cr-toolbar-field-width: 680px;
+diff --git a/chrome/browser/resources/extensions/sidebar.css b/chrome/browser/resources/extensions/sidebar.css
+index d530c66738742da906c5ede509332659ad29134b..e6f0f49785e86ee7d5dd7a0704de5c9d39ca538c 100644
+--- a/chrome/browser/resources/extensions/sidebar.css
++++ b/chrome/browser/resources/extensions/sidebar.css
+@@ -31,12 +31,27 @@
+ }
+ 
+ #sectionMenu {
+-  padding-top: 8px;
++  padding-top: 16px;
++}
++
++:host .cr-nav-menu-item {
++  --cr-nav-menu-item-background-color-hover:
++      light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 8%));
++  --cr-nav-menu-item-background-color-selected:
++      light-dark(#e7e7fb, #3e3c57);
++  --cr-nav-menu-item-color-selected: light-dark(#343371, #eef);
++  --cr-nav-menu-item-icon-color-selected: var(--cr-nav-menu-item-color-selected);
++  border-radius: 9px;
++  font-size: 13px;
++  margin: 2px 10px;
++  min-height: 36px;
++  padding-inline: 13px;
++  transition: background-color 90ms;
+ }
+ 
+ .separator {
+   border-top: var(--cr-separator-line);
+-  margin: 8px 0;
++  margin: 12px 18px;
+ }
+ 
+ #moreExtensions {
+diff --git a/chrome/browser/resources/extensions/toolbar.css b/chrome/browser/resources/extensions/toolbar.css
+index 881317e1cfe24b05aedba9fc3f4d54d33a35276f..912bda6c4e64c19911a6f9dc0c8b223db7a8e5a8 100644
+--- a/chrome/browser/resources/extensions/toolbar.css
++++ b/chrome/browser/resources/extensions/toolbar.css
+@@ -13,10 +13,16 @@
+   --border-bottom-height: 1px;
+   --button-row-height: calc(2 * var(--padding-top-bottom) +
+       var(--cr-button-height));
+-  --drawer-transition: 0.3s cubic-bezier(.25, .1, .25, 1);
++  --drawer-transition: 195ms cubic-bezier(.22, .72, .28, 1);
+   --padding-top-bottom: 10px;
+ }
+ 
++@media (prefers-reduced-motion: reduce) {
++  :host {
++    --drawer-transition: 0s;
++  }
++}
++
+ cr-tooltip-icon {
+   margin-inline-end: 20px;
+ }
+@@ -26,8 +32,7 @@ cr-tooltip-icon {
+ }
+ 
+ #devDrawer {
+-  background: #fff;
+-  border-bottom: 1px solid var(--google-grey-300);
++  border-bottom: var(--cr-separator-line);
+   height: 0;
+   overflow-x: hidden;
+   overflow-y: auto;
+@@ -35,21 +40,16 @@ cr-tooltip-icon {
+   transition: height var(--drawer-transition);
+ }
+ 
+-@media (prefers-color-scheme: dark) {
+-  #devDrawer {
+-    background: none;
+-    border-bottom-color: var(--cr-separator-color);
+-  }
+-}
+-
+ #devDrawer[expanded] {
+   height: calc(var(--button-row-height) + var(--border-bottom-height));
+ }
+ 
+ #buttonStrip {
+-  margin-inline-end: auto;
+-  margin-inline-start: 24px;
+-  padding: var(--padding-top-bottom) 0;
++  box-sizing: border-box;
++  display: flex;
++  gap: 10px;
++  overflow-x: auto;
++  padding: var(--padding-top-bottom) 18px;
+   position: absolute;
+   top: calc(var(--button-row-height) * -1);
+   transition: top var(--drawer-transition);
+@@ -59,7 +59,7 @@ cr-tooltip-icon {
+ }
+ 
+ #buttonStrip cr-button {
+-  margin-inline-end: 16px;
++  flex: none;
+ }
+ 
+ .more-actions {
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
+index 6d225b1a06ca5d8abcb0ba3d83d9a8386475568d..e8f927457dd3c0a8925d9a9b012da9d7aabbce80 100644
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
+@@ -52,8 +52,7 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/models/image_model_utils.h"
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+-#include "ui/views/controls/menu/menu_item_view.h"
+-#include "ui/views/controls/menu/menu_model_adapter.h"
++#include "ui/display/screen.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/webui/tracked_element/tracked_element_web_ui.h"
+ 
+@@ -82,15 +81,20 @@ class WebUIToolbarExtensionsContainer::ContextMenu {
+ 
+   // This is in two steps so that `context_menu_` in the container gets
+   // updated.
+-  void Show(views::Widget* main_widget, ui::mojom::MenuSourceType source) {
+-    int run_types =
+-        views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU;
+-
+-    std::unique_ptr<views::MenuItemView> menu = menu_adapter_->CreateMenu();
+-    menu_runner_ =
+-        std::make_unique<views::MenuRunner>(std::move(menu), run_types);
+-
++  void Show(views::Widget* main_widget,
++            ui::mojom::MenuSourceType source,
++            views::Widget* source_window) {
+     extensions_container_->OnContextMenuShownFromToolbar(action_id_);
++    if (source_window) {
++      const auto bounds = source_window->GetClientAreaBoundsInScreen();
++      const auto cursor = display::Screen::Get()->GetCursorScreenPoint();
++      const auto anchor =
++          bounds.Contains(cursor) ? cursor : bounds.CenterPoint();
++      menu_runner_->RunMenuAt(source_window, nullptr,
++                              gfx::Rect(anchor, gfx::Size(1, 1)),
++                              views::MenuAnchorPosition::kTopLeft, source);
++      return;
++    }
+ 
+     // An unpinned action has no toolbar button (e.g. when triggered via its
+     // keyboard shortcut), so fall back to the extensions menu button.
+@@ -108,14 +112,16 @@ class WebUIToolbarExtensionsContainer::ContextMenu {
+               ui::MenuModel* model,
+               WebUIToolbarExtensionsContainer& extensions_container)
+       : action_id_(action_id), extensions_container_(extensions_container) {
+-    menu_adapter_ = std::make_unique<views::MenuModelAdapter>(
+-        model, base::BindRepeating(&ContextMenu::OnMenuClosed,
+-                                   weak_ptr_factory_.GetWeakPtr()));
++    // Let MenuRunner select the native platform runner. Passing a
++    // preconstructed MenuItemView would force a Views menu on macOS.
++    menu_runner_ = std::make_unique<views::MenuRunner>(
++        model, views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU,
++        base::BindRepeating(&ContextMenu::OnMenuClosed,
++                            weak_ptr_factory_.GetWeakPtr()));
+   }
+ 
+   void OnMenuClosed() {
+     menu_runner_.reset();
+-    menu_adapter_.reset();
+ 
+     // This will delete us.
+     extensions_container_->OnContextMenuClosedFromToolbar();
+@@ -123,7 +129,6 @@ class WebUIToolbarExtensionsContainer::ContextMenu {
+ 
+   std::string action_id_;
+   const raw_ref<WebUIToolbarExtensionsContainer> extensions_container_;
+-  std::unique_ptr<views::MenuModelAdapter> menu_adapter_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+ 
+   base::WeakPtrFactory<ContextMenu> weak_ptr_factory_{this};
+@@ -572,6 +577,18 @@ WebUIToolbarExtensionsContainer::GetExtensionsButtonAnchor() {
+ 
+ views::BubbleBorder::Arrow WebUIToolbarExtensionsContainer::GetPopupArrow()
+     const {
++  // Sidebar tiles sit against the left edge. Keep the popup inside its
++  // originating window, including when two browser windows are tiled.
++  auto* anchor =
++      popped_out_action_ ? GetExtensionAnchor(*popped_out_action_) : nullptr;
++  if (!anchor) {
++    anchor = GetExtensionsMenuButtonAnchor();
++  }
++  if (anchor && GetWidget() &&
++      anchor->GetScreenBounds().CenterPoint().x() <
++          GetWidget()->GetWindowBoundsInScreen().CenterPoint().x()) {
++    return views::BubbleBorder::TOP_LEFT;
++  }
+   return views::BubbleBorder::TOP_RIGHT;
+ }
+ 
+@@ -648,6 +665,11 @@ void WebUIToolbarExtensionsContainer::OnActionUpdated(
+ 
+ void WebUIToolbarExtensionsContainer::OnPinnedActionsChanged() {
+   NotifyOfAllActions();
++  // Menu pins and toolbar reorders share the same preference. Schedule its
++  // write immediately, even if this is the last action before a restart.
++  if (!browser_->GetProfile()->IsOffTheRecord()) {
++    browser_->GetProfile()->GetPrefs()->CommitPendingWrite();
++  }
+ }
+ 
+ void WebUIToolbarExtensionsContainer::OnActiveWebContentsChanged(
+@@ -882,10 +904,11 @@ void WebUIToolbarExtensionsContainer::ShowContextMenu(
+ 
+ void WebUIToolbarExtensionsContainer::ShowContextMenuForAction(
+     ui::mojom::MenuSourceType source,
+-    const std::string& action_id) {
++    const std::string& action_id,
++    views::Widget* source_window) {
+   context_menu_ = ContextMenu::MaybeCreate(*this, action_id);
+   if (context_menu_) {
+-    context_menu_->Show(GetWidget(), source);
++    context_menu_->Show(GetWidget(), source, source_window);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
+index 5e74574215bd0206856cd99ab9a83ef8ad198acd..00606207919743c3cdc66d13905bbf6cd27d6917 100644
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
+@@ -170,6 +170,10 @@ class WebUIToolbarExtensionsContainer
+       extensions_bar::mojom::ExtensionActionIdPtr id) override;
+   void ShowContextMenu(ui::mojom::MenuSourceType source,
+                        extensions_bar::mojom::ExtensionActionIdPtr id) override;
++  // An action in a separate window has no corresponding toolbar anchor.
++  void ShowContextMenuForAction(ui::mojom::MenuSourceType source,
++                                const std::string& action_id,
++                                views::Widget* source_window = nullptr);
+   void ToggleExtensionsMenuFromWebUI() override;
+ 
+   // views::WidgetObserver:
+@@ -231,11 +235,6 @@ class WebUIToolbarExtensionsContainer
+   void CreateActions();
+   void CreateActionForId(const ToolbarActionsModel::ActionId& action_id);
+ 
+-  // Shows the context menu for the extension action with `action_id`, if it
+-  // has one.
+-  void ShowContextMenuForAction(ui::mojom::MenuSourceType source,
+-                                const std::string& action_id);
+-
+   void OnContextMenuShownFromToolbar(const std::string& action_id);
+   void OnContextMenuClosedFromToolbar();
+ 
+diff --git a/chrome/browser/ui/webui_browser/extension_actions.cc b/chrome/browser/ui/webui_browser/extension_actions.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..00f5ea56158e6e2233f3b5b633be3c03e920f617
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/extension_actions.cc
+@@ -0,0 +1,311 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui_browser/extension_actions.h"
++
++#include <algorithm>
++#include <utility>
++#include <vector>
++
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
++#include "chrome/browser/ui/singleton_tabs.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "chrome/common/webui_url_constants.h"
++#include "components/sessions/content/session_tab_helper.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_action.h"
++#include "extensions/browser/extension_action_icon_factory.h"
++#include "extensions/browser/extension_action_manager.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_util.h"
++#include "extensions/browser/ui_util.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_urls.h"
++#include "extensions/common/manifest_handlers/options_page_info.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/base/webui/web_ui_util.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/image/image_skia_rep.h"
++
++namespace {
++
++using Operation = webui_browser::mojom::ExtensionOperation;
++using Tool = webui_browser::mojom::ExtensionTool;
++
++// WebUIBrowserWindow installs this implementation at window creation.
++WebUIToolbarExtensionsContainer* Container(BrowserWindowInterface& browser) {
++  if (!WebUIBrowserWindow::FromBrowser(&browser)) {
++    return nullptr;
++  }
++  return static_cast<WebUIToolbarExtensionsContainer*>(
++      ExtensionsContainer::From(browser));
++}
++
++std::optional<tabs_api::NodeId> ActiveTabId(BrowserWindowInterface& browser) {
++  if (auto* tab = browser.GetTabStripModel()->GetActiveTab()) {
++    return tabs_api::NodeId::FromTabHandle(tab->GetHandle());
++  }
++  return std::nullopt;
++}
++
++bool CanShow(Profile* profile, const extensions::Extension& extension) {
++  return extension.is_extension() &&
++         extensions::ui_util::ShouldDisplayInExtensionSettings(extension) &&
++         (!profile->IsOffTheRecord() ||
++          extensions::util::IsIncognitoEnabled(&extension, profile));
++}
++
++bool CanPin(BrowserWindowInterface& browser,
++            ToolbarActionsModel& toolbar,
++            const std::string& id) {
++  return !browser.GetProfile()->IsOffTheRecord() &&
++         ToolbarActionsModel::CanShowActionsInToolbar(browser) &&
++         !toolbar.IsActionForcePinned(id);
++}
++
++webui_browser::mojom::ExtensionToolPtr Describe(
++    const extensions::Extension& extension) {
++  auto item = Tool::New();
++  item->id = extension.id();
++  item->name = extension.name();
++  item->version = extension.VersionString();
++  return item;
++}
++
++}  // namespace
++
++// static
++WebUIExtensionActions::Snapshot WebUIExtensionActions::SnapshotForSettings(
++    BrowserWindowInterface& browser) {
++  Snapshot snapshot = SnapshotForMenu(browser);
++  // Disabled extensions belong only in settings, never in a private window.
++  auto* profile = browser.GetProfile();
++  if (!profile->IsOffTheRecord()) {
++    auto* registry = extensions::ExtensionRegistry::Get(profile);
++    for (const auto& extension : registry->disabled_extensions()) {
++      if (CanShow(profile, *extension)) {
++        snapshot.actions.push_back(Describe(*extension));
++      }
++    }
++  }
++  return snapshot;
++}
++
++// static
++WebUIExtensionActions::Snapshot WebUIExtensionActions::SnapshotForMenu(
++    BrowserWindowInterface& browser) {
++  Snapshot result;
++  auto* container = Container(browser);
++  auto* profile = browser.GetProfile();
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  auto* contents = browser.GetTabStripModel()->GetActiveWebContents();
++  if (!container || !toolbar || !contents || !toolbar->actions_initialized()) {
++    return result;
++  }
++  result.tab_id = ActiveTabId(browser);
++  auto* registry = extensions::ExtensionRegistry::Get(profile);
++  auto* manager = extensions::ExtensionActionManager::Get(profile);
++  const int tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
++  for (const auto& id : container->GetOrderedActionIds()) {
++    if (!toolbar->HasAction(id)) {
++      continue;
++    }
++    const auto* extension = registry->enabled_extensions().GetByID(id);
++    if (!extension || !CanShow(profile, *extension)) {
++      continue;
++    }
++    auto* model = container->GetActionForId(id);
++    auto* action = manager->GetExtensionAction(*extension);
++    if (!model || !action) {
++      continue;
++    }
++    auto item = Describe(*extension);
++    item->title = base::UTF16ToUTF8(model->GetActionTitle(contents));
++    item->tooltip = base::UTF16ToUTF8(model->GetTooltip(contents));
++    item->enabled = true;
++    item->can_run = model->IsEnabled(contents);
++    item->pinned = toolbar->IsActionPinned(id);
++    item->can_pin = CanPin(browser, *toolbar, id);
++    item->has_options = extensions::OptionsPageInfo::HasOptionsPage(extension);
++    item->has_popup = action->HasPopup(tab_id);
++    item->badge = action->GetDisplayBadgeText(tab_id);
++    if (!item->badge.empty()) {
++      // The site popover has extra width. Keep Chromium's icon factory and
++      // color defaults but place the badge outside most of the artwork.
++      extensions::ExtensionActionIconFactory icons(extension, action, nullptr);
++      auto icon = icons.GetIcon(tab_id);
++      if (!icon.IsEmpty()) {
++        const auto& bitmap =
++            icon.ToImageSkia()->GetRepresentation(2.0f).GetBitmap();
++        if (!bitmap.drawsNothing()) {
++          item->tile_icon = webui::GetBitmapDataUrl(bitmap);
++        }
++      }
++      SkColor background = action->GetBadgeBackgroundColor(tab_id);
++      background = SkColorGetA(background) == SK_AlphaTRANSPARENT
++                       ? contents->GetColorProvider().GetColor(
++                             kColorExtensionIconBadgeBackgroundDefault)
++                       : SkColorSetA(background, SK_AlphaOPAQUE);
++      SkColor text = action->GetBadgeTextColor(tab_id);
++      if (SkColorGetA(text) == SK_AlphaTRANSPARENT) {
++        text = color_utils::GetColorWithMaxContrast(background);
++      }
++      item->badge_color = color_utils::SkColorToRgbaString(background);
++      item->badge_text_color = color_utils::SkColorToRgbaString(text);
++    }
++
++    // Use Chromium's per-tab icon source, which paints badges and site state.
++    const auto image = model->GetIcon(contents, gfx::Size(20, 20))
++                           .Rasterize(&contents->GetColorProvider());
++    if (!image.isNull()) {
++      const auto& bitmap = image.GetRepresentation(2.0f).GetBitmap();
++      if (!bitmap.drawsNothing()) {
++        item->icon = webui::GetBitmapDataUrl(bitmap);
++      }
++    }
++    result.actions.push_back(std::move(item));
++  }
++  return result;
++}
++
++// static
++bool WebUIExtensionActions::MovePinned(BrowserWindowInterface& browser,
++                                       const std::string& id,
++                                       const std::string& target) {
++  auto* profile = browser.GetProfile();
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  if (!toolbar || !toolbar->actions_initialized()) {
++    return false;
++  }
++  const auto& enabled =
++      extensions::ExtensionRegistry::Get(profile)->enabled_extensions();
++  for (const auto* key : {&id, &target}) {
++    const auto* extension = enabled.GetByID(*key);
++    if (!extension || !CanShow(profile, *extension) ||
++        !toolbar->IsActionPinned(*key) || !CanPin(browser, *toolbar, *key)) {
++      return false;
++    }
++  }
++
++  // Resolve both stable IDs against the current list. An extension may have
++  // been removed, disabled or force-pinned between drag start and drop.
++  const auto& pinned = toolbar->pinned_action_ids();
++  auto destination = std::ranges::find(pinned, target);
++  if (destination == pinned.end()) {
++    return false;
++  }
++  toolbar->MovePinnedAction(id, destination - pinned.begin());
++  return true;
++}
++
++// static
++bool WebUIExtensionActions::Perform(
++    BrowserWindowInterface& browser,
++    Operation operation,
++    const std::string& id,
++    const std::optional<tabs_api::NodeId>& tab_id) {
++  if (operation == Operation::kManage) {
++    chrome::ShowExtensions(&browser);
++    return true;
++  }
++  if (operation == Operation::kShortcuts) {
++    ShowSingletonTab(&browser,
++                     GURL(chrome::kChromeUIExtensionsURL).Resolve("shortcuts"));
++    return true;
++  }
++  if (operation == Operation::kStore) {
++    ShowSingletonTab(&browser, extension_urls::GetNewWebstoreLaunchURL());
++    return true;
++  }
++
++  auto* profile = browser.GetProfile();
++  auto* registry = extensions::ExtensionRegistry::Get(profile);
++  const auto* extension = registry->enabled_extensions().GetByID(id);
++  if (operation == Operation::kDetails) {
++    if (!extension && !profile->IsOffTheRecord()) {
++      extension = registry->disabled_extensions().GetByID(id);
++    }
++    if (!extension || !CanShow(profile, *extension)) {
++      return false;
++    }
++    chrome::ShowExtensions(&browser, id);
++    return true;
++  }
++
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  if (!extension || !CanShow(profile, *extension) || !toolbar ||
++      !toolbar->HasAction(id)) {
++    return false;
++  }
++  if (operation == Operation::kOptions) {
++    return extensions::OptionsPageInfo::HasOptionsPage(extension) &&
++           extensions::ExtensionTabUtil::OpenOptionsPage(extension, &browser);
++  }
++  if (operation == Operation::kPin || operation == Operation::kUnpin) {
++    if (!CanPin(browser, *toolbar, id)) {
++      return false;
++    }
++    const bool pin = operation == Operation::kPin;
++    if (toolbar->IsActionPinned(id) != pin) {
++      toolbar->SetActionVisibility(id, pin);
++    }
++    return true;
++  }
++
++  // A menu can outlive the tab it was opened on. Never transfer that click
++  // (and its activeTab grant) to a different document's tab.
++  auto* container = Container(browser);
++  auto* model = container ? container->GetActionForId(id) : nullptr;
++  auto* contents = browser.GetTabStripModel()->GetActiveWebContents();
++  if (!model || !contents || !tab_id || tab_id != ActiveTabId(browser)) {
++    return false;
++  }
++  if (operation == Operation::kContextMenu) {
++    auto* window = WebUIBrowserWindow::FromBrowser(&browser);
++    container->ShowContextMenuForAction(ui::mojom::MenuSourceType::kMouse, id,
++                                        window->GetActiveSettingsWidget());
++    return true;
++  }
++  const bool cycling = operation == Operation::kCycle;
++  if ((!cycling && operation != Operation::kRun) ||
++      (cycling && !toolbar->IsActionPinned(id)) ||
++      !model->IsEnabled(contents)) {
++    return false;
++  }
++  if (model->IsShowingPopup()) {
++    // A new shortcut sequence starts at the first action even if it already
++    // owns the popup. An explicit click still toggles the popup.
++    if (!cycling) {
++      model->HidePopup();
++    }
++    return true;
++  }
++  if (cycling) {
++    // An action without its own popup must also dismiss the previous one.
++    auto* action =
++        extensions::ExtensionActionManager::Get(profile)->GetExtensionAction(
++            *extension);
++    if (action && !action->HasPopup(
++                      sessions::SessionTabHelper::IdForTab(contents).id())) {
++      container->HideActivePopup();
++    }
++  }
++  model->ExecuteUserAction(
++      ToolbarActionViewModel::InvocationSource::kToolbarButton);
++  return true;
++}
+diff --git a/chrome/browser/ui/webui_browser/extension_actions.h b/chrome/browser/ui/webui_browser/extension_actions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..42b86291423eadfa0d4f4bebc7409247557a6f96
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/extension_actions.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_EXTENSION_ACTIONS_H_
++#define CHROME_BROWSER_UI_WEBUI_BROWSER_EXTENSION_ACTIONS_H_
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "chrome/browser/ui/webui_browser/browser.mojom.h"
++#include "components/browser_apis/tab_strip/types/node_id.h"
++
++class BrowserWindowInterface;
++
++// Both the WebUI and AppKit menus use Chromium's tab-scoped action models.
++class WebUIExtensionActions final {
++ public:
++  WebUIExtensionActions() = delete;
++
++  // AppKit menus and the site popover must invoke the same action for the
++  // same tab. Keep identifiers, never pointers into a mutable action model.
++  struct Snapshot {
++    std::optional<tabs_api::NodeId> tab_id;
++    std::vector<webui_browser::mojom::ExtensionToolPtr> actions;
++  };
++  static Snapshot SnapshotForMenu(BrowserWindowInterface& browser);
++  static bool Perform(BrowserWindowInterface& browser,
++                      webui_browser::mojom::ExtensionOperation operation,
++                      const std::string& id = {},
++                      const std::optional<tabs_api::NodeId>& tab_id = {});
++
++  static Snapshot SnapshotForSettings(BrowserWindowInterface& browser);
++  static bool MovePinned(BrowserWindowInterface& browser,
++                         const std::string& id,
++                         const std::string& target);
++};
++
++#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_EXTENSION_ACTIONS_H_
