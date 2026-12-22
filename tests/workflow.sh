@@ -1,0 +1,240 @@
+#!/bin/sh
+# Exercise the recipes against real shallow clones, without downloading Chromium.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_ALLOW_PROTOCOL=file
+unset AFTERGLOW_JOBS
+git config --global advice.detachedHead false
+git config --global user.name Test
+git config --global user.email test@example.invalid
+git config --global "url.file://$tmp/upstream.insteadOf" https://chromium.googlesource.com/chromium/src.git
+git init -q "$tmp/upstream"
+(
+    cd "$tmp/upstream"
+    echo original > file.cc
+    echo unused > old.cc
+    echo /out/ > .gitignore
+    git add .
+    git commit -qm first
+    git tag 1.0.0.0
+    echo upstream > added.cc
+    git add added.cc
+    git commit -qm second
+    git tag 1.0.0.1
+    echo conflict > file.cc
+    git commit -qam third
+    git tag 1.0.0.2
+)
+
+mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
+cp -R justfile scripts args.gn "$tmp/app/"
+cd "$tmp/app"
+export PATH="$PWD/depot_tools:$PATH"
+echo 1.0.0.0 > chromium_version.txt
+cat > depot_tools/gclient <<'SH'
+#!/bin/sh
+case "$1" in
+    config) touch .gclient ;;
+    sync) test -f .gclient && test "$2" = --no-history ;;
+    *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' > depot_tools/xcodebuild
+cat > depot_tools/vp <<'SH'
+#!/bin/sh
+set -eu
+case "$*" in
+    "install --frozen-lockfile") touch installed ;;
+    "run build")
+        test -f installed
+        mkdir -p dist
+        echo interface > dist/afterglow.js
+        echo navigation > dist/sidebar.js
+        echo styles > dist/afterglow.css
+        echo icon > dist/app.icns
+        ;;
+    "run test"|"check") test -f dist/afterglow.js ;;
+    *) exit 1 ;;
+esac
+SH
+cat > depot_tools/gn <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = gen
+cmp "$2/args.gn" ../../args.gn
+test -f out/AfterglowUI/app.icns
+grep -q sidebar.js out/AfterglowUI/resources.json
+touch "$2/build.ninja"
+SH
+cat > depot_tools/autoninja <<'SH'
+#!/bin/sh
+case "$*" in
+    "-C out/Local chrome"|"-C out/Local -j 10 chrome") ;;
+    "-C out/Local chrome/browser/ui/webui_browser:afterglow_unit_tests chrome/browser/ui/webui_browser:afterglow_browser_tests")
+        for name in afterglow_unit_tests afterglow_browser_tests; do
+            cat > "out/Local/$name" <<'TEST'
+#!/bin/sh
+set -eu
+test "$2" = --test-launcher-jobs=1
+test "$3" = --test-launcher-retry-limit=0
+test "$4" = --headless
+case "$1" in
+    --gtest_filter=*BubbleAnchorUtil*TabsStripServiceMojoTraitsTest.*) test "$#" = 4 ;;
+    --gtest_filter=WebUIBrowserTest.*WebUIBrowserSurfaceEmbedPixelTest.*WorkspaceMigrationBrowserTest.*AfterglowMenusTest.*)
+        test "$5" = --no-proxy-server
+        test "$6" = '--screen-info={3024x1964 devicePixelRatio=2}'
+        test "$7" = --disable-notifications
+        test "$8" = --mute-audio ;;
+    *) exit 1 ;;
+esac
+touch "$0.ran"
+TEST
+            chmod +x "out/Local/$name"
+        done
+        exit 0 ;;
+    "-C out/Interface chrome/browser/resources/webui_browser:resources")
+        test -f out/Interface/build.ninja
+        exit "$?" ;;
+    *) exit 1 ;;
+esac
+test -f out/Local/build.ninja && touch out/Local/Afterglow.app
+SH
+chmod +x depot_tools/*
+
+just setup
+just ui
+just build | grep -q '/Afterglow.app$'
+src=chromium/src
+test -f "$src/out/Local/Afterglow.app"
+AFTERGLOW_JOBS=10 just build
+just native
+test -f "$src/out/Local/afterglow_unit_tests.ran"
+test -f "$src/out/Local/afterglow_browser_tests.ran"
+mkdir -p "$src/chrome/app" "$src/chrome/browser/ui/webui_browser"
+echo branded > "$src/chrome/app/brand.cc"
+echo extra > "$src/chrome/BUILD.gn.extra"
+echo native > "$src/chrome/browser/ui/webui_browser/handler.cc"
+echo other > "$src/chrome/browser/ui/webui_browser/webui_browser.cc.extra"
+echo quoted > "$src/chrome/browser/ui/webui_browser/quoted\".cc"
+# Exercise the specific paths that must win over chrome/app and webui_browser.
+cat > "$tmp/features" <<'FEATURES'
+009-strings chrome/app/chromium_strings.grd
+015-settings chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+040-macos chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
+040-macos components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
+040-macos components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
+040-macos components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+040-macos components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+040-macos chrome/browser/ui/webui_browser/workspace_material_mac.h
+040-macos chrome/browser/ui/webui_browser/workspace_material_mac.mm
+051-workspace-database chrome/browser/ui/webui_browser/workspace_database.cc
+052-workspace-service chrome/browser/ui/webui_browser/workspace_service.cc
+052-workspace-service chrome/browser/ui/webui_browser/workspace_handler.cc
+053-window chrome/browser/ui/webui_browser/webui_browser_window.cc
+054-preferences chrome/browser/prefs/browser_prefs.cc
+054-preferences chrome/browser/ui/webui_browser/workspace_preferences.cc
+055-extensions chrome/browser/resources/extensions/manager.css
+055-extensions chrome/browser/ui/webui_browser/extension_actions.cc
+056-workspace-tests chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h
+056-workspace-tests chrome/browser/ui/webui_browser/afterglow_browser_tests_main.cc
+056-workspace-tests chrome/browser/ui/webui_browser/workspace_database_unittest.cc
+056-workspace-tests content/public/test/browser_test_base.cc
+056-workspace-tests ui/views/test/views_test_helper_mac.mm
+057-menus chrome/browser/ui/webui_browser/context_actions_mac.mm
+057-menus chrome/browser/ui/webui_browser/workspace_menus_mac.mm
+058-restoration chrome/browser/ui/webui_browser/workspace_restore.cc
+058-restoration chrome/browser/ui/webui_browser/workspace_session.h
+059-bindings chrome/browser/ui/webui_browser/browser.mojom
+060-browser chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
+063-downloads chrome/browser/resources/downloads/manager.css
+065-bubbles chrome/browser/ui/views/bubble_anchor_util_views.cc
+065-bubbles chrome/browser/ui/views/passwords/password_bubble_view_base.cc
+070-focus content/browser/renderer_host/render_frame_host_impl.cc
+070-focus content/browser/web_contents/web_contents_impl.cc
+FEATURES
+while read -r feature file; do
+    mkdir -p "$src/${file%/*}"
+    echo "$feature" > "$src/$file"
+done < "$tmp/features"
+echo staged > "$src/file.cc"
+git -C "$src" add file.cc
+echo custom > "$src/file.cc"
+rm "$src/old.cc"
+printf '\000\377' > "$src/new asset"
+just save
+git -C "$src" show :file.cc | grep -qx staged
+test -s patches/010-branding.patch
+test -s patches/060-browser.patch
+test -s patches/900-local.patch
+grep -q 'BUILD.gn.extra' patches/900-local.patch
+grep -q 'webui_browser.cc.extra' patches/060-browser.patch
+grep -q 'quoted' patches/060-browser.patch
+while read -r feature file; do
+    grep -Fqx "diff --git a/$file b/$file" "patches/$feature.patch"
+done < "$tmp/features"
+test ! -e patches/050-navigation.patch
+cp -R patches "$tmp/saved"
+just save
+diff -r patches "$tmp/saved"
+# Removing the last file in a group removes just that patch.
+rm "$src/chrome/app/brand.cc"
+just save
+test ! -e patches/010-branding.patch
+cmp patches/060-browser.patch "$tmp/saved/060-browser.patch"
+echo branded > "$src/chrome/app/brand.cc"
+just save
+diff -r patches "$tmp/saved"
+
+# Restore into a fresh clone, then repeat setup without applying the patch twice.
+mv chromium "$tmp/original"
+just setup
+git -C "$src" stash push --include-untracked -m keep
+previous=$(git -C "$src" rev-parse refs/stash)
+just setup
+just setup
+cmp "$src/new asset" "$tmp/original/src/new asset"
+test ! -e "$src/old.cc"
+grep -qx custom "$src/file.cc"
+grep -qx branded "$src/chrome/app/brand.cc"
+grep -qx native "$src/chrome/browser/ui/webui_browser/handler.cc"
+while read -r feature file; do
+    grep -Fqx "$feature" "$src/$file"
+done < "$tmp/features"
+
+echo unsaved >> "$src/file.cc"
+if just upgrade 1.0.0.1 > "$tmp/unsaved.log" 2>&1; then exit 1; fi
+grep -q 'Unsaved Chromium changes' "$tmp/unsaved.log"
+grep -qx unsaved "$src/file.cc"
+diff -r patches "$tmp/saved"
+echo custom > "$src/file.cc"
+just upgrade 1.0.0.1
+test "$(git -C "$src" rev-parse refs/stash)" = "$previous"
+grep -qx 1.0.0.1 chromium_version.txt
+grep -qx upstream "$src/added.cc"
+grep -qx custom "$src/file.cc"
+cmp "$src/new asset" "$tmp/original/src/new asset"
+test ! -e "$src/old.cc"
+
+cp -R patches "$tmp/upgraded-patches"
+if just upgrade 1.0.0.2 > "$tmp/conflict.log" 2>&1; then exit 1; fi
+grep -q 'Patch conflict' "$tmp/conflict.log"
+git -C "$src" describe --tags --exact-match | grep -qx 1.0.0.1
+grep -qx 1.0.0.1 chromium_version.txt
+grep -qx custom "$src/file.cc"
+diff -r patches "$tmp/upgraded-patches"
+# Preserve the distinct staged copy when upgrading a partially staged file.
+mv chromium "$tmp/upgraded"
+mv "$tmp/original" chromium
+echo 1.0.0.0 > chromium_version.txt
+mv patches "$tmp/current-series"
+mkdir patches
+cat "$tmp/saved/"*.patch > patches/afterglow.patch
+just save
+test ! -e patches/afterglow.patch
+diff -r patches "$tmp/saved"
+just upgrade 1.0.0.1
+git -C "$src" show 'refs/stash^2:file.cc' | grep -qx staged
+grep -qx custom "$src/file.cc"
+echo 'Workflow passed.'

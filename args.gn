@@ -1,0 +1,14 @@
+target_cpu = "arm64"
+is_debug = false
+is_component_build = true
+generate_about_credits = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+# H.264 and AAC playback, including the FFmpeg software decoders.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+
+# Enable Widevine component registration. The CDM is not bundled.
+enable_widevine = true

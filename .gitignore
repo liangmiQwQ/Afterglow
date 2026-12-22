@@ -1,0 +1,11 @@
+/chromium/
+/depot_tools/
+/release/
+
+.DS_Store
+__pycache__/
+.ruff_cache/
+
+/ui/node_modules/
+/ui/dist/
+/ui/.vite/
