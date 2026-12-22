@@ -1,0 +1,1176 @@
+diff --git a/chrome/browser/ui/webui_browser/workspace_database.cc b/chrome/browser/ui/webui_browser/workspace_database.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..87ae835ecd6f515dc6dd1ee18520171c4f43386f
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_database.cc
+@@ -0,0 +1,1087 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui_browser/workspace_database.h"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++#include <set>
++#include <utility>
++
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_util.h"
++#include "base/uuid.h"
++#include "base/values.h"
++#include "sql/statement.h"
++#include "sql/transaction.h"
++#include "url/gurl.h"
++
++namespace afterglow {
++namespace {
++namespace api = webui_browser::mojom;
++using Status = api::WorkspaceStatus;
++constexpr int kVersion = 3;
++constexpr char kImported[] = "legacy_import_complete";
++constexpr char kRetired[] = "legacy_removed";
++constexpr char kResumeTabOptIn[] = "resume_tab_opt_in";
++
++api::WorkspaceLoadPtr Error(Status status) {
++  auto result = api::WorkspaceLoad::New();
++  result->status = status;
++  return result;
++}
++
++bool ValidWindow(const std::string& id) {
++  return id.empty() || base::Uuid::ParseLowercase(id).is_valid();
++}
++
++bool ValidId(const std::string& id) {
++  return !id.empty() && id.size() <= 128 && std::ranges::all_of(id, [](char c) {
++    return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' || c == '.';
++  });
++}
++
++bool OptionalId(const std::string& id) {
++  return id.empty() || ValidId(id);
++}
++
++bool SafeUrl(const std::string& text) {
++  const GURL url(text);
++  if (text.size() > 2 * 1024 * 1024 || !url.is_valid()) {
++    return false;
++  }
++  if (url.SchemeIs("view-source")) {
++    const GURL inner(url.GetContent());
++    return inner.is_valid() && inner.SchemeIsHTTPOrHTTPS() &&
++           !inner.has_username() && !inner.has_password();
++  }
++  return !url.has_username() && !url.has_password() &&
++         (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile() ||
++          url.SchemeIs("chrome") || url.SchemeIs("chrome-extension") ||
++          url.SchemeIs("about"));
++}
++
++bool SafeTitle(const std::string& text) {
++  if (text.size() > 1024 * 1024) {
++    return false;
++  }
++  if (!text.contains('@')) {
++    return true;
++  }
++  const GURL url(text);
++  return url.SchemeIs("view-source")
++             ? SafeUrl(text)
++             : !url.has_username() && !url.has_password();
++}
++
++bool Valid(const api::WorkspaceEntry& t) {
++  return ValidId(t.space) && OptionalId(t.folder) && OptionalId(t.split) &&
++         (t.section == "favorite" || t.section == "pinned" ||
++          t.section == "today") &&
++         SafeUrl(t.url) && (t.original.empty() || SafeUrl(t.original)) &&
++         SafeTitle(t.title) && SafeTitle(t.original_title) &&
++         t.name.size() <= 65536 && t.custom_icon.size() <= 65536 &&
++         std::isfinite(t.weight) && t.weight > 0 && std::isfinite(t.closed) &&
++         t.closed >= 0 && std::isfinite(t.created) && t.created >= 0 &&
++         std::isfinite(t.visited) && t.visited >= 0 && t.session_id >= 0 &&
++         t.closed_id >= 0 && OptionalId(t.previous_tab) &&
++         OptionalId(t.next_tab) &&
++         (!t.closed || (t.split.empty() && !t.session_id)) &&
++         !(t.session_id && t.closed_id);
++}
++
++bool Valid(const api::WorkspaceFolder& f) {
++  return ValidId(f.space) && OptionalId(f.parent) && f.parent != f.id &&
++         f.name.size() <= 65536 && f.icon.size() <= 65536;
++}
++
++bool Valid(const api::WorkspaceSpace& s) {
++  if (!s.design || !OptionalId(s.last)) {
++    return false;
++  }
++  const auto& d = *s.design;
++  return d.name.size() <= 65536 && d.icon.size() <= 65536 &&
++         (d.appearance == "auto" || d.appearance == "dark" ||
++          d.appearance == "light") &&
++         !d.colors.empty() && d.colors.size() <= 16 && d.intensity <= 100 &&
++         d.noise <= 100 &&
++         std::ranges::all_of(
++             d.colors, [](const auto& color) { return color.size() <= 128; }) &&
++         (d.positions.empty() || d.positions.size() == d.colors.size()) &&
++         std::ranges::all_of(d.positions, [](const auto& p) {
++           return p && std::isfinite(p->x) && std::isfinite(p->y);
++         });
++}
++
++template <typename Rows>
++bool ValidateRows(const Rows& rows, const std::vector<std::string>& removed) {
++  std::set<std::string_view> ids;
++  for (const auto& id : removed) {
++    if (!ValidId(id) || !ids.insert(id).second) {
++      return false;
++    }
++  }
++  for (const auto& row : rows) {
++    if (!row || !ValidId(row->id) || !std::isfinite(row->position) ||
++        !ids.insert(row->id).second || !Valid(*row)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool Valid(const api::WorkspaceDelta& data) {
++  if (data.layout) {
++    const auto& l = *data.layout;
++    if (!ValidId(l.current) || !std::isfinite(l.sidebar) || l.sidebar < 1 ||
++        l.sidebar > 4096 || !std::isfinite(l.expiry) || l.expiry < 0 ||
++        !std::isfinite(l.little_expiry) || l.little_expiry < 0 ||
++        !ValidId(l.fallback)) {
++      return false;
++    }
++    for (const auto& [key, mode] : l.shortcut_mode) {
++      if (key.empty() ||
++          (mode != "browser" && mode != "site" && mode != "both")) {
++        return false;
++      }
++    }
++    for (const auto& r : l.routes) {
++      if (!r || !ValidId(r->destination) ||
++          (r->operation != "Contains" && r->operation != "Starts With" &&
++           r->operation != "Ends With" && r->operation != "Is")) {
++        return false;
++      }
++    }
++  }
++  return ValidateRows(data.spaces, data.removed_spaces) &&
++         ValidateRows(data.folders, data.removed_folders) &&
++         ValidateRows(data.tabs, data.removed_tabs);
++}
++
++// Only small, window-local option lists and a Space's color stops use JSON.
++// They do not contain tab records or navigation data.
++base::ListValue Strings(const std::vector<std::string>& items) {
++  base::ListValue out;
++  for (const auto& s : items) {
++    out.Append(s);
++  }
++  return out;
++}
++
++bool ReadStrings(const base::ListValue* values,
++                 std::vector<std::string>& output) {
++  if (!values) {
++    return false;
++  }
++  for (const auto& v : *values) {
++    if (!v.is_string()) {
++      return false;
++    }
++    output.push_back(v.GetString());
++  }
++  return true;
++}
++
++std::optional<std::string> EncodeOptions(const api::WorkspaceLayout& l) {
++  base::DictValue options;
++  options.Set("pip", Strings(l.pip_exceptions));
++  options.Set("on", Strings(l.developer));
++  options.Set("off", Strings(l.developer_disabled));
++  base::DictValue keys;
++  for (const auto& [key, value] : l.shortcut_mode) {
++    keys.Set(key, value);
++  }
++  options.Set("keys", std::move(keys));
++  base::DictValue alternates;
++  for (const auto& [key, value] : l.alternate_keys) {
++    alternates.Set(key, value);
++  }
++  options.Set("alternates", std::move(alternates));
++  options.Set("restoreWindows", l.restore_windows);
++  options.Set("globalLittle", l.global_little);
++  options.Set("littleLinks", l.little_links);
++  options.Set("shiftPeek", l.shift_peek);
++  options.Set("todayGroup", l.today_group);
++  base::ListValue routes;
++  for (const auto& r : l.routes) {
++    routes.Append(base::DictValue()
++                      .Set("pattern", r->pattern)
++                      .Set("operation", r->operation)
++                      .Set("destination", r->destination));
++  }
++  options.Set("routes", std::move(routes));
++  return base::WriteJson(options);
++}
++
++bool DecodeOptions(std::string_view text, api::WorkspaceLayout& l) {
++  auto options = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
++  if (!options || !ReadStrings(options->FindList("pip"), l.pip_exceptions) ||
++      !ReadStrings(options->FindList("on"), l.developer) ||
++      !ReadStrings(options->FindList("off"), l.developer_disabled)) {
++    return false;
++  }
++  auto* keys = options->FindDict("keys");
++  auto* routes = options->FindList("routes");
++  if (!keys || !routes) {
++    return false;
++  }
++  for (const auto [k, v] : *keys) {
++    if (!v.is_string()) {
++      return false;
++    }
++    l.shortcut_mode.emplace(k, v.GetString());
++  }
++  // Older layouts always opened the saved windows and had no alternate keys.
++  l.restore_windows = options->FindBool("restoreWindows").value_or(true);
++  l.global_little = options->FindBool("globalLittle").value_or(false);
++  l.little_links = options->FindBool("littleLinks").value_or(false);
++  l.shift_peek = options->FindBool("shiftPeek").value_or(true);
++  if (const auto* group = options->FindString("todayGroup")) {
++    l.today_group = *group;
++  }
++  if (const auto* alternate = options->FindDict("alternates")) {
++    for (const auto [key, value] : *alternate) {
++      if (!value.is_string()) {
++        return false;
++      }
++      l.alternate_keys.emplace(key, value.GetString());
++    }
++  }
++  for (const auto& value : *routes) {
++    const auto* r = value.GetIfDict();
++    if (!r || !r->FindString("pattern") || !r->FindString("operation") ||
++        !r->FindString("destination")) {
++      return false;
++    }
++    l.routes.push_back(api::WorkspaceRule::New(*r->FindString("pattern"),
++                                               *r->FindString("operation"),
++                                               *r->FindString("destination")));
++  }
++  return true;
++}
++
++std::optional<std::string> EncodeStops(const api::SpaceDesign& d) {
++  base::ListValue positions;
++  for (const auto& p : d.positions) {
++    positions.Append(base::ListValue().Append(p->x).Append(p->y));
++  }
++  return base::WriteJson(base::DictValue()
++                             .Set("colors", Strings(d.colors))
++                             .Set("positions", std::move(positions)));
++}
++
++bool DecodeStops(std::string_view text, api::SpaceDesign& d) {
++  auto stops = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
++  if (!stops || !ReadStrings(stops->FindList("colors"), d.colors)) {
++    return false;
++  }
++  const auto* positions = stops->FindList("positions");
++  if (!positions) {
++    return false;
++  }
++  for (const auto& p : *positions) {
++    if (!p.is_list() || p.GetList().size() != 2) {
++      return false;
++    }
++    auto x = p.GetList()[0].GetIfDouble();
++    auto y = p.GetList()[1].GetIfDouble();
++    if (!x || !y) {
++      return false;
++    }
++    d.positions.push_back(api::SpacePoint::New(*x, *y));
++  }
++  return true;
++}
++
++void BindOptional(sql::Statement& statement, int i, const std::string& value) {
++  if (value.empty()) {
++    statement.BindNull(i);
++  } else {
++    statement.BindString(i, value);
++  }
++}
++
++bool NoRows(sql::Statement& s, const std::string& window) {
++  s.BindString(0, window);
++  return !s.Step() && s.Succeeded();
++}
++
++// Every relationship includes its window. Defer checks until the final layout
++// is assembled, including moves that remove the original parent in this batch.
++bool CreateTables(sql::Database& db) {
++  return db.Execute(R"sql(CREATE TABLE windows(
++      id TEXT PRIMARY KEY NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
++      current TEXT NOT NULL, sidebar REAL NOT NULL, docked INTEGER NOT NULL,
++      toolbar INTEGER NOT NULL, full_url INTEGER NOT NULL, previews INTEGER NOT NULL,
++      invitation INTEGER NOT NULL, expiry REAL NOT NULL, peek INTEGER NOT NULL,
++      automatic_pip INTEGER NOT NULL, top_drag INTEGER NOT NULL, haptics INTEGER NOT NULL,
++      resume_tab INTEGER NOT NULL, fallback TEXT NOT NULL, little_expiry REAL NOT NULL,
++      options TEXT NOT NULL,
++      FOREIGN KEY(id,current) REFERENCES spaces(owner,id) DEFERRABLE INITIALLY DEFERRED))sql") &&
++         db.Execute(R"sql(CREATE TABLE spaces(
++      owner TEXT NOT NULL REFERENCES windows(id) ON DELETE CASCADE,
++      id TEXT NOT NULL, position REAL NOT NULL, last TEXT,
++      name TEXT NOT NULL, icon TEXT NOT NULL, appearance TEXT NOT NULL,
++      intensity INTEGER NOT NULL, noise INTEGER NOT NULL, texture INTEGER NOT NULL,
++      stops TEXT NOT NULL, PRIMARY KEY(owner,id),
++      FOREIGN KEY(owner,last) REFERENCES tabs(owner,id) DEFERRABLE INITIALLY DEFERRED))sql") &&
++         db.Execute(R"sql(CREATE TABLE folders(
++      owner TEXT NOT NULL, id TEXT NOT NULL, position REAL NOT NULL, space TEXT NOT NULL,
++      parent TEXT, name TEXT NOT NULL, icon TEXT NOT NULL, expanded INTEGER NOT NULL,
++      PRIMARY KEY(owner,id), UNIQUE(owner,space,id),
++      FOREIGN KEY(owner) REFERENCES windows(id) ON DELETE CASCADE,
++      FOREIGN KEY(owner,space) REFERENCES spaces(owner,id) DEFERRABLE INITIALLY DEFERRED,
++      FOREIGN KEY(owner,space,parent) REFERENCES folders(owner,space,id) DEFERRABLE INITIALLY DEFERRED))sql") &&
++         db.Execute(R"sql(CREATE TABLE tabs(
++      owner TEXT NOT NULL, id TEXT NOT NULL, position REAL NOT NULL, space TEXT NOT NULL,
++      folder TEXT, section TEXT NOT NULL, url TEXT NOT NULL, original TEXT NOT NULL,
++      original_title TEXT NOT NULL, title TEXT NOT NULL, name TEXT NOT NULL,
++      custom_icon TEXT NOT NULL, visited REAL NOT NULL, unread INTEGER NOT NULL,
++      split TEXT NOT NULL, vertical INTEGER NOT NULL, weight REAL NOT NULL CHECK(weight>0),
++      session_id INTEGER NOT NULL, closed_id INTEGER NOT NULL, closed REAL NOT NULL,
++      created REAL NOT NULL, previous_tab TEXT NOT NULL DEFAULT '',
++      next_tab TEXT NOT NULL DEFAULT '', today_index INTEGER NOT NULL DEFAULT 0,
++      PRIMARY KEY(owner,id),
++      FOREIGN KEY(owner) REFERENCES windows(id) ON DELETE CASCADE,
++      FOREIGN KEY(owner,space) REFERENCES spaces(owner,id) DEFERRABLE INITIALLY DEFERRED,
++      FOREIGN KEY(owner,space,folder) REFERENCES folders(owner,space,id) DEFERRABLE INITIALLY DEFERRED))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX space_order ON spaces(owner,position))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX folder_order ON folders(owner,position))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX tab_order ON tabs(owner,(closed>0),position))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX tab_folder ON tabs(owner,space,folder))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX folder_parent ON folders(owner,parent,space))sql") &&
++         db.Execute(
++             R"sql(CREATE INDEX tab_split ON tabs(owner,split) WHERE split<>'')sql");
++}
++}  // namespace
++
++WorkspaceDatabase::WorkspaceDatabase(base::FilePath path,
++                                     bool previously_imported)
++    : path_(std::move(path)),
++      previously_imported_(previously_imported),
++      db_(sql::DatabaseOptions().set_flush_to_media(true),
++          "AfterglowWorkspace") {
++  // Every statement checks its result. Never call Raze or log statement data.
++  db_.set_error_callback(base::BindRepeating([](int, sql::Statement*) {}));
++}
++WorkspaceDatabase::~WorkspaceDatabase() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_);
++}
++
++WorkspaceDatabase::Status WorkspaceDatabase::Open() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_);
++  if (ready_) {
++    return initialized_ ? Status::kOk : Status::kNeedsImport;
++  }
++  meta_.Reset();
++  if (db_.is_open()) {
++    db_.Close();
++  }
++  if (previously_imported_ && !base::PathExists(path_)) {
++    return Status::kUnavailable;
++  }
++  if (!db_.Open(path_) || !db_.Execute("PRAGMA foreign_keys=ON") ||
++      !db_.Execute("PRAGMA synchronous=FULL")) {
++    return Status::kUnavailable;
++  }
++  sql::Statement fk(db_.GetUniqueStatement("PRAGMA foreign_keys"));
++  if (!fk.is_valid()) {
++    return Status::kUnavailable;
++  }
++  if (!fk.Step() || !fk.ColumnBool(0)) {
++    return Status::kUnavailable;
++  }
++  fk.Clear();
++  sql::Transaction tx(&db_);
++  if (!tx.Begin()) {
++    return Status::kUnavailable;
++  }
++  const bool existing = sql::MetaTable::DoesTableExist(&db_);
++  if (!existing && (previously_imported_ || db_.DoesTableExist("windows"))) {
++    return Status::kInvalid;
++  }
++  if (!meta_.Init(&db_, kVersion, kVersion)) {
++    return Status::kUnavailable;
++  }
++  int version = meta_.GetVersionNumber();
++  if (version > kVersion || meta_.GetCompatibleVersionNumber() > kVersion ||
++      version < 1) {
++    return Status::kIncompatible;
++  }
++  if (!existing && !CreateTables(db_)) {
++    return Status::kUnavailable;
++  }
++  if (version == 1) {
++    if (!db_.Execute(
++            "ALTER TABLE tabs ADD COLUMN created REAL NOT NULL DEFAULT 0") ||
++        !db_.Execute("UPDATE tabs SET created=visited") ||
++        !db_.Execute("CREATE INDEX IF NOT EXISTS folder_tree ON "
++                     "folders(owner,parent)") ||
++        !meta_.SetVersionNumber(2) || !meta_.SetCompatibleVersionNumber(2)) {
++      return Status::kUnavailable;
++    }
++  }
++  if (version < 3) {
++    if (!db_.Execute("ALTER TABLE tabs ADD COLUMN previous_tab TEXT NOT NULL "
++                     "DEFAULT ''") ||
++        !db_.Execute(
++            "ALTER TABLE tabs ADD COLUMN next_tab TEXT NOT NULL DEFAULT ''") ||
++        !db_.Execute("ALTER TABLE tabs ADD COLUMN today_index INTEGER NOT NULL "
++                     "DEFAULT 0") ||
++        !meta_.SetVersionNumber(3) || !meta_.SetCompatibleVersionNumber(3)) {
++      return Status::kUnavailable;
++    }
++  }
++  sql::Statement check(db_.GetUniqueStatement("PRAGMA quick_check(1)"));
++  if (!check.is_valid()) {
++    return Status::kInvalid;
++  }
++  if (!check.Step() || check.ColumnString(0) != "ok") {
++    return Status::kInvalid;
++  }
++  check.Clear();
++  sql::Statement keys(db_.GetUniqueStatement("PRAGMA foreign_key_check"));
++  if (!keys.is_valid()) {
++    return Status::kInvalid;
++  }
++  if (keys.Step() || !keys.Succeeded()) {
++    return Status::kInvalid;
++  }
++  int marker = 0;
++  initialized_ = meta_.GetValue(kImported, &marker) && marker == 1;
++  if (!initialized_) {
++    sql::Statement any(db_.GetUniqueStatement("SELECT 1 FROM windows LIMIT 1"));
++    if (!any.is_valid()) {
++      return Status::kInvalid;
++    }
++    if (previously_imported_ || any.Step() || !any.Succeeded()) {
++      return Status::kInvalid;
++    }
++  }
++  // Older builds stored resume_tab=true even when the user never touched
++  // the setting. Switch existing windows to New Tab once, keeping each
++  // Space's last selection and any subsequent opt-in.
++  if (!meta_.GetValue(kResumeTabOptIn, &marker)) {
++    if (!db_.Execute("UPDATE windows SET resume_tab=0 WHERE resume_tab=1") ||
++        !meta_.SetValue(kResumeTabOptIn, 1)) {
++      return Status::kUnavailable;
++    }
++  }
++  if (!tx.Commit()) {
++    return Status::kUnavailable;
++  }
++  ready_ = true;
++  return initialized_ ? Status::kOk : Status::kNeedsImport;
++}
++
++WorkspaceDatabase::LoadResult WorkspaceDatabase::Read(const std::string& window,
++                                                      bool design_only) {
++  auto result = api::WorkspaceLoad::New();
++  auto data = Delta::New();
++  sql::Statement w(db_.GetCachedStatement(
++      SQL_FROM_HERE,
++      "SELECT "
++      "revision,current,sidebar,docked,toolbar,full_url,previews,invitation,"
++      "expiry,peek,automatic_pip,top_drag,haptics,resume_tab,fallback,little_"
++      "expiry,"
++      "options FROM windows WHERE id=?"));
++  if (!w.is_valid()) {
++    return Error(Status::kInvalid);
++  }
++  w.BindString(0, window);
++  if (!w.Step()) {
++    return Error(w.Succeeded() ? Status::kConflict : Status::kUnavailable);
++  }
++  const int64_t rev = w.ColumnInt64(0);
++  if (rev < 1 || rev > std::numeric_limits<uint32_t>::max()) {
++    return Error(Status::kInvalid);
++  }
++  result->revision = rev;
++  auto l = api::WorkspaceLayout::New();
++  l->current = w.ColumnString(1);
++  l->sidebar = w.ColumnDouble(2);
++  l->docked = w.ColumnBool(3);
++  l->toolbar = w.ColumnBool(4);
++  l->full_url = w.ColumnBool(5);
++  l->previews = w.ColumnBool(6);
++  l->invitation = w.ColumnBool(7);
++  l->expiry = w.ColumnDouble(8);
++  l->peek = w.ColumnBool(9);
++  l->automatic_pip = w.ColumnBool(10);
++  l->top_drag = w.ColumnBool(11);
++  l->haptics = w.ColumnBool(12);
++  l->resume_tab = w.ColumnBool(13);
++  l->fallback = w.ColumnString(14);
++  l->little_expiry = w.ColumnDouble(15);
++  if (!DecodeOptions(w.ColumnStringView(16), *l)) {
++    return Error(Status::kInvalid);
++  }
++  data->layout = std::move(l);
++  sql::Statement s(db_.GetCachedStatement(
++      SQL_FROM_HERE,
++      "SELECT "
++      "id,position,last,name,icon,appearance,intensity,noise,texture,stops "
++      "FROM spaces WHERE owner=? ORDER BY position"));
++  if (!s.is_valid()) {
++    return Error(Status::kInvalid);
++  }
++  s.BindString(0, window);
++  while (s.Step()) {
++    auto design = api::SpaceDesign::New();
++    design->name = s.ColumnString(3);
++    design->icon = s.ColumnString(4);
++    design->appearance = s.ColumnString(5);
++    design->intensity = s.ColumnInt(6);
++    design->noise = s.ColumnInt(7);
++    design->texture = s.ColumnInt(8);
++    if (!DecodeStops(s.ColumnStringView(9), *design)) {
++      return Error(Status::kInvalid);
++    }
++    data->spaces.push_back(
++        api::WorkspaceSpace::New(s.ColumnString(0), s.ColumnDouble(1),
++                                 s.ColumnString(2), std::move(design)));
++  }
++  if (!s.Succeeded() || data->spaces.empty()) {
++    return Error(Status::kInvalid);
++  }
++  // Route destinations in the small options record must belong to this
++  // window, including after a Space has been deleted.
++  auto destination = [&](const std::string& id) {
++    return id == "little" || id == "recent" || id == "peek" ||
++           std::ranges::any_of(data->spaces, [&](const auto& space) {
++             return space->id == id;
++           });
++  };
++  if (!destination(data->layout->fallback) ||
++      !std::ranges::all_of(data->layout->routes, [&](const auto& route) {
++        return destination(route->destination);
++      })) {
++    return Error(Status::kInvalid);
++  }
++  if (design_only) {
++    // Little windows need the appearance and settings only. Avoid reading
++    // and validating thousands of unrelated tab rows on each refresh.
++    for (auto& space : data->spaces) {
++      space->last.clear();
++    }
++    if (!Valid(*data)) {
++      return Error(Status::kInvalid);
++    }
++    result->revision = 0;
++    result->status = Status::kOk;
++    result->contents = std::move(data);
++    return result;
++  }
++  sql::Statement f(db_.GetCachedStatement(
++      SQL_FROM_HERE,
++      "SELECT id,position,space,parent,name,icon,expanded "
++      "FROM folders WHERE owner=? ORDER BY position"));
++  if (!f.is_valid()) {
++    return Error(Status::kInvalid);
++  }
++  f.BindString(0, window);
++  while (f.Step()) {
++    data->folders.push_back(api::WorkspaceFolder::New(
++        f.ColumnString(0), f.ColumnDouble(1), f.ColumnString(2),
++        f.ColumnString(3), f.ColumnString(4), f.ColumnString(5),
++        f.ColumnBool(6)));
++  }
++  if (!f.Succeeded()) {
++    return Error(Status::kUnavailable);
++  }
++  sql::Statement t(db_.GetCachedStatement(
++      SQL_FROM_HERE,
++      "SELECT "
++      "id,position,space,folder,section,url,original,original_title,title,"
++      "name,custom_icon,created,visited,unread,split,vertical,weight,session_"
++      "id,closed_id,closed,previous_tab,next_tab,today_index "
++      "FROM tabs WHERE owner=? ORDER BY (closed>0),position"));
++  if (!t.is_valid()) {
++    return Error(Status::kInvalid);
++  }
++  t.BindString(0, window);
++  while (t.Step()) {
++    auto tab = api::WorkspaceEntry::New();
++    tab->id = t.ColumnString(0);
++    tab->position = t.ColumnDouble(1);
++    tab->space = t.ColumnString(2);
++    tab->folder = t.ColumnString(3);
++    tab->section = t.ColumnString(4);
++    tab->url = t.ColumnString(5);
++    tab->original = t.ColumnString(6);
++    tab->original_title = t.ColumnString(7);
++    tab->title = t.ColumnString(8);
++    tab->name = t.ColumnString(9);
++    tab->custom_icon = t.ColumnString(10);
++    tab->created = t.ColumnDouble(11);
++    tab->visited = t.ColumnDouble(12);
++    tab->unread = t.ColumnBool(13);
++    tab->split = t.ColumnString(14);
++    tab->vertical = t.ColumnBool(15);
++    tab->weight = t.ColumnDouble(16);
++    tab->session_id = t.ColumnInt(17);
++    tab->closed_id = t.ColumnInt(18);
++    tab->closed = t.ColumnDouble(19);
++    tab->previous_tab = t.ColumnString(20);
++    tab->next_tab = t.ColumnString(21);
++    tab->today_index = t.ColumnInt(22);
++    data->tabs.push_back(std::move(tab));
++  }
++  if (!t.Succeeded() || !Valid(*data) || !Verify(window)) {
++    return Error(Status::kInvalid);
++  }
++  result->status = Status::kOk;
++  result->contents = std::move(data);
++  return result;
++}
++
++bool WorkspaceDatabase::Verify(const std::string& window) {
++  // A rooted forest reaches every folder exactly once. A cycle or missing
++  // ancestor makes at least one item unreachable.
++  sql::Statement tree(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++    WITH RECURSIVE tree(id) AS (
++      SELECT id FROM folders WHERE owner=?1 AND parent IS NULL
++      UNION ALL SELECT f.id FROM folders f JOIN tree ON f.parent=tree.id WHERE f.owner=?1
++    ) SELECT 1 WHERE (SELECT count(*) FROM tree) !=
++                     (SELECT count(*) FROM folders WHERE owner=?1)
++  )sql"));
++  if (!tree.is_valid()) {
++    return false;
++  }
++  sql::Statement groups(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++    SELECT split FROM tabs WHERE owner=? AND split<>'' GROUP BY split
++    HAVING count(*) NOT BETWEEN 2 AND 4 OR min(space)<>max(space)
++       OR min(section)<>max(section) OR min(vertical)<>max(vertical)
++       OR count(DISTINCT coalesce(folder,''))<>1 LIMIT 1
++  )sql"));
++  if (!groups.is_valid()) {
++    return false;
++  }
++  sql::Statement last(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++    SELECT 1 FROM spaces s JOIN tabs t ON t.owner=s.owner AND s.last=t.id
++    WHERE s.owner=? AND (t.closed>0 OR (t.space<>s.id AND t.section<>'favorite')) LIMIT 1
++  )sql"));
++  if (!last.is_valid()) {
++    return false;
++  }
++  return NoRows(tree, window) && NoRows(groups, window) && NoRows(last, window);
++}
++
++WorkspaceDatabase::Status WorkspaceDatabase::Apply(const std::string& window,
++                                                   uint32_t revision,
++                                                   const Delta& delta) {
++  if (!ValidWindow(window) || !Valid(delta) || (!revision && !delta.layout) ||
++      revision == std::numeric_limits<uint32_t>::max()) {
++    return Status::kInvalid;
++  }
++  if (!revision) {
++    sql::Statement insert(db_.GetCachedStatement(
++        SQL_FROM_HERE,
++        "INSERT INTO "
++        "windows(id,revision,current,sidebar,docked,toolbar,full_url,"
++        "previews,invitation,expiry,peek,automatic_pip,top_drag,haptics,resume_"
++        "tab,"
++        "fallback,little_expiry,options) "
++        "VALUES(?,1,'',0,0,0,0,0,0,0,0,0,0,0,0,'',0,'')"));
++    if (!insert.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    insert.BindString(0, window);
++    if (!insert.Run()) {
++      return Status::kWriteFailed;
++    }
++  } else {
++    sql::Statement bump(db_.GetCachedStatement(
++        SQL_FROM_HERE,
++        "UPDATE windows SET revision=revision+1 WHERE id=? AND revision=?"));
++    if (!bump.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    bump.BindString(0, window);
++    bump.BindInt64(1, revision);
++    if (!bump.Run()) {
++      return Status::kWriteFailed;
++    }
++    if (!db_.GetLastChangeCount()) {
++      return Status::kConflict;
++    }
++  }
++  if (delta.layout) {
++    const auto& l = *delta.layout;
++    auto options = EncodeOptions(l);
++    if (!options) {
++      return Status::kInvalid;
++    }
++    sql::Statement update(db_.GetCachedStatement(
++        SQL_FROM_HERE,
++        "UPDATE windows SET current=?,sidebar=?,docked=?,toolbar=?,full_url=?,"
++        "previews=?,invitation=?,expiry=?,peek=?,automatic_pip=?,top_drag=?,"
++        "haptics=?,"
++        "resume_tab=?,fallback=?,little_expiry=?,options=? WHERE id=?"));
++    if (!update.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    update.BindString(0, l.current);
++    update.BindDouble(1, l.sidebar);
++    update.BindBool(2, l.docked);
++    update.BindBool(3, l.toolbar);
++    update.BindBool(4, l.full_url);
++    update.BindBool(5, l.previews);
++    update.BindBool(6, l.invitation);
++    update.BindDouble(7, l.expiry);
++    update.BindBool(8, l.peek);
++    update.BindBool(9, l.automatic_pip);
++    update.BindBool(10, l.top_drag);
++    update.BindBool(11, l.haptics);
++    update.BindBool(12, l.resume_tab);
++    update.BindString(13, l.fallback);
++    update.BindDouble(14, l.little_expiry);
++    update.BindString(15, *options);
++    update.BindString(16, window);
++    if (!update.Run()) {
++      return Status::kWriteFailed;
++    }
++  }
++
++  auto remove = [&](const auto& ids, auto statement) {
++    sql::Statement del(std::move(statement));
++    if (!del.is_valid()) {
++      return false;
++    }
++    for (const auto& id : ids) {
++      del.Reset(true);
++      del.BindString(0, window);
++      del.BindString(1, id);
++      if (!del.Run() || db_.GetLastChangeCount() != 1) {
++        return false;
++      }
++    }
++    return true;
++  };
++  if (!remove(delta.removed_tabs,
++              db_.GetCachedStatement(
++                  SQL_FROM_HERE, "DELETE FROM tabs WHERE owner=? AND id=?")) ||
++      !remove(
++          delta.removed_folders,
++          db_.GetCachedStatement(
++              SQL_FROM_HERE, "DELETE FROM folders WHERE owner=? AND id=?")) ||
++      !remove(
++          delta.removed_spaces,
++          db_.GetCachedStatement(
++              SQL_FROM_HERE, "DELETE FROM spaces WHERE owner=? AND id=?"))) {
++    return Status::kWriteFailed;
++  }
++
++  // Chromium omits SQLite UPSERT. Only the window has cascading children.
++  // All incoming references to these three tables are deferred NO ACTION.
++  for (const auto& s : delta.spaces) {
++    auto stops = EncodeStops(*s->design);
++    if (!stops) {
++      return Status::kInvalid;
++    }
++    sql::Statement stmt(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++     INSERT OR REPLACE INTO spaces(owner,id,position,last,name,icon,appearance,intensity,noise,texture,stops)
++     VALUES(?,?,?,?,?,?,?,?,?,?,?)
++    )sql"));
++    if (!stmt.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    stmt.BindString(0, window);
++    stmt.BindString(1, s->id);
++    stmt.BindDouble(2, s->position);
++    BindOptional(stmt, 3, s->last);
++    stmt.BindString(4, s->design->name);
++    stmt.BindString(5, s->design->icon);
++    stmt.BindString(6, s->design->appearance);
++    stmt.BindInt(7, s->design->intensity);
++    stmt.BindInt(8, s->design->noise);
++    stmt.BindInt(9, s->design->texture);
++    stmt.BindString(10, *stops);
++    if (!stmt.Run()) {
++      return Status::kWriteFailed;
++    }
++  }
++  for (const auto& f : delta.folders) {
++    sql::Statement stmt(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++      INSERT OR REPLACE INTO folders(owner,id,position,space,parent,name,icon,expanded)
++      VALUES(?,?,?,?,?,?,?,?)
++    )sql"));
++    if (!stmt.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    stmt.BindString(0, window);
++    stmt.BindString(1, f->id);
++    stmt.BindDouble(2, f->position);
++    stmt.BindString(3, f->space);
++    BindOptional(stmt, 4, f->parent);
++    stmt.BindString(5, f->name);
++    stmt.BindString(6, f->icon);
++    stmt.BindBool(7, f->expanded);
++    if (!stmt.Run()) {
++      return Status::kWriteFailed;
++    }
++  }
++  for (const auto& t : delta.tabs) {
++    sql::Statement stmt(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
++      INSERT OR REPLACE INTO tabs(owner,id,position,space,folder,section,url,original,original_title,
++        title,name,custom_icon,created,visited,unread,split,vertical,weight,session_id,closed_id,closed,
++        previous_tab,next_tab,today_index)
++      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
++    )sql"));
++    if (!stmt.is_valid()) {
++      return Status::kWriteFailed;
++    }
++    stmt.BindString(0, window);
++    stmt.BindString(1, t->id);
++    stmt.BindDouble(2, t->position);
++    stmt.BindString(3, t->space);
++    BindOptional(stmt, 4, t->folder);
++    stmt.BindString(5, t->section);
++    stmt.BindString(6, t->url);
++    stmt.BindString(7, t->original);
++    stmt.BindString(8, t->original_title);
++    stmt.BindString(9, t->title);
++    stmt.BindString(10, t->name);
++    stmt.BindString(11, t->custom_icon);
++    stmt.BindDouble(12, t->created);
++    stmt.BindDouble(13, t->visited);
++    stmt.BindBool(14, t->unread);
++    stmt.BindString(15, t->split);
++    stmt.BindBool(16, t->vertical);
++    stmt.BindDouble(17, t->weight);
++    stmt.BindInt(18, t->session_id);
++    stmt.BindInt(19, t->closed_id);
++    stmt.BindDouble(20, t->closed);
++    stmt.BindString(21, t->previous_tab);
++    stmt.BindString(22, t->next_tab);
++    stmt.BindInt64(23, t->today_index);
++    if (!stmt.Run()) {
++      return Status::kWriteFailed;
++    }
++  }
++  if (delta.layout || !delta.removed_spaces.empty()) {
++    auto design = Read(window, /*design_only=*/true);
++    if (design->status != Status::kOk) {
++      return design->status;
++    }
++  }
++  return Verify(window) ? Status::kOk : Status::kInvalid;
++}
++
++WorkspaceDatabase::LoadResult WorkspaceDatabase::Load(
++    const std::string& window,
++    const std::optional<std::string>& source,
++    bool temporary,
++    bool blank) {
++  const auto status = Open();
++  if (status != Status::kOk) {
++    return Error(status);
++  }
++  if (!ValidWindow(window) || (source && !ValidWindow(*source))) {
++    return Error(Status::kInvalid);
++  }
++  if (temporary) {
++    return Read(window, /*design_only=*/true);
++  }
++  auto result = Read(window);
++  if (result->status == Status::kConflict && !window.empty() && source) {
++    // A new window copies only committed logical entries. Never copy a live
++    // session ID, a selection, an archive, or a pin's transient navigation.
++    auto original = Read(*source, /*design_only=*/blank);
++    if (original->status != Status::kOk) {
++      return original;
++    }
++    auto& copy = *original->contents;
++    copy.layout->global_little = false;
++    if (blank) {
++      copy.layout->today_group = window;
++    } else if (copy.layout->today_group.empty()) {
++      copy.layout->today_group = source->empty() ? "primary" : *source;
++    }
++    for (auto& space : copy.spaces) {
++      space->last.clear();
++    }
++    std::erase_if(copy.tabs, [](const auto& tab) { return tab->closed > 0; });
++    for (auto& t : copy.tabs) {
++      // A Today row has one logical ID, but each owner has independent
++      // Chromium session IDs and a separate SQLite primary key.
++      if (t->section != "today") {
++        t->id = base::Uuid::GenerateRandomV4().AsLowercaseString();
++      }
++      t->session_id = t->closed_id = 0;
++      t->unread = false;
++      if (t->section != "today" && !t->original.empty() &&
++          t->original != t->url) {
++        t->url = t->original;
++        t->title = t->original_title.empty() ? t->original : t->original_title;
++        t->original_title.clear();
++      }
++    }
++    sql::Transaction tx(&db_);
++    if (!tx.Begin()) {
++      return Error(Status::kWriteFailed);
++    }
++    const auto applied = Apply(window, 0, copy);
++    if (applied != Status::kOk) {
++      return Error(applied);
++    }
++    if (!tx.Commit()) {
++      return Error(Status::kWriteFailed);
++    }
++    result = Read(window);
++  }
++  if (result->status != Status::kOk) {
++    return result;
++  }
++  if (window.empty()) {
++    sql::Statement ids(db_.GetUniqueStatement(
++        "SELECT id FROM windows WHERE id<>'' ORDER BY rowid"));
++    if (!ids.is_valid()) {
++      return Error(Status::kInvalid);
++    }
++    while (ids.Step()) {
++      auto id = ids.ColumnString(0);
++      if (!ValidWindow(id)) {
++        return Error(Status::kInvalid);
++      }
++      result->others.push_back(std::move(id));
++    }
++    if (!ids.Succeeded()) {
++      return Error(Status::kUnavailable);
++    }
++    // Recheck every saved window once on a separate launch. A failed
++    // Web Storage removal simply leaves the cleanup pending.
++    int retired = 0;
++    if (previously_imported_ &&
++        (!meta_.GetValue(kRetired, &retired) || retired != 1)) {
++      result->retire_legacy = std::ranges::all_of(
++          result->others,
++          [this](const auto& id) { return Read(id)->status == Status::kOk; });
++    }
++    // Skip the launch list only. Keep every saved workspace for later use.
++    if (!result->contents->layout->restore_windows) {
++      result->others.clear();
++    }
++  }
++  return result;
++}
++
++WorkspaceDatabase::LoadResult WorkspaceDatabase::Import(
++    std::vector<api::LegacyWorkspacePtr> windows) {
++  const auto status = Open();
++  // Another document may already have completed the one-time import.
++  if (status == Status::kOk) {
++    return Load("", std::nullopt);
++  }
++  if (status != Status::kNeedsImport) {
++    return Error(status);
++  }
++  sql::Transaction tx(&db_);
++  if (!tx.Begin()) {
++    return Error(Status::kWriteFailed);
++  }
++  std::set<std::string> ids;
++  for (const auto& item : windows) {
++    if (!item || !item->contents || !ids.insert(item->window_id).second) {
++      return Error(Status::kInvalid);
++    }
++    const auto applied = Apply(item->window_id, 0, *item->contents);
++    if (applied != Status::kOk) {
++      return Error(applied);
++    }
++    auto check = Read(item->window_id);
++    if (!check->contents || !check->contents->Equals(*item->contents)) {
++      return Error(Status::kInvalid);
++    }
++  }
++  if (!ids.contains("")) {
++    return Error(Status::kInvalid);
++  }
++  if (!meta_.SetValue(kImported, 1) || !tx.Commit()) {
++    return Error(Status::kWriteFailed);
++  }
++  initialized_ = true;
++  return Load("", std::nullopt);
++}
++
++WorkspaceDatabase::Status WorkspaceDatabase::Commit(
++    const std::string& window,
++    uint32_t revision,
++    api::WorkspaceDeltaPtr delta) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_);
++  if (!initialized_ || !ready_ || !revision || !delta ||
++      !delta->move_id.empty()) {
++    return Status::kInvalid;
++  }
++  sql::Transaction tx(&db_);
++  if (!tx.Begin()) {
++    return Status::kWriteFailed;
++  }
++  const auto result = Apply(window, revision, *delta);
++  if (result != Status::kOk) {
++    return result;
++  }
++  return tx.Commit() ? Status::kOk : Status::kWriteFailed;
++}
++
++WorkspaceDatabase::Status WorkspaceDatabase::CommitMove(
++    const std::string& source,
++    uint32_t source_revision,
++    api::WorkspaceDeltaPtr outgoing,
++    const std::string& target,
++    uint32_t target_revision,
++    api::WorkspaceDeltaPtr incoming) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_);
++  if (!initialized_ || source == target || !source_revision ||
++      !target_revision || !outgoing || !incoming ||
++      outgoing->move_id != incoming->move_id) {
++    return Status::kInvalid;
++  }
++  sql::Transaction tx(&db_);
++  if (!tx.Begin()) {
++    return Status::kWriteFailed;
++  }
++  Status status = Apply(source, source_revision, *outgoing);
++  if (status == Status::kOk) {
++    status = Apply(target, target_revision, *incoming);
++  }
++  if (status != Status::kOk) {
++    return status;
++  }
++  return tx.Commit() ? Status::kOk : Status::kWriteFailed;
++}
++
++void WorkspaceDatabase::LegacyRetired() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_);
++  if (previously_imported_ && initialized_ && ready_) {
++    meta_.SetValue(kRetired, 1);
++  }
++}
++
++WorkspaceDatabase::Status WorkspaceDatabase::Forget(const std::string& window) {
++  if (window.empty() || !ValidWindow(window) || Open() != Status::kOk) {
++    return Status::kInvalid;
++  }
++  sql::Transaction tx(&db_);
++  if (!tx.Begin()) {
++    return Status::kWriteFailed;
++  }
++  sql::Statement remove(
++      db_.GetUniqueStatement("DELETE FROM windows WHERE id=?"));
++  if (!remove.is_valid()) {
++    return Status::kWriteFailed;
++  }
++  remove.BindString(0, window);
++  return remove.Run() && tx.Commit() ? Status::kOk : Status::kWriteFailed;
++}
++}  // namespace afterglow
+diff --git a/chrome/browser/ui/webui_browser/workspace_database.h b/chrome/browser/ui/webui_browser/workspace_database.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..858904de73f98aab738c79763927b4153f49a57a
+--- /dev/null
++++ b/chrome/browser/ui/webui_browser/workspace_database.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_DATABASE_H_
++#define CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_DATABASE_H_
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/sequence_checker.h"
++#include "chrome/browser/ui/webui_browser/browser.mojom.h"
++#include "sql/database.h"
++#include "sql/meta_table.h"
++
++namespace afterglow {
++
++// Constructed, accessed and destroyed exclusively on the profile's DB sequence.
++class WorkspaceDatabase {
++ public:
++  using Status = webui_browser::mojom::WorkspaceStatus;
++  using Delta = webui_browser::mojom::WorkspaceDelta;
++  using LoadResult = webui_browser::mojom::WorkspaceLoadPtr;
++
++  WorkspaceDatabase(base::FilePath path, bool previously_imported);
++  ~WorkspaceDatabase();
++
++  LoadResult Load(const std::string& window,
++                  const std::optional<std::string>& source,
++                  bool temporary = false,
++                  bool blank = false);
++  LoadResult Import(
++      std::vector<webui_browser::mojom::LegacyWorkspacePtr> windows);
++  Status Commit(const std::string& window,
++                uint32_t revision,
++                webui_browser::mojom::WorkspaceDeltaPtr delta);
++  Status CommitMove(const std::string& source,
++                    uint32_t source_revision,
++                    webui_browser::mojom::WorkspaceDeltaPtr outgoing,
++                    const std::string& target,
++                    uint32_t target_revision,
++                    webui_browser::mojom::WorkspaceDeltaPtr incoming);
++  void LegacyRetired();
++  Status Forget(const std::string& window);
++
++ private:
++  Status Open();
++  Status Apply(const std::string& window,
++               uint32_t revision,
++               const Delta& delta);
++  LoadResult Read(const std::string& window, bool design_only = false);
++  bool Verify(const std::string& window);
++  const base::FilePath path_;
++  const bool previously_imported_;
++  bool ready_ = false;
++  bool initialized_ = false;
++  sql::Database db_;
++  sql::MetaTable meta_;
++  SEQUENCE_CHECKER(sequence_);
++};
++
++}  // namespace afterglow
++#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_DATABASE_H_
+diff --git a/tools/metrics/histograms/metadata/sql/histograms.xml b/tools/metrics/histograms/metadata/sql/histograms.xml
+index c4efa6fc36eccdb66a7f7509f6110879d9d67d07..ce0497a8cd15f259ec4fdda4fabe2500c69aaa23 100644
+--- a/tools/metrics/histograms/metadata/sql/histograms.xml
++++ b/tools/metrics/histograms/metadata/sql/histograms.xml
+@@ -34,6 +34,7 @@ chromium-metrics-reviews@google.com.
+       summary="AccessibilityAnnotator (deprecated 08/2026)"/>
+   <variant name="Activity" summary="Activity"/>
+   <variant name="Affiliation" summary="Affiliation"/>
++  <variant name="AfterglowWorkspace" summary="Afterglow workspace"/>
+   <variant name="AnnotationStorage" summary="AnnotationStorage"/>
+   <variant name="ArcContentUrlDatabase" summary="ArcContentUrlDatabase"/>
+   <variant name="BackgroundRequestQueue" summary="BackgroundRequestQueue"/>
