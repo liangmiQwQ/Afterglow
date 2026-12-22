@@ -1,0 +1,2013 @@
+diff --git a/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.cc b/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.cc
+index 18c88c375fa88bcf84ebee4be52e6d786aec4370..fb818e246a82d27e49a5b7bf50faa13692ff3886 100644
+--- a/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.cc
++++ b/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.cc
+@@ -18,6 +18,8 @@
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+ 
++DEFINE_ELEMENT_IDENTIFIER_VALUE(kActivePageBoundsElementId);
++
+ FindBarOwnerWebUIBrowser::FindBarOwnerWebUIBrowser(
+     WebUIBrowserWindow* window,
+     ui::UnownedUserDataHost& host)
+@@ -36,34 +38,25 @@ gfx::Rect FindBarOwnerWebUIBrowser::GetFindBarBoundingBox() {
+     return gfx::Rect();
+   }
+ 
+-  ui::TrackedElement* location_bar = BrowserElements::From(window_->browser())
+-                                         ->GetElement(kLocationBarElementId);
+-  if (!location_bar) {
++  // Track the page below its toolbar independently of the full window stage.
++  auto* elements = BrowserElements::From(window_->browser());
++  auto* stage = elements->GetElement(kActivePageBoundsElementId);
++  if (!stage) {
++    stage = elements->GetElement(kContentsContainerViewElementId);
++  }
++  if (!stage) {
+     return gfx::Rect();
+   }
+-
+-  ui::TrackedElement* contents_container =
+-      BrowserElements::From(window_->browser())
+-          ->GetElement(kContentsContainerViewElementId);
+-  CHECK(contents_container);
+-
+-  gfx::Rect location_bar_bounds = location_bar->GetScreenBounds();
+-  gfx::Rect contents_container_bounds = contents_container->GetScreenBounds();
+-  // The bounding box spans vertically from the bottom of the location bar to
+-  // the bottom of the contents container and has the same width as the location
+-  // bar.
+-  gfx::Rect bounding_box_in_screen(
+-      location_bar_bounds.x(), location_bar_bounds.bottom(),
+-      location_bar_bounds.width(),
+-      contents_container_bounds.bottom() - location_bar_bounds.bottom());
+-  gfx::Rect bounding_box_in_owner =
+-      bounding_box_in_screen -
+-      window_->widget()->GetWindowBoundsInScreen().OffsetFromOrigin();
+-  return bounding_box_in_owner;
++  auto bounds = stage->GetScreenBounds();
++  bounds.Inset(gfx::Insets(8));
++  return bounds -
++         window_->widget()->GetWindowBoundsInScreen().OffsetFromOrigin();
+ }
+ 
+ gfx::Rect FindBarOwnerWebUIBrowser::GetFindBarClippingBox() {
+-  return window_->widget()->client_view()->bounds();
++  auto bounds = GetFindBarBoundingBox();
++  bounds.Outset(8);
++  return bounds;
+ }
+ 
+ bool FindBarOwnerWebUIBrowser::IsOffTheRecord() const {
+@@ -92,3 +85,7 @@ void FindBarOwnerWebUIBrowser::CloseOverlappingBubbles() {
+     controller->CloseBubble();
+   }
+ }
++
++bool FindBarOwnerWebUIBrowser::UseCompactLayout() const {
++  return true;
++}
+diff --git a/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.h b/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.h
+index 752437fb0fc3d49d3754d813619f3abad2af702e..5f850e546c271aaa104a0f41e4862834b1860623 100644
+--- a/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.h
++++ b/chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.h
+@@ -9,8 +9,11 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/views/find_bar_owner.h"
++#include "ui/base/interaction/element_identifier.h"
+ #include "ui/gfx/geometry/rect.h"
+ 
++DECLARE_ELEMENT_IDENTIFIER_VALUE(kActivePageBoundsElementId);
++
+ class WebUIBrowserWindow;
+ 
+ namespace views {
+@@ -27,6 +30,7 @@ class FindBarOwnerWebUIBrowser : public FindBarOwner {
+   // FindBarOwner:
+   views::Widget* GetOwnerWidget() override;
+   gfx::Rect GetFindBarBoundingBox() override;
++  bool UseCompactLayout() const override;
+   gfx::Rect GetFindBarClippingBox() override;
+   bool IsOffTheRecord() const override;
+   views::Widget* GetWidgetForAnchoring() override;
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_modal_dialog_host.cc b/chrome/browser/ui/webui_browser/webui_browser_modal_dialog_host.cc
+index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c868741fe 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_modal_dialog_host.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_modal_dialog_host.cc
+@@ -8,6 +8,18 @@
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "ui/gfx/native_ui_util.h"
+ 
++namespace {
++
++gfx::Rect DialogBounds(WebUIBrowserWindow* window) {
++  gfx::Rect bounds = window->GetContentsBoundsInScreen();
++  const gfx::Rect window_bounds = window->GetBounds();
++  bounds.Intersect(window_bounds);
++  // HTTP authentication can run before the WebUI registers a content region.
++  return bounds.IsEmpty() ? window_bounds : bounds;
++}
++
++}  // namespace
++
+ WebUIBrowserModalDialogHost::WebUIBrowserModalDialogHost(
+     WebUIBrowserWindow* window)
+     : browser_window_(window) {}
+@@ -22,7 +34,7 @@ void WebUIBrowserModalDialogHost::NotifyPositionRequiresUpdate() {
+ }
+ 
+ gfx::Size WebUIBrowserModalDialogHost::GetMaximumDialogSize() {
+-  return browser_window_->GetContentsBoundsInScreen().size();
++  return DialogBounds(browser_window_).size();
+ }
+ 
+ gfx::NativeView WebUIBrowserModalDialogHost::GetHostView() const {
+@@ -37,15 +49,18 @@ bool WebUIBrowserModalDialogHost::ShouldActivateDialog() const {
+ 
+ gfx::Point WebUIBrowserModalDialogHost::GetDialogPosition(
+     const gfx::Size& size) {
+-  gfx::Rect contents_bounds = browser_window_->GetContentsBoundsInScreen();
++  gfx::Rect contents_bounds = DialogBounds(browser_window_);
+   gfx::Rect window_bounds = browser_window_->GetBounds();
+ 
+   // We're expected to provide coordinates relative to the hosting view.
+   contents_bounds -= window_bounds.OffsetFromOrigin();
+ 
+-  return gfx::Point(
+-      contents_bounds.x() + (contents_bounds.width() - size.width()) / 2,
+-      contents_bounds.y() - 10);
++  // Center the modal in the hosting window, keeping it inside the page
++  // even when a wide sidebar leaves very little room for the dialog.
++  gfx::Rect dialog(window_bounds.size());
++  dialog.ClampToCenteredSize(size);
++  dialog.AdjustToFit(contents_bounds);
++  return dialog.origin();
+ }
+ 
+ void WebUIBrowserModalDialogHost::AddObserver(
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
+index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf114128148b682 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
+@@ -4,13 +4,48 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
+ 
++#include <algorithm>
++#include <set>
++
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/json/json_writer.h"
+ #include "base/logging.h"
+ #include "base/notimplemented.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/bind_post_task.h"
++#include "base/task/current_thread.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/download/download_core_service.h"
++#include "chrome/browser/download/download_core_service_factory.h"
++#include "chrome/browser/download/drag_download_item.h"
++#include "chrome/browser/history/history_service_factory.h"
++#include "chrome/browser/page_content_annotations/page_content_screenshot_service_factory.h"
++#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "components/download/public/common/download_item.h"
++#include "components/history/core/browser/history_backend.h"
++#include "components/history/core/browser/history_service.h"
++#include "components/history/core/browser/url_database.h"
++#include "components/page_content_annotations/content/page_content_screenshot_service.h"
++#include "components/search_engines/template_url_service.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "ui/base/clipboard/clipboard.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
++#include "ui/base/page_transition_types.h"
+ #if BUILDFLAG(IS_MAC)
+ #include "base/mac/mac_util.h"
+ #endif
++#include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
++#include "chrome/browser/devtools/devtools_toggle_action.h"
++#include "chrome/browser/devtools/devtools_ui_bindings.h"
++#include "chrome/browser/devtools/devtools_ui_controller.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+@@ -18,6 +53,7 @@
+ #include "chrome/browser/ui/interaction/browser_elements.h"
+ #include "chrome/browser/ui/location_bar/location_bar.h"
+ #include "chrome/browser/ui/side_panel/side_panel_entry.h"
++#include "chrome/browser/ui/tabs/tab_muted_utils.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/toolbar/app_menu_model.h"
+ #include "chrome/browser/ui/toolbar/back_forward_menu_model.h"
+@@ -27,26 +63,38 @@
+ #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
+ #include "chrome/browser/ui/views/tab_search_bubble_host.h"
+ #include "chrome/browser/ui/views/toolbar/app_menu.h"
++#include "chrome/browser/ui/webui_browser/extension_actions.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/webui_stub_location_bar.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "components/browser_apis/tab_strip/types/node_id.h"
+ #include "components/omnibox/browser/location_bar_model.h"
+ #include "components/omnibox/browser/vector_icons.h"
+ #include "components/surface_embed/browser/surface_embed_handle.h"
+ #include "components/vector_icons/vector_icons.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
+ #include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/download_item_utils.h"
++#include "content/public/browser/media_session.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/render_process_host.h"
++#include "content/public/browser/weak_document_ptr.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_ui.h"
+ #include "ui/base/interaction/element_tracker.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gfx/vector_icon_types.h"
+-#include "ui/views/controls/menu/menu_model_adapter.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/interaction/element_tracker_views.h"
+ 
+ class WebUIBrowserGuestHandler
+-    : public content::DocumentService<webui_browser::mojom::GuestHandler> {
++    : public content::DocumentService<webui_browser::mojom::GuestHandler>,
++      public content::WebContentsObserver,
++      public media_session::mojom::MediaSessionObserver {
+  public:
+   WebUIBrowserGuestHandler(
+       content::RenderFrameHost& render_frame_host,
+@@ -58,16 +106,340 @@ class WebUIBrowserGuestHandler
+             render_frame_host,
+             std::move(receiver),
+             key),
++        content::WebContentsObserver(web_contents),
+         window_(window),
+-        web_contents_(web_contents->GetWeakPtr()) {}
++        web_contents_(web_contents->GetWeakPtr()) {
++    if (auto* session = content::MediaSession::GetIfExists(web_contents)) {
++      MediaSessionCreated(session);
++    }
++    // A restored or transferred tab may already have painted.
++    OnBackgroundColorChanged();
++    // A live tab transferred from another window can already be muted.
++    if (web_contents->IsAudioMuted()) {
++      DidUpdateAudioMutingState(true);
++    }
++  }
+   WebUIBrowserGuestHandler(const WebUIBrowserGuestHandler&) = delete;
+   WebUIBrowserGuestHandler& operator=(const WebUIBrowserGuestHandler&) = delete;
+ 
+  private:
+   ~WebUIBrowserGuestHandler() override = default;
+ 
++  mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{
++      this};
++  bool controllable_ = false;
++  bool playing_ = false;
++  bool can_enter_pip_ = false;
++
+   // webui_browser::mojom::GuestHandler
++  void SetAutomaticPictureInPicture(bool enabled) override {
++    if (!web_contents_) {
++      return;
++    }
++    if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(
++            web_contents_.get())) {
++      helper->SetAutomaticEntryEnabled(enabled);
++    }
++  }
++
++  void SetLinkGestures(bool shift_peek,
++                       bool little_links,
++                       int32_t little_bar) override {
++    if (!web_contents_ || window_->little_parent()) {
++      return;
++    }
++    // Peek stays within the same profile. A Little window can hand pages to
++    // a regular workspace, so never route private browsing through it.
++    auto* profile = window_->browser()->GetProfile();
++    webui_browser::SetLinkGestures(
++        web_contents_.get(),
++        shift_peek &&
++            (!profile->IsOffTheRecord() || profile->IsIncognitoProfile()),
++        little_links && !profile->IsOffTheRecord(), little_bar);
++  }
++
++  void SetBoost(const std::string& origin, const std::string& style) override {
++    if (!web_contents_ || window_->little_parent() ||
++        window_->browser()->GetProfile()->IsOffTheRecord() ||
++        style.size() > 32768 || origin.size() > 4096 ||
++        style.find_first_of("@\\\"'/") != std::string::npos ||
++        base::ToLowerASCII(style).contains("url(")) {
++      return;
++    }
++    boost_origin_ = origin;
++    boost_style_ = style;
++    ApplyBoost();
++  }
++
++  void PrimaryPageChanged(content::Page&) override {
++    // A restored back/forward cache entry has no new DOMContentLoaded event.
++    if (web_contents_) {
++      ApplyBoost();
++    }
++  }
++
++  void DOMContentLoaded(content::RenderFrameHost* frame) override {
++    if (web_contents_ && frame == web_contents_->GetPrimaryMainFrame()) {
++      ApplyBoost();
++    }
++  }
++
++  void ApplyBoost() {
++    if (boost_style_.empty() && !styled_origins_.contains(boost_origin_)) {
++      return;
++    }
++    auto* frame = web_contents_->GetPrimaryMainFrame();
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents_.get());
++    if (!tab || tab->GetBrowserWindowInterface() != window_->browser() ||
++        !frame->IsActive() ||
++        !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
++        frame->GetLastCommittedOrigin().Serialize() != boost_origin_) {
++      return;
++    }
++    // Only a stylesheet crosses into the isolated world. The script is fixed,
++    // checks the live origin again, and leaves author stylesheets intact.
++    const auto origin = base::WriteJson(base::Value(boost_origin_));
++    const auto style = base::WriteJson(base::Value(boost_style_));
++    if (!origin || !style) {
++      return;
++    }
++    if (!boost_style_.empty()) {
++      styled_origins_.insert(boost_origin_);
++    }
++    const std::string script = "(() => { if (location.origin !== " + *origin +
++                               ") return; const css = " + *style + R"JS(;
++        const key = Symbol.for('afterglow.boost');
++        const old = globalThis[key];
++        if (old) {
++          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== old);
++          delete globalThis[key];
++        }
++        if (css) {
++          const sheet = new CSSStyleSheet();
++          sheet.replaceSync(css);
++          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
++          globalThis[key] = sheet;
++        }
++      })())JS";
++    frame->ExecuteJavaScriptInIsolatedWorld(base::UTF8ToUTF16(script), {},
++                                            ISOLATED_WORLD_ID_CHROME_INTERNAL);
++  }
++
++  std::set<std::string> styled_origins_;
++  std::string boost_origin_;
++  std::string boost_style_;
++
++  void CanResumeEditor(int32_t x,
++                       int32_t y,
++                       CanResumeEditorCallback reply) override {
++    auto* frame =
++        web_contents_ ? web_contents_->GetPrimaryMainFrame() : nullptr;
++    if (!frame || !frame->IsActive() ||
++        !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
++        window_->browser()->GetTabStripModel()->GetActiveWebContents() !=
++            web_contents_.get()) {
++      std::move(reply).Run(false);
++      return;
++    }
++    // The host consumes the whole gesture. Only return a boolean, never
++    // editor contents or the identity of the element under the pointer.
++    auto script = base::StringPrintf(R"JS((() => {
++      const target = document.elementFromPoint(%d, %d);
++      const editor = document.activeElement;
++      return (target === document.body || target === document.documentElement) &&
++          !!editor && (editor.matches('input,textarea') || editor.isContentEditable);
++    })())JS",
++                                     x, y);
++    frame->ExecuteJavaScriptInIsolatedWorld(
++        base::UTF8ToUTF16(script),
++        base::BindOnce(
++            [](CanResumeEditorCallback callback, base::Value result) {
++              std::move(callback).Run(result.is_bool() && result.GetBool());
++            },
++            std::move(reply)),
++        ISOLATED_WORLD_ID_CHROME_INTERNAL);
++  }
++
++  void OpenNavigationTab(int32_t history_offset) override {
++    auto* browser = window_->browser();
++    if (!web_contents_ || browser->GetTabStripModel()->GetActiveWebContents() !=
++                              web_contents_.get()) {
++      return;
++    }
++    // Chromium clones the selected controller, preserving the original
++    // document, history index, referrer policy and POST safeguards.
++    constexpr auto target = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++    auto& controller = web_contents_->GetController();
++    if (history_offset == -1 && controller.CanGoBack()) {
++      chrome::GoBack(browser, target);
++    } else if (history_offset == 1 && controller.CanGoForward()) {
++      chrome::GoForward(browser, target);
++    } else if (history_offset == 0 && !web_contents_->IsLoading()) {
++      chrome::Reload(browser, target);
++    }
++  }
++
++  void SetPeekEnabled(bool enabled) override {
++    if (web_contents_) {
++      webui_browser::SetPeekEnabled(web_contents_.get(), enabled);
++    }
++  }
++
++  void SetPresented(bool visible) override {
++    if (web_contents_ && window_->IsVisible()) {
++      // A second pane can become visible without becoming the active tab.
++      if (visible && web_contents_->WasDiscarded()) {
++        web_contents_->GetController().LoadIfNecessary();
++      }
++      web_contents_->UpdateWebContentsVisibility(
++          visible ? content::Visibility::VISIBLE : content::Visibility::HIDDEN);
++    }
++  }
++
++  void SetPlayback(bool play) override {
++    auto* session = CurrentMediaSession();
++    if (!session || !session->GetMediaSessionInfoSync()->is_controllable) {
++      return;
++    }
++    if (play) {
++      session->Resume(content::MediaSession::SuspendType::kUI);
++    } else {
++      session->Suspend(content::MediaSession::SuspendType::kUI);
++    }
++  }
++
++  void EnterPictureInPicture() override {
++    auto* session = CurrentMediaSession();
++    if (session && web_contents_->HasPictureInPictureVideo()) {
++      session->ExitPictureInPicture();
++      return;
++    }
++    if (session &&
++        std::ranges::contains(
++            session->GetMediaSessionActionsSync(),
++            media_session::mojom::MediaSessionAction::kEnterPictureInPicture)) {
++      session->EnterPictureInPicture();
++    }
++  }
++
++  content::MediaSession* CurrentMediaSession() {
++    auto* tab =
++        web_contents_
++            ? tabs::TabInterface::MaybeGetFromContents(web_contents_.get())
++            : nullptr;
++    if (!tab || tab->GetBrowserWindowInterface() != window_->browser()) {
++      return nullptr;
++    }
++    return content::MediaSession::GetIfExists(web_contents_.get());
++  }
++
++  void MediaSessionCreated(content::MediaSession* session) override {
++    media_observer_.reset();
++    session->AddObserver(media_observer_.BindNewPipeAndPassRemote());
++  }
++
++  // Keep titles and metadata out of the control channel. The sidebar already
++  // has the title and favicon for tabs belonging to this window.
++  void MediaSessionInfoChanged(
++      media_session::mojom::MediaSessionInfoPtr info) override {
++    controllable_ = info->is_controllable;
++    playing_ = info->playback_state ==
++               media_session::mojom::MediaPlaybackState::kPlaying;
++    NotifyMedia();
++  }
++
++  void MediaSessionActionsChanged(
++      const std::vector<media_session::mojom::MediaSessionAction>& actions)
++      override {
++    can_enter_pip_ = std::ranges::contains(
++        actions,
++        media_session::mojom::MediaSessionAction::kEnterPictureInPicture);
++    NotifyMedia();
++  }
++
++  void MediaSessionMetadataChanged(
++      const std::optional<media_session::MediaMetadata>&) override {}
++  void MediaSessionImagesChanged(
++      const base::flat_map<media_session::mojom::MediaSessionImageType,
++                           std::vector<media_session::MediaImage>>&) override {}
++  void MediaSessionPositionChanged(
++      const std::optional<media_session::MediaPosition>&) override {}
++
++  void MediaPictureInPictureChanged(bool) override { NotifyMedia(); }
++
++  void NotifyMedia() {
++    if (!CurrentMediaSession()) {
++      return;
++    }
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents_.get());
++    if (auto* page = GetOwnerPage(tab)) {
++      page->MediaChanged(tabs_api::NodeId::FromTabHandle(tab->GetHandle()),
++                         controllable_, playing_, can_enter_pip_,
++                         web_contents_->HasPictureInPictureVideo());
++    }
++  }
++
++  void SetMuted(bool muted) override {
++    if (web_contents_) {
++      SetTabAudioMuted(web_contents_.get(), muted,
++                       TabMutedReason::kAudioIndicator, std::string());
++    }
++  }
++
++  webui_browser::mojom::Page* GetOwnerPage(tabs::TabInterface* tab) const {
++    auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
++    auto* window = browser ? WebUIBrowserWindow::FromBrowser(browser) : nullptr;
++    auto* controller = window ? window->GetWebUIBrowserUI() : nullptr;
++    return controller ? controller->page() : nullptr;
++  }
++
++  // A color-scheme change can repaint an inactive split pane without a
++  // navigation, load event or change to the active tab.
++  void DidChangeThemeColor() override { OnBackgroundColorChanged(); }
++
++  void OnBackgroundColorChanged() override {
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
++    if (auto* page = GetOwnerPage(tab)) {
++      auto color = web_contents()->GetThemeColor();
++      if (!color || !SkColorGetA(*color)) {
++        color = web_contents()->GetBackgroundColor();
++      }
++      page->TabBackgroundChanged(
++          tabs_api::NodeId::FromTabHandle(tab->GetHandle()),
++          color && SkColorGetA(*color)
++              ? base::StringPrintf("#%06x", *color & 0xffffffu)
++              : "");
++    }
++  }
++
++  // TabAlert::kAudioMuting expires when playback stops. The actual mute
++  // setting and the user's ability to reverse it survive a pause.
++  void DidUpdateAudioMutingState(bool muted) override {
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
++    if (auto* page = GetOwnerPage(tab)) {
++      page->TabMuteChanged(tabs_api::NodeId::FromTabHandle(tab->GetHandle()),
++                           muted);
++    }
++  }
++
++  void Inspect(bool console) override {
++    if (web_contents_) {
++      DevToolsWindow::OpenDevToolsWindow(
++          web_contents_.get(),
++          console ? DevToolsToggleAction::ShowConsolePanel()
++                  : DevToolsToggleAction::ShowElementsPanel(),
++          DevToolsOpenedByAction::kMainMenuOrMainShortcut);
++    }
++  }
++
+   void Navigate(const GURL& src) override {
++    // The trusted Command Bar also navigates existing tabs to local files.
++    // Mounted shares have ordinary paths under /Volumes, never a remote host.
++    const bool local_file = src.SchemeIsFile() && !src.has_host();
++    if (!web_contents_ || !src.is_valid() ||
++        !(src.SchemeIsHTTPOrHTTPS() || src.SchemeIs("chrome") || local_file)) {
++      return;
++    }
+     content::NavigationController::LoadURLParams load_url_params(src);
+     web_contents_->GetController().LoadURLWithParams(load_url_params);
+   }
+@@ -81,7 +453,7 @@ class WebUIBrowserGuestHandler
+   }
+ 
+   void GoBack() override {
+-    if (web_contents_->GetController().CanGoBack()) {
++    if (web_contents_ && web_contents_->GetController().CanGoBack()) {
+       web_contents_->GetController().GoBack();
+     }
+   }
+@@ -95,18 +467,27 @@ class WebUIBrowserGuestHandler
+   }
+ 
+   void GoForward() override {
+-    if (web_contents_->GetController().CanGoForward()) {
++    if (web_contents_ && web_contents_->GetController().CanGoForward()) {
+       web_contents_->GetController().GoForward();
+     }
+   }
+ 
+   void Reload() override {
+-    web_contents_->GetController().Reload(content::ReloadType::NORMAL, true);
++    if (web_contents_) {
++      web_contents_->GetController().Reload(content::ReloadType::NORMAL, true);
++    }
+   }
+ 
+-  void StopLoading() override { web_contents_->Stop(); }
++  void StopLoading() override {
++    if (web_contents_) {
++      web_contents_->Stop();
++    }
++  }
+ 
+   void OpenPageInfoMenu() override {
++    if (!web_contents_ || !window_->GetLocationBar()->GetChipAnchor()) {
++      return;
++    }
+     std::unique_ptr<PageInfoBubbleSpecification> specification =
+         PageInfoBubbleSpecification::Builder(
+             window_->GetLocationBar()->GetChipAnchor()->anchor,
+@@ -120,6 +501,17 @@ class WebUIBrowserGuestHandler
+   }
+ 
+   void GetSecurityIcon(GetSecurityIconCallback callback) override {
++    // The location bar reports only the active tab's security state. Don't
++    // reuse it for a background pane or a navigation still in progress.
++    if (!web_contents_ ||
++        window_->browser()->GetTabStripModel()->GetActiveWebContents() !=
++            web_contents_.get() ||
++        web_contents_->GetVisibleURL() !=
++            web_contents_->GetLastCommittedURL()) {
++      std::move(callback).Run(
++          webui_browser::mojom::SecurityIcon::HttpChromeRefresh);
++      return;
++    }
+     auto* icon = &LocationBarModel::From(window_->browser())->GetVectorIcon();
+     webui_browser::mojom::SecurityIcon icon_type;
+     if (icon == &(features::IsRoundedIconsEnabled()
+@@ -162,8 +554,8 @@ class WebUIBrowserGuestHandler
+                              : omnibox::kOfflinePinOldIcon)) {
+       icon_type = webui_browser::mojom::SecurityIcon::OfflinePin;
+     } else {
+-      CHECK(false) << "Add new icon to webui_browsers's browser.mojom and "
+-                   << "app.ts and icons.html.ts.";
++      // Never show a secure indicator for an unknown location-bar state.
++      icon_type = webui_browser::mojom::SecurityIcon::HttpChromeRefresh;
+     }
+     std::move(callback).Run(icon_type);
+   }
+@@ -178,6 +570,156 @@ class WebUIBrowserGuestHandler
+ 
+ WebUIBrowserPageHandler::~WebUIBrowserPageHandler() = default;
+ 
++void WebUIBrowserPageHandler::RequestPermissionChips() {
++  if (auto* window = GetBrowserWindow()) {
++    window->GetLocationBar()->OnChanged();
++  }
++}
++
++void WebUIBrowserPageHandler::PermissionChipInput(
++    bool indicator,
++    uint32_t token,
++    webui_browser::mojom::PermissionChipEvent event) {
++  if (auto* window = GetBrowserWindow()) {
++    static_cast<WebUIStubLocationBar*>(window->GetLocationBar())
++        ->HandlePermissionInput(indicator, token, event);
++  }
++}
++
++void WebUIBrowserPageHandler::GetExtensionActions(
++    GetExtensionActionsCallback callback) {
++  auto* browser = GetBrowser();
++  if (!browser) {
++    std::move(callback).Run(std::nullopt, {});
++    return;
++  }
++  auto snapshot = WebUIExtensionActions::SnapshotForSettings(*browser);
++  std::move(callback).Run(snapshot.tab_id, std::move(snapshot.actions));
++}
++
++void WebUIBrowserPageHandler::ExtensionCommand(
++    webui_browser::mojom::ExtensionOperation operation,
++    const std::string& id,
++    const std::optional<tabs_api::NodeId>& tab_id,
++    ExtensionCommandCallback callback) {
++  auto* browser = GetBrowser();
++  const bool success = browser && WebUIExtensionActions::Perform(
++                                      *browser, operation, id, tab_id);
++  std::move(callback).Run(success);
++}
++
++void WebUIBrowserPageHandler::MovePinnedExtension(
++    const std::string& id,
++    const std::string& target,
++    MovePinnedExtensionCallback callback) {
++  auto* browser = GetBrowser();
++  std::move(callback).Run(
++      browser && WebUIExtensionActions::MovePinned(*browser, id, target));
++}
++
++#if !BUILDFLAG(IS_MAC)
++void WebUIBrowserPageHandler::GetWorkspaceSymbols(
++    GetWorkspaceSymbolsCallback callback) {
++  std::move(callback).Run({});
++}
++
++void WebUIBrowserPageHandler::ShowContextActions(
++    int32_t x,
++    int32_t y,
++    std::vector<webui_browser::mojom::ContextActionPtr> actions,
++    ShowContextActionsCallback callback) {
++  std::move(callback).Run(-1);
++}
++
++void WebUIBrowserPageHandler::ShowCommandMenu(
++    int32_t x,
++    int32_t y,
++    bool has_text,
++    bool has_selection,
++    const std::string& service_text,
++    ShowCommandMenuCallback callback) {
++  std::move(callback).Run(webui_browser::mojom::CommandMenuResult::kDismissed);
++}
++
++void WebUIBrowserPageHandler::SetWorkspaceMenuState(
++    webui_browser::mojom::WorkspaceMenuStatePtr state) {}
++
++void WebUIBrowserPageHandler::ConfirmDeleteSpace(
++    const std::string& space,
++    const std::string& destination,
++    ConfirmDeleteSpaceCallback callback) {
++  std::move(callback).Run(false);
++}
++
++void WebUIBrowserPageHandler::ClearSiteData(const GURL& site,
++                                            bool cookies,
++                                            ClearSiteDataCallback callback) {
++  std::move(callback).Run(false);
++}
++void WebUIBrowserPageHandler::ShareLink(const GURL& url) {}
++void WebUIBrowserPageHandler::ShareLinks(const std::string&,
++                                         const std::vector<std::string>&,
++                                         ShareLinksCallback reply) {
++  std::move(reply).Run(false);
++}
++void WebUIBrowserPageHandler::AlignmentHaptic() {}
++
++void WebUIBrowserPageHandler::ListenForLittle(bool,
++                                              ListenForLittleCallback reply) {
++  std::move(reply).Run(false);
++}
++void WebUIBrowserPageHandler::ClaimTab(const std::string&,
++                                       const std::string&,
++                                       ClaimTabCallback reply) {
++  std::move(reply).Run(false);
++}
++void WebUIBrowserPageHandler::HandOffToWindow(
++    const std::string&,
++    const std::string&,
++    std::vector<webui_browser::mojom::WorkspaceMoveTabPtr>,
++    HandOffToWindowCallback reply) {
++  std::move(reply).Run(false, {});
++}
++
++void WebUIBrowserPageHandler::CanPasteWebURL(CanPasteWebURLCallback callback) {
++  std::move(callback).Run(false);
++}
++
++void WebUIBrowserPageHandler::TrashDownload(const std::string& guid,
++                                            TrashDownloadCallback callback) {
++  std::move(callback).Run(false);
++}
++
++void WebUIBrowserPageHandler::DownloadThumbnail(
++    const std::string& guid,
++    DownloadThumbnailCallback callback) {
++  std::move(callback).Run({});
++}
++
++void WebUIBrowserPageHandler::MoveTabsToWindowAtPointer(
++    const std::string& move_id,
++    std::vector<webui_browser::mojom::WorkspaceMoveTabPtr> tabs,
++    MoveTabsToWindowAtPointerCallback callback) {
++  std::move(callback).Run(false, {});
++}
++
++void WebUIBrowserPageHandler::SetWindowMaterial(
++    webui_browser::mojom::WindowMaterialPtr material,
++    bool adjusting,
++    bool preview) {}
++
++void WebUIBrowserPageHandler::ConfigureFrame(
++    const std::vector<std::string>& shortcuts,
++    bool show_controls,
++    bool overlay,
++    const std::string& appearance,
++    double sidebar_width,
++    bool muted,
++    bool watch_sidebar_edge,
++    bool allow_space_swipes,
++    bool dragging_tabs) {}
++#endif
++
+ // static
+ void WebUIBrowserPageHandler::CreateForRenderFrameHost(
+     content::RenderFrameHost& render_frame_host,
+@@ -192,19 +734,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+     const tabs_api::NodeId& tab_id,
+     mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
+     GetGuestIdForTabIdCallback callback) {
+-  tabs::TabInterface* tab = nullptr;
+-  std::optional<tabs::TabHandle> maybe_tab_handle = tab_id.ToTabHandle();
+-  if (maybe_tab_handle) {
+-    tab = maybe_tab_handle->Get();
+-  }
+-
+-  if (!tab) {
+-    mojo::ReportBadMessage("Invalid tab id");
++  auto handle = tab_id.ToTabHandle();
++  if (!handle) {
++    std::move(callback).Run(std::nullopt);
++    mojo::ReportBadMessage("Expected a tab id");
+     return;
+   }
+-  content::WebContents* tab_contents = tab->GetContents();
+-  if (tab_contents == nullptr) {
+-    mojo::ReportBadMessage("Tab has no contents");
++
++  // The strip observation and this request use different pipes. A direct
++  // download may have already closed its transient tab, or a live tab may
++  // have moved to another window. Never attach a foreign surface.
++  auto* tab = handle->Get();
++  auto* tab_contents = tab ? tab->GetContents() : nullptr;
++  auto* browser = GetBrowser();
++  if (!tab_contents || !browser ||
++      browser->GetTabStripModel()->GetIndexOfWebContents(tab_contents) ==
++          TabStripModel::kNoTab) {
++    std::move(callback).Run(std::nullopt);
+     return;
+   }
+ 
+@@ -219,6 +765,615 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+   std::move(callback).Run(embedded_handle->id());
+ }
+ 
++namespace {
++
++// Only expose a host and path for completion. In particular, sign-in redirects
++// can contain transient credentials in their query or fragment.
++GURL CommandAddress(const history::URLRow& row) {
++  const GURL& url = row.url();
++  if (row.hidden() || row.last_visit().is_null() || !url.is_valid() ||
++      url.spec().size() > 4096 || !url.SchemeIsHTTPOrHTTPS() ||
++      url.has_username() || url.has_password()) {
++    return {};
++  }
++  GURL::Replacements parts;
++  parts.ClearQuery();
++  parts.ClearRef();
++  return url.ReplaceComponents(parts);
++}
++
++// Runs on the history sequence, using the same indexed prefix query as the
++// omnibox. A normal history search only returns the end of a redirect chain.
++void ReadCommandHistory(
++    const std::string& prefix,
++    base::WeakPtr<WebUIBrowserPageHandler> request,
++    webui_browser::mojom::PageHandler::GetCommandHistoryCallback reply,
++    history::HistoryBackend* backend,
++    history::URLDatabase* db) {
++  std::vector<webui_browser::mojom::CommandVisitPtr> results;
++  // Avoid queuing full redirect walks behind an obsolete keystroke. The weak
++  // pointer is only a cancellation hint here. Never dereference it off UI.
++  if (!db || !request.MaybeValid()) {
++    std::move(reply).Run(std::move(results));
++    return;
++  }
++
++  constexpr size_t kMaxAddresses = 48;
++  std::set<GURL> seen;
++  for (const char* scheme :
++       {"https://", "https://www.", "http://", "http://www."}) {
++    history::URLRows rows;
++    const std::string full_prefix = scheme + prefix;
++    db->AutocompleteForPrefix(full_prefix, 8, false, &rows);
++    // A heavily visited subtree can push its exact parent out of the top 8.
++    if (rows.size() == 8) {
++      const GURL exact(full_prefix);
++      history::URLRow match;
++      if (exact.is_valid() && db->GetRowForURL(exact, &match)) {
++        rows.insert(rows.begin(), std::move(match));
++      }
++    }
++    for (const auto& row : rows) {
++      if (!request.MaybeValid()) {
++        std::move(reply).Run({});
++        return;
++      }
++      const GURL candidate = CommandAddress(row);
++      if (candidate.is_empty() || seen.contains(candidate)) {
++        continue;
++      }
++      // A later direct visit to a landing page need not have the same
++      // redirects. Look back a few visits for its original typed address.
++      auto recent = backend->GetMostRecentVisitsForGurl(
++          row.url(), 12, history::VisitQuery404sPolicy::kExclude404s);
++      if (!recent.success || recent.visits.empty()) {
++        continue;
++      }
++      history::URLRows chain;
++      for (const auto& visit : recent.visits) {
++        if (visit.transition & ui::PAGE_TRANSITION_CHAIN_START) {
++          continue;
++        }
++        for (const auto& hop : backend->GetRedirectChain(visit)) {
++          history::URLRow previous;
++          if (hop.url_id != row.id() && db->GetURLRow(hop.url_id, &previous)) {
++            chain.push_back(std::move(previous));
++          }
++        }
++        break;
++      }
++      chain.push_back(row);
++      // Client redirects that don't replace their entry keep CHAIN_END set.
++      for (const auto& url : backend->QueryRedirectsFrom(row.url())) {
++        history::URLRow next;
++        if (db->GetRowForURL(url, &next)) {
++          chain.push_back(std::move(next));
++        }
++      }
++      // A standalone address with parameters (for example a search result)
++      // cannot be safely reconstructed from its path alone.
++      if (chain.size() == 1 && (row.url().has_query() || row.url().has_ref())) {
++        continue;
++      }
++      const auto& last = chain.back();
++      const GURL landing = CommandAddress(last);
++      for (const auto& hop : chain) {
++        GURL url = CommandAddress(hop);
++        if (url.is_empty() || !seen.insert(url).second) {
++          continue;
++        }
++        results.push_back(webui_browser::mojom::CommandVisit::New(
++            url, landing.is_empty() ? url : landing,
++            base::UTF16ToUTF8(hop.title().empty() && !landing.is_empty()
++                                  ? last.title()
++                                  : hop.title()),
++            hop.visit_count(), hop.typed_count(),
++            hop.last_visit().InMillisecondsFSinceUnixEpochIgnoringNull()));
++        if (results.size() == kMaxAddresses) {
++          std::move(reply).Run(std::move(results));
++          return;
++        }
++      }
++    }
++  }
++  std::move(reply).Run(std::move(results));
++}
++
++}  // namespace
++
++void WebUIBrowserPageHandler::GetCommandHistory(
++    const std::string& prefix,
++    GetCommandHistoryCallback callback) {
++  history_requests_.InvalidateWeakPtrs();
++  auto* browser = GetBrowser();
++  auto* profile = browser ? browser->GetProfile() : nullptr;
++  if (!profile || profile->IsOffTheRecord() || prefix.empty() ||
++      prefix.size() > 512 ||
++      prefix.find_first_of(" \t\r\n@?#") != std::string::npos) {
++    std::move(callback).Run({});
++    return;
++  }
++  auto* service = HistoryServiceFactory::GetForProfile(
++      profile, ServiceAccessType::IMPLICIT_ACCESS);
++  if (!service) {
++    std::move(callback).Run({});
++    return;
++  }
++  service->ScheduleDBTaskForUI(base::BindOnce(
++      &ReadCommandHistory, prefix, history_requests_.GetWeakPtr(),
++      base::BindPostTaskToCurrentDefault(std::move(callback))));
++}
++
++void WebUIBrowserPageHandler::SearchUrl(const std::string& query,
++                                        SearchUrlCallback callback) {
++  auto* provider =
++      TemplateURLServiceFactory::GetForProfile(GetBrowser()->GetProfile());
++  GURL url;
++  if (provider) {
++    url = provider->GenerateSearchURLForDefaultSearchProvider(
++        base::UTF8ToUTF16(query));
++  }
++  std::move(callback).Run(url);
++}
++
++void WebUIBrowserPageHandler::OpenLittleWindow(const std::optional<GURL>& url) {
++  auto* parent = GetBrowser();
++  if (!parent) {
++    return;
++  }
++  // Reopening a link should bring back its page, including in-page state.
++  // Only consider Little windows belonging to this workspace.
++  if (url && url->SchemeIsHTTPOrHTTPS()) {
++    WebUIBrowserWindow* existing = nullptr;
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* candidate) {
++          auto* window = WebUIBrowserWindow::FromBrowser(candidate);
++          if (!window || window->little_parent() != parent) {
++            return true;
++          }
++          auto* tab = candidate->GetTabStripModel()->GetActiveWebContents();
++          if (tab && tab->GetVisibleURL() == *url) {
++            existing = window;
++            return false;
++          }
++          return true;
++        });
++    if (existing) {
++      existing->Show();
++      return;
++    }
++  }
++  auto* child = chrome::OpenEmptyWindow(parent->GetProfile(), false);
++  if (!child) {
++    return;
++  }
++  webui_browser::ConfigureLittleWindow(parent, child, !url);
++  if (WebUIBrowserWindow::FromBrowser(child)) {
++    if (url && url->is_valid() && url->SchemeIsHTTPOrHTTPS()) {
++      auto* tab = child->GetTabStripModel()->GetActiveWebContents();
++      if (tab) {
++        content::NavigationController::LoadURLParams params(*url);
++        tab->GetController().LoadURLWithParams(params);
++      }
++    }
++  }
++}
++
++void WebUIBrowserPageHandler::ExpandLittleWindow(
++    ExpandLittleWindowCallback callback) {
++  auto* window = GetBrowserWindow();
++  if (window && window->little_parent()) {
++    webui_browser::ConfigureLittleWindow(window->little_parent(), GetBrowser());
++  }
++  std::move(callback).Run();
++}
++
++void WebUIBrowserPageHandler::PrepareTab(const tabs_api::NodeId& tab_id,
++                                         int32_t width,
++                                         int32_t height,
++                                         PrepareTabCallback callback) {
++  auto* window = GetBrowserWindow();
++  auto handle = tab_id.ToTabHandle();
++  auto* tab = handle ? handle->Get() : nullptr;
++  const gfx::Size size(width, height);
++  if (window && tab && tab->GetBrowserWindowInterface() == GetBrowser() &&
++      !size.IsEmpty() &&
++      gfx::Rect(window->GetBounds().size()).Contains(gfx::Rect(size))) {
++    tab->GetContents()->Resize(gfx::Rect(size));
++  }
++  std::move(callback).Run();
++}
++
++void WebUIBrowserPageHandler::OpenBrowserWindow(bool incognito) {
++  if (auto* browser = GetBrowser()) {
++    chrome::ExecuteCommand(
++        browser, incognito ? IDC_NEW_INCOGNITO_WINDOW : IDC_NEW_WINDOW);
++  }
++}
++
++void WebUIBrowserPageHandler::ReloadIgnoringCache() {
++  if (auto* browser = GetBrowser()) {
++    chrome::ExecuteCommand(browser, IDC_RELOAD_BYPASSING_CACHE);
++  }
++}
++
++void WebUIBrowserPageHandler::FindInPage() {
++  if (auto* browser = GetBrowser()) {
++    chrome::ExecuteCommand(browser, IDC_FIND);
++  }
++}
++
++void WebUIBrowserPageHandler::DeveloperAction(
++    const std::string& action,
++    DeveloperActionCallback callback) {
++  auto* browser = GetBrowser();
++  if (action == "task-manager") {
++    std::move(callback).Run(browser &&
++                            chrome::ExecuteCommand(browser, IDC_TASK_MANAGER));
++    return;
++  }
++  auto* contents =
++      browser ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
++  if (!contents || webui_browser::IsEmptyCanvas(browser)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  if (action == "source" || action == "tools" || action == "zoom-in" ||
++      action == "zoom-out") {
++    const int command = action == "source"    ? IDC_VIEW_SOURCE
++                        : action == "tools"   ? IDC_DEV_TOOLS
++                        : action == "zoom-in" ? IDC_ZOOM_PLUS
++                                              : IDC_ZOOM_MINUS;
++    std::move(callback).Run(chrome::ExecuteCommand(browser, command));
++    return;
++  }
++  if (action == "capture-full") {
++    auto* service =
++        page_content_annotations::PageContentScreenshotServiceFactory::
++            GetForProfile(browser->GetProfile());
++    if (!service || !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++      std::move(callback).Run(false);
++      return;
++    }
++    // Paint Preview captures the scrollable document in memory without
++    // changing the page's viewport or scrolling through private content.
++    const auto sequence =
++        ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
++            ui::ClipboardBuffer::kCopyPaste);
++    service->RequestScreenshot(
++        contents,
++        {.clip_rect = gfx::Rect(),
++         .scale_factor = 1.0,
++         .redaction_params = {},
++         .max_per_capture_bytes = 32 * 1024 * 1024},
++        base::BindOnce(
++            [](DeveloperActionCallback reply,
++               base::WeakPtr<content::WebContents> target,
++               content::WeakDocumentPtr document,
++               ui::ClipboardSequenceNumberToken before,
++               base::expected<const SkBitmap*, std::string> result) {
++              // A delayed capture must not overwrite a later copy.
++              const bool valid =
++                  result.has_value() && *result && !(*result)->drawsNothing() &&
++                  (*result)->computeByteSize() <= 128u * 1024 * 1024 &&
++                  target &&
++                  target->GetVisibility() == content::Visibility::VISIBLE &&
++                  document.AsRenderFrameHostIfValid() ==
++                      target->GetPrimaryMainFrame() &&
++                  ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
++                      ui::ClipboardBuffer::kCopyPaste) == before;
++              if (valid) {
++                ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
++                    .WriteImage(**result);
++              }
++              std::move(reply).Run(valid);
++            },
++            std::move(callback), contents->GetWeakPtr(),
++            contents->GetPrimaryMainFrame()->GetWeakDocumentPtr(), sequence));
++    return;
++  }
++  if (action == "capture-window") {
++    contents = controller_->web_ui()->GetWebContents();
++  }
++  if ((action == "capture" || action == "capture-window") &&
++      contents->GetRenderWidgetHostView()) {
++    contents->GetRenderWidgetHostView()->CopyFromSurface(
++        gfx::Rect(), gfx::Size(), base::Seconds(2),
++        base::BindOnce(
++            [](DeveloperActionCallback reply,
++               const content::CopyFromSurfaceResult& result) {
++              const bool success = result && !result->bitmap.drawsNothing();
++              if (success) {
++                ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
++                    .WriteImage(result->bitmap);
++              }
++              std::move(reply).Run(success);
++            },
++            std::move(callback)));
++    return;
++  }
++  if (action != "console" && action != "network" && action != "inspect") {
++    std::move(callback).Run(false);
++    return;
++  }
++  auto* dock = DevToolsWindow::GetInTabWebContents(contents, nullptr);
++  if (dock && action != "inspect") {
++    auto* handle = surface_embed::SurfaceEmbedHandle::FromWebContents(dock);
++    auto* bindings = DevToolsUIBindings::ForWebContents(dock);
++    if (bindings && handle &&
++        (devtools_id_ != handle->id() || devtools_panel_ != action)) {
++      devtools_id_ = handle->id();
++      devtools_panel_ = action;
++      bindings->CallClientMethod("DevToolsAPI", "showPanel",
++                                 base::Value(action));
++      std::move(callback).Run(true);
++      return;
++    }
++  }
++  chrome::ToggleDevToolsWindow(
++      browser,
++      action == "network"   ? DevToolsToggleAction::ShowNetworkPanel()
++      : action == "console" ? DevToolsToggleAction::ShowConsolePanel()
++                            : DevToolsToggleAction::Inspect(),
++      DevToolsOpenedByAction::kMainMenuOrMainShortcut);
++  devtools_panel_ = action;
++  if (auto* opened =
++          DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
++    auto* tools = opened->GetDevToolsWebContents().get();
++    if (tools) {
++      surface_embed::SurfaceEmbedHandle::CreateForWebContents(tools);
++      devtools_id_ =
++          surface_embed::SurfaceEmbedHandle::FromWebContents(tools)->id();
++    }
++  }
++  std::move(callback).Run(true);
++}
++
++void WebUIBrowserPageHandler::PromoteLittleWindow(
++    const std::string& destination) {
++  auto* window = GetBrowserWindow();
++  auto* parent = window ? window->little_parent() : nullptr;
++  if (!parent || !parent->GetWindow() || !window->browser() ||
++      webui_browser::IsEmptyCanvas(window->browser())) {
++    return;
++  }
++  auto* model = window->browser()->GetTabStripModel();
++  auto* target = WebUIBrowserWindow::FromBrowser(parent);
++  auto* ui = target ? target->GetWebUIBrowserUI() : nullptr;
++  if (ui && ui->page()) {
++    ui->page()->PromotedTab(
++        tabs_api::NodeId::FromTabHandle(model->GetActiveTab()->GetHandle()),
++        destination);
++  }
++  // A move preserves the renderer, navigation entries and document state.
++  const bool close_canvas =
++      model->count() == 2 &&
++      model->GetWebContentsAt(1 - model->active_index())->GetVisibleURL() ==
++          GURL(chrome::kChromeUINewTabURL);
++  chrome::MoveTabsToExistingWindow(window->browser(), parent,
++                                   {model->active_index()});
++  if (close_canvas && controller_) {
++    window->Close();
++  }
++}
++
++// Application quit may close the strip before macOS closes the window.
++void WebUIBrowserPageHandler::WillCloseAllTabs(TabStripModel* model) {
++  if (controller_ && controller_->page()) {
++    controller_->page()->WorkspaceClosing(true, /*forget=*/false);
++  }
++}
++
++void WebUIBrowserPageHandler::CloseAllTabsStopped(
++    TabStripModel* model,
++    CloseAllStoppedReason reason) {
++  if (reason == kCloseAllCanceled && controller_ && controller_->page()) {
++    controller_->page()->WorkspaceClosing(false, /*forget=*/false);
++  }
++}
++
++namespace {
++
++webui_browser::mojom::DownloadState LibraryDownloadState(
++    const download::DownloadItem& item) {
++  using State = webui_browser::mojom::DownloadState;
++  if (item.IsDangerous() || item.IsInsecure()) {
++    return State::kBlocked;
++  }
++  switch (item.GetState()) {
++    case download::DownloadItem::IN_PROGRESS:
++      return item.IsPaused() ? State::kPaused : State::kRunning;
++    case download::DownloadItem::COMPLETE:
++      return item.GetFileExternallyRemoved() ? State::kRemoved
++                                             : State::kComplete;
++    case download::DownloadItem::CANCELLED:
++      return State::kCancelled;
++    case download::DownloadItem::INTERRUPTED:
++      return State::kInterrupted;
++    case download::DownloadItem::MAX_DOWNLOAD_STATE:
++      NOTREACHED();
++  }
++}
++
++webui_browser::mojom::DownloadPtr LibraryDownload(
++    download::DownloadItem& item) {
++  const auto state = LibraryDownloadState(item);
++  const bool available =
++      state == webui_browser::mojom::DownloadState::kComplete;
++  return webui_browser::mojom::Download::New(
++      item.GetGuid(), item.GetFileNameToReportUser().AsUTF8Unsafe(),
++      std::string(item.GetURL().host()), item.PercentComplete(), state,
++      item.GetReceivedBytes(), item.GetTotalBytes(), item.CurrentSpeed(),
++      item.CanResume(), available && item.CanShowInFolder(),
++      available && item.CanOpenDownload());
++}
++
++}  // namespace
++
++void WebUIBrowserPageHandler::OnManagerInitialized(
++    content::DownloadManager* manager) {
++  if (controller_ && controller_->page()) {
++    controller_->page()->DownloadsReady();
++  }
++}
++
++void WebUIBrowserPageHandler::OnDownloadUpdated(
++    content::DownloadManager* manager,
++    download::DownloadItem* item) {
++  if (controller_ && controller_->page() && !item->IsTransient()) {
++    controller_->page()->DownloadChanged(LibraryDownload(*item));
++  }
++}
++
++void WebUIBrowserPageHandler::OnDownloadRemoved(
++    content::DownloadManager* manager,
++    download::DownloadItem* item) {
++  if (controller_ && controller_->page() && !item->IsTransient()) {
++    controller_->page()->DownloadRemoved(item->GetGuid());
++  }
++}
++
++void WebUIBrowserPageHandler::OnDownloadCreated(
++    content::DownloadManager* manager,
++    download::DownloadItem* item) {
++  if (!controller_ || !controller_->page() || item->IsTransient() ||
++      item->GetState() != download::DownloadItem::IN_PROGRESS) {
++    return;
++  }
++  OnDownloadUpdated(manager, item);
++  // The first download can start while history is still being loaded.
++  // Only the window that initiated a file should react to its creation.
++  auto* source = content::DownloadItemUtils::GetOriginalWebContents(item);
++  auto* browser = GetBrowser();
++  if (!browser || (source && browser->GetTabStripModel()->GetIndexOfWebContents(
++                                 source) == TabStripModel::kNoTab)) {
++    return;
++  }
++  if (!source &&
++      (!manager->IsManagerInitialized() || !GetBrowserWindow()->IsActive())) {
++    return;
++  }
++  controller_->page()->DownloadStarted(item->GetOriginalUrl().spec());
++}
++
++void WebUIBrowserPageHandler::GetDownloads(GetDownloadsCallback callback) {
++  std::vector<webui_browser::mojom::DownloadPtr> result;
++  content::DownloadManager::DownloadVector items;
++  if (auto* manager = downloads_.GetManager()) {
++    // History loading is deferred until a downloads surface opens. The Library
++    // replaces the toolbar bubble. OnManagerInitialized refreshes this
++    // snapshot.
++    if (auto* service = DownloadCoreServiceFactory::GetForBrowserContext(
++            manager->GetBrowserContext())) {
++      service->InitializeHistory(
++          DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble);
++    }
++    manager->GetAllDownloads(&items);
++    // Deletions in Finder arrive through OnDownloadUpdated.
++    manager->CheckForHistoryFilesRemoval();
++  }
++  std::ranges::sort(items, std::greater<>(),
++                    &download::DownloadItem::GetStartTime);
++  for (download::DownloadItem* item : items) {
++    if (!item->IsTransient()) {
++      result.push_back(LibraryDownload(*item));
++    }
++  }
++  std::move(callback).Run(std::move(result));
++}
++
++download::DownloadItem* WebUIBrowserPageHandler::FindDownloadForAction(
++    const std::string& guid) {
++  auto* manager = downloads_.GetManager();
++  bool selected = false;
++#if BUILDFLAG(IS_MAC)
++  selected = !guid.empty() && selected_download_ == guid &&
++             base::TimeTicks::Now() < download_selection_expires_;
++  selected_download_.clear();
++#endif
++  if (!manager || !controller_ ||
++      (!selected &&
++       !controller_->web_ui()->GetWebContents()->HasRecentInteraction())) {
++    return nullptr;
++  }
++  auto* item = manager->GetDownloadByGuid(guid);
++  if (!item || item->IsTransient() || item->IsDangerous() ||
++      item->IsInsecure()) {
++    return nullptr;
++  }
++  return item;
++}
++
++void WebUIBrowserPageHandler::OpenDownload(const std::string& guid) {
++  auto* item = FindDownloadForAction(guid);
++  if (item &&
++      LibraryDownloadState(*item) ==
++          webui_browser::mojom::DownloadState::kComplete &&
++      item->CanOpenDownload()) {
++    item->OpenDownload();
++  }
++}
++
++void WebUIBrowserPageHandler::RevealDownload(const std::string& guid) {
++  auto* item = FindDownloadForAction(guid);
++  if (item &&
++      LibraryDownloadState(*item) ==
++          webui_browser::mojom::DownloadState::kComplete &&
++      item->CanShowInFolder()) {
++    item->ShowDownloadInShell();
++  }
++}
++
++void WebUIBrowserPageHandler::DownloadCommand(
++    const std::string& guid,
++    webui_browser::mojom::DownloadOperation operation) {
++  auto* item = FindDownloadForAction(guid);
++  if (!item) {
++    return;
++  }
++  using Operation = webui_browser::mojom::DownloadOperation;
++  using State = webui_browser::mojom::DownloadState;
++  const auto state = LibraryDownloadState(*item);
++  switch (operation) {
++    case Operation::kPause:
++      if (state == State::kRunning) {
++        item->Pause();
++      }
++      break;
++    case Operation::kResume:
++      if ((state == State::kPaused || state == State::kInterrupted) &&
++          item->CanResume()) {
++        item->Resume(/*user_resume=*/true);
++      }
++      break;
++    case Operation::kCancel:
++      if (state == State::kPaused || state == State::kRunning) {
++        item->Cancel(/*user_cancel=*/true);
++      }
++      break;
++    case Operation::kRemove:
++      // Remove the history entry only. Never discard a resumable partial file.
++      if (item->IsDone()) {
++        item->Remove();
++      }
++      break;
++    case Operation::kDrag: {
++      if (state != State::kComplete || !item->CanShowInFolder() ||
++          item->GetTargetFilePath().empty()) {
++        return;
++      }
++      auto view = controller_->web_ui()->GetWebContents()->GetNativeView();
++      if (view) {
++        base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop
++            allow;
++        // AppKit provides the file icon. Paths never enter the renderer.
++        DragDownloadItem(item, nullptr, view);
++      }
++      break;
++    }
++  }
++}
++
+ void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
+   content::WebContents::CreateParams params(GetBrowser()->GetProfile());
+   tab_search_contents_ = content::WebContents::Create(params);
+@@ -245,7 +1400,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+   ui::TrackedElement* app_menu_button =
+       BrowserElements::From(GetBrowser())
+           ->GetElement(kToolbarAppMenuButtonElementId);
+-  CHECK(app_menu_button) << "App menu button not found";
++  if (!app_menu_button) {
++    return;
++  }
+   menu_model_ =
+       std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
+   menu_model_->Init();
+@@ -292,10 +1449,6 @@ void WebUIBrowserPageHandler::Close() {
+ }
+ 
+ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+-  back_forward_menu_runner_.reset();
+-  back_forward_menu_model_adapter_.reset();
+-  back_forward_menu_model_.reset();
+-
+   content::WebContents* web_contents =
+       GetBrowser()->GetTabStripModel()->GetActiveWebContents();
+   if (!web_contents) {
+@@ -310,16 +1463,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+     return;
+   }
+ 
++  RunHistoryMenu(is_back, button_element->GetScreenBounds());
++}
++
++void WebUIBrowserPageHandler::ShowPaneHistory(const tabs_api::NodeId& tab_id,
++                                              bool is_back,
++                                              int32_t x,
++                                              int32_t y) {
++  auto* browser = GetBrowser();
++  auto* tab = browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
++  auto handle = tab_id.ToTabHandle();
++  if (!tab || !handle || handle->Get() != tab ||
++      !GetBrowserWindow()->IsActive()) {
++    return;
++  }
++  gfx::Rect bounds = controller_->web_ui()->GetWebContents()->GetViewBounds();
++  if (x < 0 || x >= bounds.width() || y < 0 || y >= bounds.height()) {
++    return;
++  }
++  RunHistoryMenu(is_back, gfx::Rect(bounds.x() + x, bounds.y() + y, 1, 1));
++}
++
++void WebUIBrowserPageHandler::RunHistoryMenu(bool is_back,
++                                             const gfx::Rect& bounds) {
++  if (back_forward_menu_runner_ && back_forward_menu_runner_->IsRunning()) {
++    return;
++  }
++  back_forward_menu_runner_.reset();
+   back_forward_menu_model_ = std::make_unique<BackForwardMenuModel>(
+       GetBrowser(), is_back ? BackForwardMenuModel::ModelType::kBackward
+                             : BackForwardMenuModel::ModelType::kForward);
+-  back_forward_menu_model_adapter_ =
+-      std::make_unique<views::MenuModelAdapter>(back_forward_menu_model_.get());
+   back_forward_menu_runner_ = std::make_unique<views::MenuRunner>(
+-      back_forward_menu_model_adapter_->CreateMenu(),
+-      views::MenuRunner::HAS_MNEMONICS);
++      back_forward_menu_model_.get(),
++      views::MenuRunner::CONTEXT_MENU | views::MenuRunner::HAS_MNEMONICS);
+   back_forward_menu_runner_->RunMenuAt(
+-      GetBrowserWindow()->widget(), nullptr, button_element->GetScreenBounds(),
++      GetBrowserWindow()->widget(), nullptr, bounds,
+       views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
+ }
+ 
+@@ -347,7 +1525,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+           render_frame_host,
+           std::move(receiver),
+           key),
+-      controller_(controller->GetWeakPtr()) {}
++      controller_(controller->GetWeakPtr()),
++      downloads_(controller->browser()->GetProfile()->GetDownloadManager(),
++                 this) {
++#if BUILDFLAG(IS_MAC)
++  // The shell fills the entire window. Let its renderer submit a matching
++  // frame before the compositor falls back to the previous size.
++  if (auto* view = render_frame_host.GetView()) {
++    view->SetShouldUseDefaultDeadlineOnResize(true);
++  }
++#endif
++  if (auto* tools = DevtoolsUIController::From(GetBrowser())) {
++    tools->SetDockCallback(base::BindRepeating(
++        [](base::WeakPtr<WebUIBrowserUI> ui, content::WebContents* inspected,
++           content::WebContents* frontend) {
++          auto* tab = tabs::TabInterface::MaybeGetFromContents(inspected);
++          if (!ui || !ui->page() || !tab ||
++              tab->GetBrowserWindowInterface() != ui->browser()) {
++            return;
++          }
++          std::optional<base::UnguessableToken> token;
++          if (frontend) {
++            surface_embed::SurfaceEmbedHandle::CreateForWebContents(frontend);
++            token = surface_embed::SurfaceEmbedHandle::FromWebContents(frontend)
++                        ->id();
++          }
++          // The frontend lays out the splitter and reports the exact region
++          // reserved for the inspected page within its own surface.
++          DevToolsContentsResizingStrategy layout;
++          DevToolsWindow::GetInTabWebContents(inspected, &layout);
++          const auto& area = layout.bounds();
++          ui->page()->DevToolsDocked(
++              tabs_api::NodeId::FromTabHandle(tab->GetHandle()), token,
++              area.x(), area.y(), area.width(), area.height());
++        },
++        controller_));
++  }
++  // The renderer can deliver a final frame or menu update after AppKit has
++  // detached the NSWindow but before the document service is destroyed.
++  // Stop accepting messages only after the last unload handler has agreed.
++  browser_closed_ = GetBrowser()->RegisterBrowserDidClose(base::BindRepeating(
++      [](WebUIBrowserPageHandler* handler, BrowserWindowInterface*) {
++        handler->ResetAndDeleteThis();
++      },
++      base::Unretained(this)));
++  GetBrowser()->GetTabStripModel()->AddObserver(this);
++}
+ 
+ BrowserWindowInterface* WebUIBrowserPageHandler::GetBrowser() {
+   if (!controller_) {
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_ui.cc b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+index a334f467b158c77378e264e8a259a938651618cf..dac40252d68734596a1bd271f742addc0f9e8d9b 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -7,10 +7,12 @@
+ #include <array>
+ 
+ #include "base/containers/to_vector.h"
++#include "base/files/file_util.h"
+ #include "base/notimplemented.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profiles_state.h"
+ #include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
+ #include "chrome/browser/ui/bookmarks/bookmarks_service_feature.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+@@ -22,11 +24,13 @@
+ #include "chrome/browser/ui/tabs/tab_drag_api/tab_drag_service_feature.h"
+ #include "chrome/browser/ui/tabs/tab_strip_api/controllers/tab_strip_ui_controller_impl.h"
+ #include "chrome/browser/ui/tabs/tab_strip_api/tab_strip_service_feature.h"
++#include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
+ #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
+ #include "chrome/browser/ui/webui/favicon_source.h"
+ #include "chrome/browser/ui/webui/searchbox/realbox_handler.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
+ #include "chrome/browser/ui/webui_browser/bookmark_bar_page_handler.h"
++#include "chrome/browser/ui/webui_browser/find_bar_owner_webui_browser.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.h"
+@@ -131,6 +135,10 @@ WebUIBrowserUI::WebUIBrowserUI(content::WebUI* web_ui)
+   source->AddLocalizedStrings(
+       SearchboxHandler::GetWebUIDataSourceDict(profile));
+ 
++  source->AddBoolean("incognito", profile->IsOffTheRecord());
++  source->AddString("homeDirectory", base::GetHomeDir().AsUTF8Unsafe());
++  source->AddString("profileName",
++                    profiles::GetAvatarNameForProfile(profile->GetPath()));
+   source->AddInteger("tabStripInset",
+                      WebUIBrowserPageHandler::GetTabStripInsetWidth());
+ 
+@@ -268,13 +276,16 @@ base::WeakPtr<WebUIBrowserUI> WebUIBrowserUI::GetWeakPtr() {
+ void WebUIBrowserUI::CreatePageHandler(
+     mojo::PendingRemote<webui_browser::mojom::Page> page,
+     mojo::PendingReceiver<webui_browser::mojom::PageHandler> receiver) {
++  auto* window = browser_window();
++  if (!window || browser_->IsDeleteScheduled()) {
++    return;
++  }
+   page_.reset();
+   page_.Bind(std::move(page));
+   auto* render_frame_host = web_ui()->GetRenderFrameHost();
+   WebUIBrowserPageHandler::CreateForRenderFrameHost(*render_frame_host,
+                                                     std::move(receiver), this);
+-  page_->OnPaintAsActiveChanged(
+-      browser_window()->widget()->ShouldPaintAsActive());
++  page_->OnPaintAsActiveChanged(window->widget()->ShouldPaintAsActive());
+ }
+ 
+ void WebUIBrowserUI::CreatePageHandler(
+@@ -297,9 +308,12 @@ std::vector<ui::ElementIdentifier> WebUIBrowserUI::GetKnownElementIdentifiers()
+     const {
+   static constexpr auto kKnownElementIdentifiers =
+       std::to_array<ui::ElementIdentifier>(
+-          {kContentsContainerViewElementId, kExtensionsMenuButtonElementId,
+-           kToolbarActionViewElementId, kExtensionsRequestAccessButtonElementId,
+-           kLocationBarElementId, kLocationIconElementId,
++          {kActivePageBoundsElementId, kContentsContainerViewElementId,
++           kExtensionsMenuButtonElementId, kToolbarActionViewElementId,
++           kExtensionsRequestAccessButtonElementId, kLocationBarElementId,
++           kLocationIconElementId,
++           PermissionChipView::kPermissionRequestChipElementId,
++           PermissionChipView::kIndicatorChipElementId,
+            kToolbarAppMenuButtonElementId, kToolbarAvatarButtonElementId,
+            kToolbarBackButtonElementId, kToolbarForwardButtonElementId});
+   return base::ToVector(kKnownElementIdentifiers);
+diff --git a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
+index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a7934143b5fecf 100644
+--- a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
++++ b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
+@@ -4,21 +4,60 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_stub_location_bar.h"
+ 
++#include "base/functional/bind.h"
+ #include "base/notimplemented.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
++#include "chrome/browser/ui/browser_content_setting_bubble_model_delegate.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/interaction/browser_elements.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
++#include "chrome/browser/ui/views/location_bar/webui_content_setting_image_control.h"
++#include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
+ #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_controller.h"
+ #include "chrome/browser/ui/views/permissions/chip/webui_permission_dashboard.h"
++#include "chrome/browser/ui/webui_browser/browser.mojom.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "components/omnibox/browser/location_bar_model.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/bubble/bubble_border.h"
++#include "ui/views/window/client_view.h"
++
++namespace {
++
++webui_browser::mojom::PermissionChipPtr DescribeChip(
++    const toolbar_ui_api::mojom::PermissionChipState& state) {
++  if (!state.is_visible) {
++    return nullptr;
++  }
++  using Theme = toolbar_ui_api::mojom::PermissionChipTheme;
++  using Style = toolbar_ui_api::mojom::PermissionPromptStyle;
++  auto chip = webui_browser::mojom::PermissionChip::New();
++  chip->token = state.state_token;
++  chip->icon = state.icon_name;
++  chip->message = base::UTF16ToUTF8(state.message);
++  chip->tooltip = base::UTF16ToUTF8(state.tooltip);
++  chip->label = base::UTF16ToUTF8(state.accessibility_name);
++  chip->quiet = state.theme == Theme::kLowVisibility ||
++                state.prompt_style == Style::kQuietChip;
++  chip->blocked = state.should_show_blocked_icon ||
++                  state.theme == Theme::kBlockedActivityIndicator ||
++                  state.theme == Theme::kOnSystemBlockedActivityIndicator;
++  chip->collapsed = state.is_fully_collapsed;
++  return chip;
++}
++
++}  // namespace
+ 
+ WebUIStubLocationBar::WebUIStubLocationBar(WebUIBrowserWindow* window)
+     : LocationBar(chrome::BrowserCommandController::From(window->browser())),
+       window_(window) {
++  settings_images_ = std::make_unique<WebUIContentSettingImageControl>(this);
++  settings_images_->Init(/*webui_delegate=*/nullptr);
+   permission_dashboard_ = std::make_unique<WebUIPermissionDashboard>(this);
+   permission_dashboard_controller_ =
+       std::make_unique<PermissionDashboardController>(
+@@ -39,7 +78,7 @@ content::WebContents* WebUIStubLocationBar::GetContentSettingWebContents() {
+ 
+ ContentSettingBubbleModelDelegate*
+ WebUIStubLocationBar::GetContentSettingBubbleModelDelegate() {
+-  return nullptr;
++  return BrowserContentSettingBubbleModelDelegate::From(window_->browser());
+ }
+ 
+ void WebUIStubLocationBar::FocusLocation(bool is_user_initiated,
+@@ -56,7 +95,10 @@ void WebUIStubLocationBar::UpdateFocusBehavior(bool toolbar_visible) {
+ }
+ 
+ void WebUIStubLocationBar::UpdateContentSettingsIcons() {
+-  NOTIMPLEMENTED();
++  if (GetWebContents() && settings_images_->UpdatePermissionDashboard(
++                              permission_dashboard_controller_.get())) {
++    OnChanged();
++  }
+ }
+ 
+ void WebUIStubLocationBar::SaveStateToContents(content::WebContents* contents) {
+@@ -101,20 +143,56 @@ content::WebContents* WebUIStubLocationBar::GetWebContents() {
+ }
+ 
+ LocationBarModel* WebUIStubLocationBar::GetLocationBarModel() {
+-  NOTIMPLEMENTED();
+-  return nullptr;
++  return LocationBarModel::From(window_->browser());
+ }
+ 
+ std::optional<bubble_anchor_util::AnchorConfiguration>
+ WebUIStubLocationBar::GetChipAnchor() {
+-  ui::TrackedElement* location_button = GetAnchorOrNull();
+-  return {{views::BubbleAnchor(location_button), std::nullopt,
++  if (permission_dashboard_->GetVisible() &&
++      permission_dashboard_->request_chip()->GetVisible() &&
++      GetElementContext()) {
++    constexpr auto id = PermissionChipView::kPermissionRequestChipElementId;
++    if (auto* chip = BrowserElements::From(window_->browser())->GetElement(id)) {
++      return {{views::BubbleAnchor(chip), id, views::BubbleBorder::TOP_LEFT}};
++    }
++  }
++  if (auto* element = GetAnchorOrNull()) {
++    return {{views::BubbleAnchor(element), std::nullopt,
++             views::BubbleBorder::TOP_LEFT}};
++  }
++  auto* widget = window_->widget();
++  if (!widget || widget->IsClosed() || !widget->client_view()) {
++    return std::nullopt;
++  }
++  return {{views::BubbleAnchor(widget->client_view()), std::nullopt,
+            views::BubbleBorder::TOP_LEFT}};
+ }
+ 
+ ui::TrackedElement* WebUIStubLocationBar::GetAnchorOrNull() {
+-  return BrowserElements::From(window_->browser())
+-      ->GetElement(kLocationIconElementId);
++  return VisibleLocationElement();
++}
++
++ui::ElementContext WebUIStubLocationBar::GetElementContext() const {
++  auto* elements = BrowserElements::From(window_->browser());
++  return elements ? elements->GetContext() : ui::ElementContext();
++}
++
++ui::TrackedElement* WebUIStubLocationBar::VisibleLocationElement() const {
++  auto* widget = window_->widget();
++  auto* elements = BrowserElements::From(window_->browser());
++  if (!widget || widget->IsClosed() || !elements || !elements->GetContext()) {
++    return nullptr;
++  }
++  auto* element = elements->GetElement(kLocationIconElementId);
++  if (!element) {
++    return nullptr;
++  }
++  // The popup aligns to the icon's leading edge. During a sidebar slide or
++  // window move its center may already be inside while that edge is outside.
++  const gfx::Rect icon = element->GetScreenBounds();
++  return !icon.IsEmpty() && widget->GetWindowBoundsInScreen().Contains(icon)
++             ? element
++             : nullptr;
+ }
+ 
+ BrowserWindowInterface* WebUIStubLocationBar::GetBrowser() {
+@@ -125,30 +203,82 @@ Profile* WebUIStubLocationBar::GetProfile() {
+   return window_->browser()->GetProfile();
+ }
+ 
+-void WebUIStubLocationBar::OnChanged() {}
++void WebUIStubLocationBar::OnChanged() {
++  // The dashboard updates icon, label, visibility and animation in separate
++  // setters. Publish the complete state once the controller has settled.
++  if (permission_update_pending_) {
++    return;
++  }
++  permission_update_pending_ = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&WebUIStubLocationBar::SendPermissionChips,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void WebUIStubLocationBar::SendPermissionChips() {
++  permission_update_pending_ = false;
++  auto* ui = window_->GetWebUIBrowserUI();
++  if (!ui || !ui->page()) {
++    return;
++  }
++  auto state = permission_dashboard_->GetState();
++  ui->page()->PermissionChipsChanged(DescribeChip(*state->request_chip),
++                                     DescribeChip(*state->indicator_chip));
++}
++
++void WebUIStubLocationBar::HandlePermissionInput(
++    bool indicator,
++    uint32_t token,
++    webui_browser::mojom::PermissionChipEvent event) {
++  auto* chip = indicator ? permission_dashboard_->indicator_chip()
++                         : permission_dashboard_->request_chip();
++  if (!GetWebContents() || !permission_dashboard_->GetVisible() ||
++      !chip->GetVisible() || token != chip->state_token()) {
++    return;
++  }
++  using Event = webui_browser::mojom::PermissionChipEvent;
++  switch (event) {
++    case Event::kPressed:
++      chip->OnMousePressed();
++      break;
++    case Event::kClicked:
++    case Event::kKeyboard:
++      chip->OnClickedIfCurrent(event == Event::kClicked, token);
++      break;
++    case Event::kEntered:
++      chip->OnMouseEntered();
++      break;
++    case Event::kExited:
++      chip->OnMouseExited();
++      break;
++    case Event::kExpanded:
++      chip->OnExpandAnimationEnded();
++      break;
++    case Event::kCollapsed:
++      chip->OnCollapseAnimationEnded();
++      break;
++  }
++}
+ 
+ void WebUIStubLocationBar::UpdateWithoutTabRestore() {
+-  NOTIMPLEMENTED();
++  Update(nullptr);
+ }
+ 
+ bool WebUIStubLocationBar::IsInitialized() const {
+-  NOTIMPLEMENTED();
+-  return true;
++  auto* elements = BrowserElements::From(window_->browser());
++  return elements && elements->GetContext();
+ }
+ 
+ bool WebUIStubLocationBar::IsVisible() const {
+-  NOTIMPLEMENTED();
+-  return true;
++  return VisibleLocationElement() != nullptr;
+ }
+ 
+ bool WebUIStubLocationBar::IsDrawn() const {
+-  NOTIMPLEMENTED();
+-  return true;
++  return IsVisible() && window_->IsVisible();
+ }
+ 
+ bool WebUIStubLocationBar::IsFullscreen() const {
+-  NOTIMPLEMENTED();
+-  return false;
++  return window_->IsFullscreen();
+ }
+ 
+ bool WebUIStubLocationBar::IsEditingOrEmpty() const {
+@@ -171,12 +301,18 @@ void WebUIStubLocationBar::InvalidateLayout() {
+ }
+ 
+ gfx::Rect WebUIStubLocationBar::Bounds() const {
+-  NOTIMPLEMENTED();
+-  return gfx::Rect();
++  auto bounds = BoundsInScreen();
++  if (!bounds.IsEmpty()) {
++    return views::View::ConvertRectFromScreen(window_->widget()->GetRootView(),
++                                              bounds);
++  }
++  return bounds;
+ }
+ 
+ gfx::Rect WebUIStubLocationBar::BoundsInScreen() const {
+-  NOTIMPLEMENTED();
++  if (auto* element = VisibleLocationElement()) {
++    return element->GetScreenBounds();
++  }
+   return gfx::Rect();
+ }
+ 
+@@ -191,7 +327,11 @@ gfx::Size WebUIStubLocationBar::PreferredSize() const {
+ }
+ 
+ void WebUIStubLocationBar::Update(content::WebContents* contents) {
+-  NOTIMPLEMENTED();
++  if (contents) {
++    permission_dashboard_->InvalidateStateTokens();
++  }
++  UpdateContentSettingsIcons();
++  OnChanged();
+ }
+ 
+ void WebUIStubLocationBar::ResetTabState(content::WebContents* contents) {
+@@ -209,5 +349,9 @@ LocationBarTesting* WebUIStubLocationBar::GetLocationBarForTesting() {
+ }
+ 
+ void WebUIStubLocationBar::AnnounceAlert(const std::u16string& announcement) {
+-  NOTIMPLEMENTED();
++  auto* widget = window_->widget();
++  if (widget && !widget->IsClosed() && widget->GetContentsView()) {
++    widget->GetContentsView()->GetViewAccessibility().AnnounceText(
++        announcement);
++  }
+ }
+diff --git a/chrome/browser/ui/webui_browser/webui_stub_location_bar.h b/chrome/browser/ui/webui_browser/webui_stub_location_bar.h
+index 6efff52ae1b67910b27010154889b2ffa279ec4d..13f0ee98b621de5c94b7801af6bbf79c7cdf2247 100644
+--- a/chrome/browser/ui/webui_browser/webui_stub_location_bar.h
++++ b/chrome/browser/ui/webui_browser/webui_stub_location_bar.h
+@@ -8,11 +8,14 @@
+ #include <memory>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "chrome/browser/ui/content_settings/content_setting_image_view_delegate.h"
+ #include "chrome/browser/ui/location_bar/location_bar.h"
++#include "chrome/browser/ui/webui_browser/browser.mojom-forward.h"
+ 
+ class BrowserWindowInterface;
+ class PermissionDashboardController;
++class WebUIContentSettingImageControl;
+ class WebUIPermissionDashboard;
+ class WebUIBrowserWindow;
+ 
+@@ -23,6 +26,10 @@ class WebUIStubLocationBar : public LocationBar,
+   explicit WebUIStubLocationBar(WebUIBrowserWindow* window);
+   ~WebUIStubLocationBar() override;
+ 
++  void HandlePermissionInput(bool indicator,
++                             uint32_t token,
++                             webui_browser::mojom::PermissionChipEvent event);
++
+   // ContentSettingImageViewDelegate:
+   bool ShouldHideContentSettingImage() override;
+   content::WebContents* GetContentSettingWebContents() override;
+@@ -48,6 +55,7 @@ class WebUIStubLocationBar : public LocationBar,
+   std::optional<bubble_anchor_util::AnchorConfiguration> GetChipAnchor()
+       override;
+   ui::TrackedElement* GetAnchorOrNull() override;
++  ui::ElementContext GetElementContext() const override;
+   BrowserWindowInterface* GetBrowser() override;
+   Profile* GetProfile() override;
+   void OnChanged() override;
+@@ -71,10 +79,16 @@ class WebUIStubLocationBar : public LocationBar,
+   void AnnounceAlert(const std::u16string& announcement) override;
+ 
+  private:
++  ui::TrackedElement* VisibleLocationElement() const;
++  void SendPermissionChips();
++
+   const raw_ptr<WebUIBrowserWindow> window_;
++  std::unique_ptr<WebUIContentSettingImageControl> settings_images_;
+   std::unique_ptr<WebUIPermissionDashboard> permission_dashboard_;
+   std::unique_ptr<PermissionDashboardController>
+       permission_dashboard_controller_;
++  bool permission_update_pending_ = false;
++  base::WeakPtrFactory<WebUIStubLocationBar> weak_factory_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_STUB_LOCATION_BAR_H_

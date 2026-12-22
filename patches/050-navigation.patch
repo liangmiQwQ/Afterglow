@@ -1,0 +1,1126 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 1289aceab092fc63029505440315fb241c4f5c1c..3afcfebe7920346ddad4909cbdcd1219ad472a4a 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -601,6 +601,7 @@
+ #include "chrome/browser/ui/webui/chrome_content_browser_client_webui_part.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
+ #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/chrome_content_browser_client_isolated_web_apps_part.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_error_page.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
+@@ -5811,6 +5812,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+ void ChromeContentBrowserClient::CreateThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   CreateAndAddChromeThrottlesForNavigation(registry);
++#if BUILDFLAG(IS_MAC)
++  webui_browser::MaybePeek(registry);
++#endif
+ }
+ 
+ void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..6859ad1a35c65476a510337561de8cfb103baa52 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -739,6 +739,7 @@ if (!is_android) {
+       "//chrome/browser/ui/webui/inspect",
+       "//chrome/browser/ui/webui/side_panel/customize_chrome",
+       "//chrome/browser/ui/webui/util",
++      "//chrome/browser/ui/webui_browser:headers",
+       "//chrome/browser/ui/window_feature_controller",
+       "//components/bookmarks/browser",
+       "//components/feed:feature_list",
+@@ -928,6 +929,7 @@ if (!is_android) {
+       "//chrome/browser/ui/web_applications",
+       "//chrome/browser/ui/web_applications:launch_utils",
+       "//chrome/browser/ui/webui",
++      "//chrome/browser/ui/webui_browser:headers",
+       "//chrome/browser/ui/window_feature_controller",
+       "//chrome/browser/ui/zoom",
+       "//chrome/browser/upgrade_detector",
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 9c46985bfe3665eca7790d4a3113e947ddeb2e66..a691e112c35bb94dd542901392112a8572189e92 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -106,6 +106,7 @@
+ #include "chrome/browser/ui/webui/inspect/inspect_ui.h"
+ #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_section.h"
+ #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/web_applications/web_app_install_params.h"
+ #include "chrome/browser/web_applications/web_app_utils.h"
+@@ -653,7 +654,46 @@ bool BrowserCommandController::SupportsCommand(int id) const {
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
+-  return command_updater_->IsCommandEnabled(id);
++  if (!command_updater_->IsCommandEnabled(id)) {
++    return false;
++  }
++  // Menu validation and keyboard dispatch must agree on the target page.
++  switch (id) {
++    case IDC_BACK:
++    case IDC_FORWARD:
++    case IDC_STOP:
++    case IDC_RELOAD:
++    case IDC_RELOAD_BYPASSING_CACHE:
++    case IDC_RELOAD_CLEARING_CACHE:
++    case IDC_ZOOM_PLUS:
++    case IDC_ZOOM_MINUS:
++    case IDC_ZOOM_NORMAL:
++    case IDC_FIND:
++    case IDC_FIND_NEXT:
++    case IDC_FIND_PREVIOUS:
++    case IDC_SAVE_PAGE:
++    case IDC_PRINT:
++    case IDC_BASIC_PRINT:
++    case IDC_VIEW_SOURCE:
++    case IDC_DEV_TOOLS:
++    case IDC_DEV_TOOLS_TOGGLE:
++    case IDC_DEV_TOOLS_INSPECT:
++    case IDC_DEV_TOOLS_CONSOLE:
++    case IDC_ROUTE_MEDIA:
++    case IDC_COPY_URL:
++    case IDC_BOOKMARK_THIS_TAB:
++    case IDC_DUPLICATE_TAB:
++    case IDC_MOVE_TAB_TO_NEW_WINDOW:
++    case IDC_NEW_SPLIT_TAB:
++    case IDC_WINDOW_MUTE_SITE:
++    case IDC_WINDOW_PIN_TAB:
++    case IDC_WINDOW_GROUP_TAB:
++    case IDC_WINDOW_CLOSE_OTHER_TABS:
++    case IDC_WINDOW_CLOSE_TABS_TO_RIGHT:
++      return !webui_browser::IsEmptyCanvas(browser_);
++    default:
++      return true;
++  }
+ }
+ 
+ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 99a8ccd83b4f7da993daafa2d8776d6dc91e122a..049607bab5861893f48befbae92f65f7eb4df6b8 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -18,6 +18,7 @@
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/i18n/rtl.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -135,6 +136,7 @@
+ #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
+ #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
+ #include "chrome/browser/ui/webui/tab_search/tab_search.mojom.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+ #include "chrome/browser/web_applications/web_app_constants.h"
+@@ -672,7 +674,8 @@ const extensions::Extension* GetExtensionForBrowser(
+ tabs::TabInterface* GetTabAndRevertIfNecessaryHelper(
+     BrowserWindowInterface* browser,
+     ui::mojom::WindowOpenDisposition disposition,
+-    tabs::TabInterface* current_tab) {
++    tabs::TabInterface* current_tab,
++    bool reload = false) {
+   CHECK(current_tab);
+   WebContents* current_contents = current_tab->GetContents();
+ 
+@@ -684,6 +687,12 @@ tabs::TabInterface* GetTabAndRevertIfNecessaryHelper(
+       if (disposition == ui::mojom::WindowOpenDisposition::kNewBackgroundTab) {
+         new_tab->WasHidden();
+       }
++      // A middle reload belongs beside its source. Back and Forward open
++      // independent rows even though these commands also clone the controller.
++      base::ScopedClosureRunner link;
++      if (reload) {
++        link = webui_browser::MarkLinkSource(current_contents, raw_new_tab);
++      }
+       browser->GetTabStripModel()->AddWebContents(
+           std::move(new_tab), -1, ui::PAGE_TRANSITION_LINK,
+           (disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab)
+@@ -761,7 +770,8 @@ void ReloadInternal(BrowserWindowInterface* browser,
+     }
+ 
+     tabs::TabInterface* const new_tab_interface =
+-        GetTabAndRevertIfNecessaryHelper(browser, disposition, tab);
++        GetTabAndRevertIfNecessaryHelper(browser, disposition, tab,
++                                         /*reload=*/true);
+     CHECK(new_tab_interface);
+     WebContents* const new_tab = new_tab_interface->GetContents();
+     CHECK(new_tab);
+@@ -2648,6 +2658,10 @@ void CloseFind(BrowserWindowInterface* browser) {
+ }
+ 
+ void Zoom(BrowserWindowInterface* browser, content::PageZoom zoom) {
++  // ActionItem callbacks can invoke Zoom without going through a command ID.
++  if (webui_browser::IsEmptyCanvas(browser)) {
++    return;
++  }
+   zoom::PageZoom::Zoom(browser->GetTabStripModel()->GetActiveWebContents(),
+                        zoom);
+ }
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..2b3b7a5d0081608e76a6fd96e26112b10bb4baab 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
++++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+@@ -38,6 +38,7 @@ if (!is_android) {
+       "//chrome/browser/ui/views/frame:browser_view_header",
+       "//chrome/browser/ui/views/frame:contents_web_view",
+       "//chrome/browser/ui/web_applications",
++      "//chrome/browser/ui/webui_browser:headers",
+       "//components/find_in_page",
+       "//components/headless/console_message_logger",
+       "//components/javascript_dialogs",
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index f36f7bd32829c68f1f10b84377b22f1412c0367e..6e0b0df1d399316f939743bb7a634df420d9a9fc 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/check_deref.h"
+ #include "base/feature_list.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notimplemented.h"
+ #include "base/trace_event/trace_event.h"
+@@ -56,6 +57,7 @@
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
+ #include "chrome/browser/ui/views/status_bubble_views.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/web_applications/web_app_provider.h"
+ #include "chrome/browser/web_applications/web_app_registrar.h"
+ #include "chrome/browser/web_applications/web_app_tab_helper.h"
+@@ -628,6 +630,17 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+     return nullptr;
+   }
+ 
++  // Keep the renderer-supplied request and the normal popup checks. Only
++  // substitute the presentation for an explicitly opted-in link gesture.
++  if (webui_browser::HandleShiftClick(source, params)) {
++    return nullptr;
++  }
++  auto little = webui_browser::PrepareLittleClick(source, params);
++  if (little) {
++    popup_delegate->nav_params()->disposition =
++        ui::mojom::WindowOpenDisposition::kNewWindow;
++  }
++
+   const bool is_popup =
+       source && blocked_content::ConsiderForPopupBlocking(
+                     popup_delegate->nav_params()->disposition);
+@@ -648,6 +661,14 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+       "navigation", "BrowserWebContentsDelegate::OpenURLFromTab_Result",
+       "navigated_or_inserted_contents", navigated_or_inserted_contents);
+ 
++  if (little && navigated_or_inserted_contents) {
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(
++        navigated_or_inserted_contents);
++    if (tab) {
++      webui_browser::ConfigureLittleWindow(&*browser_,
++                                           tab->GetBrowserWindowInterface());
++    }
++  }
+   if (is_already_split && popup_delegate->nav_params()->disposition ==
+                               ui::mojom::WindowOpenDisposition::kNewSplitView) {
+     // If the source was already split and the disposition was not normalized,
+@@ -810,6 +831,27 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+     }
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Retain the opener, the existing popup checks and the actual WebContents.
++  // Leave cross-origin, authentication, fullscreen and positioned windows
++  // alone.
++  if (disposition == ui::mojom::WindowOpenDisposition::kNewPopup &&
++      user_gesture && !app_browser_controller_ &&
++      !targeting_different_display &&
++      window_action == NavigateParams::WindowAction::kShowWindow &&
++      !window_features.is_split && !window_features.has_x &&
++      !window_features.has_y &&
++      webui_browser::ShouldTabPopup(source, target_url)) {
++    disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++  }
++  base::ScopedClosureRunner preview;
++  if (disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab &&
++      user_gesture && window_features.is_noopener_link &&
++      !window_features.is_popup && !window_features.is_split) {
++    preview = webui_browser::PrepareLinkPreview(source, new_contents.get(),
++                                                target_url);
++  }
++#endif
+   return chrome::AddWebContents(&*browser_, source, std::move(new_contents),
+                                 target_url, disposition, window_features,
+                                 window_action, user_gesture);
+@@ -868,6 +910,9 @@ void BrowserWebContentsDelegate::SetContentsBounds(content::WebContents* source,
+ 
+ void BrowserWebContentsDelegate::UpdateTargetURL(content::WebContents* source,
+                                                  const GURL& url) {
++  if (webui_browser::IsWebUIBrowserEnabled()) {
++    webui_browser::ShowDestination(source, url);
++  }
+   std::vector<StatusBubble*> status_bubbles =
+       browser_ui_controller_->GetStatusBubbles();
+   for (StatusBubble* status_bubble : status_bubbles) {
+@@ -942,6 +987,9 @@ void BrowserWebContentsDelegate::BeforeUnloadFired(
+     content::WebContents* web_contents,
+     bool proceed,
+     bool* proceed_to_fire_unload) {
++  if (!proceed && webui_browser::IsWebUIBrowserEnabled()) {
++    webui_browser::NotifyCloseCancelled(web_contents);
++  }
+   unload_controller_->BeforeUnloadFired(web_contents, proceed,
+                                         proceed_to_fire_unload);
+ }
+diff --git a/chrome/browser/ui/navigator/BUILD.gn b/chrome/browser/ui/navigator/BUILD.gn
+index 29e1385322f7f62545fdc9a5fa6805c6925cba90..bdaeaca89336570833ddb40efcaa10aae961d7ce 100644
+--- a/chrome/browser/ui/navigator/BUILD.gn
++++ b/chrome/browser/ui/navigator/BUILD.gn
+@@ -101,6 +101,7 @@ source_set("impl") {
+       "//chrome/browser/ui/waap:window_creation",
+       "//chrome/browser/ui/web_applications",
+       "//chrome/browser/ui/web_applications:launch_utils",
++      "//chrome/browser/ui/webui_browser:headers",
+       "//chrome/browser/ui/window_feature_controller",
+     ]
+   }
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..087d3483dd211dbbd7e0561b1628aaf2197030d7 100644
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -12,6 +12,7 @@
+ #include <utility>
+ 
+ #include "base/feature_list.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/notimplemented.h"
+@@ -52,6 +53,7 @@
+ #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
+ #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
+ #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
+ #include "chrome/browser/web_applications/web_app_tab_helper.h"
+@@ -606,7 +608,11 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+   }
+ #endif
+ 
+-  return WebContents::Create(create_params);
++  auto contents = WebContents::Create(create_params);
++  // Peek and Little can have a different viewport from the source tab.
++  // Set the size before navigation creates the first renderer view.
++  webui_browser::ApplyInitialViewport(params.source_contents, url, contents.get());
++  return contents;
+ }
+ 
+ }  // namespace
+@@ -1003,6 +1009,8 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+ 
+   base::WeakPtr<content::NavigationHandle> navigation_handle;
+ 
++  const bool from_page =
++      params->is_renderer_initiated || params->contents_to_insert;
+   std::unique_ptr<tabs::TabModel> tab_to_insert;
+   if (params->contents_to_insert) {
+     tab_to_insert =
+@@ -1141,6 +1149,13 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+           group = params->browser->GetTabStripModel()->GetFocusedGroup();
+         }
+       }
++      // Carry the originating tab through synchronous insertion, even for
++      // noopener links. This does not give the page an opener relationship.
++      base::ScopedClosureRunner link;
++      if (from_page && source_browser == params->browser) {
++        link = webui_browser::MarkLinkSource(params->source_contents,
++                                             tab_to_insert->GetContents());
++      }
+       // The navigation should insert a new tab into the target Browser.
+       params->browser->GetTabStripModel()->AddTab(
+           std::move(tab_to_insert), params->tabstrip_index, params->transition,
+diff --git a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn b/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn
+index b0961b789608cf45c45af732b718e1557160d7ba..bf4d494ee699be5e00a5d8146ab53a32217a5df6 100644
+--- a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn
++++ b/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn
+@@ -17,6 +17,7 @@ source_set("converters") {
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//chrome/browser/ui/tabs:tab_strip_model_observer",
+     "//chrome/browser/ui/tabs/alert:tab_alert",
++    "//chrome/browser/ui/webui_browser:headers",
+     "//components/browser_apis/tab_strip:mojom",
+     "//components/browser_apis/tab_strip/adapters",
+     "//components/browser_apis/tab_strip/events",
+diff --git a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/event_transformation.cc b/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/event_transformation.cc
+index 63f8105d1cc2c467eacea9bc54e83f61f0d31922..d2bbc4977ee44c07395fb6b64cd0f72c4df391da 100644
+--- a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/event_transformation.cc
++++ b/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/event_transformation.cc
+@@ -6,9 +6,11 @@
+ 
+ #include "base/stl_util.h"
+ #include "base/strings/string_number_conversions.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/tabs/tab_change_type.h"
+ #include "chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/tab_converters.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "components/browser_apis/tab_strip/tab_strip_api_events.mojom.h"
+ #include "components/browser_apis/tab_strip/types/node_id.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -30,6 +32,9 @@ mojom::OnTabsCreatedEventPtr ToEvent(
+       handle.Get(), provider, adapter.GetTabStates(handle));
+ 
+   tab_created->tab = std::move(mojo_tab);
++#if BUILDFLAG(IS_MAC)
++  webui_browser::AttachLinkPreview(handle.Get()->GetContents(), *tab_created);
++#endif
+   event->tabs.emplace_back(std::move(tab_created));
+ 
+   return event;
+diff --git a/chrome/browser/ui/webui_browser/webui_browser.cc b/chrome/browser/ui/webui_browser/webui_browser.cc
+index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14ef990bdf 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser.cc
+@@ -4,15 +4,576 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser.h"
+ 
++#include <optional>
++#include <string_view>
++
+ #include "base/feature_list.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/supports_user_data.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
++#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "chrome/common/chrome_features.h"
++#include "components/browser_apis/tab_strip/tab_strip_api_data_model.mojom.h"
++#include "components/browser_apis/tab_strip/types/node_id.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/navigation_throttle.h"
++#include "content/public/browser/navigation_throttle_registry.h"
++#include "content/public/browser/page_navigator.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/weak_document_ptr.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_controller.h"
++#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/display/screen.h"
+ 
+ namespace webui_browser {
++namespace {
++
++constexpr char kShiftPeek[] = "afterglow-shift-peek";
++constexpr char kLittleLinks[] = "afterglow-little-links";
++constexpr char kPeekEnabled[] = "afterglow-peek";
++constexpr char kInitialViewport[] = "afterglow-initial-viewport";
++constexpr char kPendingPeek[] = "afterglow-pending-peek";
++constexpr char kLinkSource[] = "afterglow-link-source";
++constexpr char kLinkPreview[] = "afterglow-link-preview";
++
++struct LinkSourceData : base::SupportsUserData::Data {
++  explicit LinkSourceData(tabs::TabHandle handle) : source(handle) {}
++  tabs::TabHandle source;
++};
++
++struct LinkPreviewData : base::SupportsUserData::Data {
++  tabs_api::mojom::LinkPreviewPtr preview;
++};
++
++// An HTTP link can initiate a sign-in flow. Leave authentication redirects,
++// including their state and return address, in the original browsing context.
++bool IsAuthenticationLink(const GURL& url) {
++  if (url.has_username() || url.has_password()) {
++    return true;
++  }
++  for (auto part : base::SplitStringPiece(
++           url.path(), "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    const std::string segment = base::ToLowerASCII(part);
++    if (segment == "login" || segment == "signin" || segment == "sign-in" ||
++        segment == "oauth" || segment == "oauth2" || segment == "authorize" ||
++        segment == "saml" || segment == "sso" || segment == "servicelogin") {
++      return true;
++    }
++  }
++  for (auto parameters : {url.query(), url.ref()}) {
++    for (auto pair :
++         base::SplitStringPiece(parameters, "?&;", base::KEEP_WHITESPACE,
++                                base::SPLIT_WANT_NONEMPTY)) {
++      const std::string key =
++          base::ToLowerASCII(pair.substr(0, pair.find('=')));
++      if (key == "client_id" || key == "response_type" ||
++          key == "redirect_uri" || key == "access_token" || key == "id_token" ||
++          key == "code" || key == "code_challenge" || key == "oauth_token" ||
++          key == "samlrequest" || key == "samlresponse" ||
++          key == "relaystate") {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++// The route chooser sees an opaque ticket. The actual referrer policy,
++// initiator and site instance stay on the document that received the click.
++struct PendingPeek : base::SupportsUserData::Data {
++  PendingPeek(content::WebContents* source,
++              const content::OpenURLParams& request)
++      : document(source->GetPrimaryMainFrame()->GetWeakDocumentPtr()),
++        params(request) {
++    params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++    params.frame_tree_node_id = content::FrameTreeNodeId();
++  }
++
++  explicit PendingPeek(content::NavigationHandle* handle)
++      : document(handle->GetWebContents()
++                     ->GetPrimaryMainFrame()
++                     ->GetWeakDocumentPtr()),
++        params(content::OpenURLParams::FromNavigationHandle(handle)) {
++    params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++    params.frame_tree_node_id = content::FrameTreeNodeId();
++  }
++
++  const base::UnguessableToken token = base::UnguessableToken::Create();
++  content::WeakDocumentPtr document;
++  content::OpenURLParams params;
++};
++
++void ExpirePeek(base::WeakPtr<content::WebContents> source,
++                base::UnguessableToken token) {
++  if (source) {
++    auto* pending =
++        static_cast<PendingPeek*>(source->GetUserData(kPendingPeek));
++    if (pending && pending->token == token) {
++      source->RemoveUserData(kPendingPeek);
++    }
++  }
++}
++
++// Limit the hint to a single synchronous navigation from this document.
++// It carries no request credentials or authority to navigate.
++struct InitialViewport final : base::SupportsUserData::Data {
++  GURL url;
++  gfx::Size size;
++};
++
++base::ScopedClosureRunner PrepareViewport(content::WebContents* source,
++                                          const GURL& url,
++                                          const gfx::Size& size) {
++  auto data = std::make_unique<InitialViewport>();
++  data->url = url;
++  data->size = size;
++  source->SetUserData(kInitialViewport, std::move(data));
++  return base::ScopedClosureRunner(base::BindOnce(
++      [](base::WeakPtr<content::WebContents> contents) {
++        if (contents) {
++          contents->RemoveUserData(kInitialViewport);
++        }
++      },
++      source->GetWeakPtr()));
++}
++
++gfx::Rect LittleBounds(WebUIBrowserWindow* owner) {
++  auto bounds = owner->GetBounds();
++  const int margin = std::min(20, bounds.height() / 16);
++  bounds.Inset(margin);
++  const int right = bounds.right();
++  bounds.set_width(std::min(1185, bounds.width()));
++  bounds.set_height(std::min(832, bounds.height()));
++  bounds.set_x(right - bounds.width());
++  return bounds;
++}
++
++gfx::Size LittleViewport(const gfx::Rect& bounds) {
++  // The Little window has a 47 DIP title bar (see .little #stage).
++  return gfx::Size(bounds.width(), std::max(1, bounds.height() - 47));
++}
++
++std::optional<tabs_api::NodeId> OpenPendingPeek(
++    BrowserWindowInterface* browser,
++    const mojom::PeekRequest& request,
++    const gfx::Size& viewport) {
++  auto handle = request.source.ToTabHandle();
++  auto* tab = handle ? handle->Get() : nullptr;
++  if (!browser || !tab || tab->GetBrowserWindowInterface() != browser ||
++      browser->GetTabStripModel()->closing_all()) {
++    return std::nullopt;
++  }
++  auto* source = tab->GetContents();
++  auto* pending = static_cast<PendingPeek*>(source->GetUserData(kPendingPeek));
++  if (!pending || pending->token != request.token ||
++      pending->document.AsRenderFrameHostIfValid() !=
++          source->GetPrimaryMainFrame() ||
++      source->GetVisibility() != content::Visibility::VISIBLE) {
++    return std::nullopt;
++  }
++  auto params = pending->params;
++  source->RemoveUserData(kPendingPeek);
++  base::ScopedClosureRunner reset;
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  if (window && !viewport.IsEmpty() &&
++      gfx::Rect(window->GetBounds().size()).Contains(gfx::Rect(viewport))) {
++    reset = PrepareViewport(source, params.url, viewport);
++  }
++  auto* destination = source->OpenURL(params, {});
++  if (!destination || destination == source ||
++      browser->GetTabStripModel()->GetIndexOfWebContents(destination) ==
++          TabStripModel::kNoTab) {
++    return std::nullopt;
++  }
++  return tabs_api::NodeId::FromTabHandle(
++      tabs::TabInterface::GetFromContents(destination)->GetHandle());
++}
++
++mojom::Page* GetPage(content::WebContents* contents) {
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  auto* window = browser ? WebUIBrowserWindow::FromBrowser(browser) : nullptr;
++  auto* controller = window ? window->GetWebUIBrowserUI() : nullptr;
++  return controller ? controller->page() : nullptr;
++}
++
++bool IsPreviewDestination(content::WebContents* source, const GURL& url) {
++  return source->GetUserData(kPeekEnabled) &&
++         source->GetVisibility() == content::Visibility::VISIBLE &&
++         url.SchemeIsHTTPOrHTTPS() &&
++         url.host() != source->GetLastCommittedURL().host() &&
++         !IsAuthenticationLink(url);
++}
++
++gfx::Vector2d PeekOrigin(tabs::TabInterface* tab) {
++  auto* window =
++      WebUIBrowserWindow::FromBrowser(tab->GetBrowserWindowInterface());
++  return display::Screen::Get()->GetCursorScreenPoint() -
++         window->GetBounds().origin();
++}
++
++class PeekThrottle final : public content::NavigationThrottle {
++ public:
++  using NavigationThrottle::NavigationThrottle;
++
++  const char* GetNameForLogging() override { return "AfterglowPeek"; }
++
++  ThrottleCheckResult WillStartRequest() override {
++    auto* handle = navigation_handle();
++    auto* contents = handle->GetWebContents();
++    const GURL& url = handle->GetURL();
++    // Only divert an explicit, ordinary link. Never replay a form or redirect.
++    if (!handle->IsRendererInitiated() || !handle->HasUserGesture() ||
++        !handle->WasInitiatedByLinkClick() || handle->IsFormSubmission() ||
++        handle->GetRequestMethod() != "GET" || handle->IsPost() ||
++        handle->IsHistory() || handle->WasServerRedirect() ||
++        handle->WasStartedFromContextMenu() || handle->IsSameDocument() ||
++        !IsPreviewDestination(contents, url) || !handle->GetInitiatorOrigin() ||
++        !handle->GetInitiatorOrigin()->IsSameOriginWith(
++            contents->GetPrimaryMainFrame()->GetLastCommittedOrigin()) ||
++        !ui::PageTransitionCoreTypeIs(handle->GetPageTransition(),
++                                      ui::PAGE_TRANSITION_LINK)) {
++      return PROCEED;
++    }
++    auto* page = GetPage(contents);
++    if (!page) {
++      return PROCEED;
++    }
++    auto* tab = tabs::TabInterface::GetFromContents(contents);
++    const auto offset = PeekOrigin(tab);
++    auto pending = std::make_unique<PendingPeek>(handle);
++    auto request = mojom::PeekRequest::New(
++        tabs_api::NodeId::FromTabHandle(tab->GetHandle()), pending->token);
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&ExpirePeek, contents->GetWeakPtr(), pending->token),
++        base::Seconds(10));
++    contents->SetUserData(kPendingPeek, std::move(pending));
++    page->PeekLink(url, offset.x(), offset.y(), std::move(request), false);
++    return CANCEL_AND_IGNORE;
++  }
++};
++
++}  // namespace
++
++bool IsEmptyCanvas(BrowserWindowInterface* browser) {
++  // The placeholder keeps the window alive but is never embedded as a page.
++  auto* contents = browser->GetTabStripModel()->GetActiveWebContents();
++  if (contents && contents->GetSurfaceEmbedConnector()) {
++    return false;
++  }
++  return WebUIBrowserWindow::FromBrowser(browser) != nullptr;
++}
++
++// Menu clicks and macOS key equivalents can bypass the window key monitor.
++// Use the same actions so they operate on the workspace's current tab.
++bool HandleMenuCommand(BrowserWindowInterface* browser, int command) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  auto* controller = window ? window->GetWebUIBrowserUI() : nullptr;
++  auto* page = controller ? controller->page() : nullptr;
++  if (!page) {
++    return false;
++  }
++  switch (command) {
++    case IDC_NEW_TAB:
++      window->FocusToolbar();
++      page->Shortcut("cmd+t");
++      return true;
++    case IDC_FOCUS_LOCATION:
++      window->FocusToolbar();
++      page->Shortcut("cmd+l");
++      return true;
++    case IDC_CLOSE_TAB:
++      page->Shortcut("cmd+w");
++      return true;
++    case IDC_RESTORE_TAB:
++      page->Shortcut("cmd+shift+t");
++      return true;
++    case IDC_SHOW_DOWNLOADS:
++      page->Shortcut("cmd+shift+j");
++      return true;
++    case IDC_OPTIONS:
++      window->FocusToolbar();
++      page->Shortcut("cmd+,");
++      return true;
++    default:
++      return false;
++  }
++}
++
++bool OpenExternalLink(BrowserWindowInterface* browser, const GURL& url) {
++  if (!browser || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++      url.has_username() || url.has_password()) {
++    return false;
++  }
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  if (window && window->little_parent()) {
++    window = WebUIBrowserWindow::FromBrowser(window->little_parent());
++  }
++  if (!window || !window->IsVisible()) {
++    return false;
++  }
++  auto* controller = window->GetWebUIBrowserUI();
++  if (!controller || !controller->page()) {
++    return false;
++  }
++  window->Activate();
++  controller->page()->ExternalLink(url);
++  return true;
++}
++
++void ShowDestination(content::WebContents* contents, const GURL& url) {
++  if (auto* page = GetPage(contents)) {
++    auto* tab = tabs::TabInterface::GetFromContents(contents);
++    page->LinkDestination(url.spec(),
++                          tabs_api::NodeId::FromTabHandle(tab->GetHandle()));
++  }
++}
++
++void NotifyCloseCancelled(content::WebContents* contents) {
++  if (auto* page = GetPage(contents)) {
++    auto* tab = tabs::TabInterface::GetFromContents(contents);
++    page->CloseCancelled(tabs_api::NodeId::FromTabHandle(tab->GetHandle()));
++  }
++}
++
++struct LittleLinkData final : base::SupportsUserData::Data {
++  int bar = 0;
++};
++
++void SetLinkGestures(content::WebContents* contents,
++                     bool shift_peek,
++                     bool little_links,
++                     int little_bar) {
++  if (shift_peek) {
++    contents->SetUserData(kShiftPeek,
++                          std::make_unique<base::SupportsUserData::Data>());
++  } else {
++    contents->RemoveUserData(kShiftPeek);
++  }
++  if (little_links) {
++    auto data = std::make_unique<LittleLinkData>();
++    if (little_bar == 32 || little_bar == 40) {
++      data->bar = little_bar;
++    }
++    contents->SetUserData(kLittleLinks, std::move(data));
++  } else {
++    contents->RemoveUserData(kLittleLinks);
++  }
++}
++
++namespace {
++bool IsModifiedLink(content::WebContents* source,
++                    const content::OpenURLParams& params,
++                    const char* key) {
++  return source && source->GetUserData(key) && GetPage(source) &&
++         source->GetVisibility() == content::Visibility::VISIBLE &&
++         source->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
++         params.url.SchemeIsHTTPOrHTTPS() &&
++         !IsAuthenticationLink(params.url) && params.is_renderer_initiated &&
++         params.user_gesture && !params.post_data &&
++         !params.started_from_context_menu && params.initiator_origin &&
++         params.initiator_origin->IsSameOriginWith(
++             source->GetPrimaryMainFrame()->GetLastCommittedOrigin()) &&
++         params.triggering_event_info ==
++             blink::mojom::TriggeringEventInfo::kFromTrustedEvent &&
++         ui::PageTransitionCoreTypeIs(params.transition,
++                                      ui::PAGE_TRANSITION_LINK);
++}
++}  // namespace
++
++bool HandleShiftClick(content::WebContents* source,
++                      const content::OpenURLParams& params) {
++  if (params.disposition != ui::mojom::WindowOpenDisposition::kNewWindow ||
++      !IsModifiedLink(source, params, kShiftPeek)) {
++    return false;
++  }
++  auto* tab = tabs::TabInterface::GetFromContents(source);
++  const auto offset = PeekOrigin(tab);
++  auto pending = std::make_unique<PendingPeek>(source, params);
++  auto request = mojom::PeekRequest::New(
++      tabs_api::NodeId::FromTabHandle(tab->GetHandle()), pending->token);
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&ExpirePeek, source->GetWeakPtr(), pending->token),
++      base::Seconds(10));
++  source->SetUserData(kPendingPeek, std::move(pending));
++  GetPage(source)->PeekLink(params.url, offset.x(), offset.y(),
++                            std::move(request), true);
++  return true;
++}
++
++base::ScopedClosureRunner PrepareLittleClick(
++    content::WebContents* source,
++    const content::OpenURLParams& params) {
++  if (params.disposition != ui::mojom::WindowOpenDisposition::kNewSplitView ||
++      !IsModifiedLink(source, params, kLittleLinks)) {
++    return {};
++  }
++  auto* tab = tabs::TabInterface::GetFromContents(source);
++  auto* owner =
++      WebUIBrowserWindow::FromBrowser(tab->GetBrowserWindowInterface());
++  if (!owner) {
++    return {};
++  }
++  auto viewport = LittleViewport(LittleBounds(owner));
++  const int bar =
++      static_cast<LittleLinkData*>(source->GetUserData(kLittleLinks))->bar;
++  // Little has its own title bar and only inherits per-site developer tools.
++  if (bar == 40 && source->GetLastCommittedURL().host() == params.url.host() &&
++      source->GetLastCommittedURL().EffectiveIntPort() ==
++          params.url.EffectiveIntPort()) {
++    viewport.set_height(std::max(1, viewport.height() - bar));
++  }
++  return PrepareViewport(source, params.url, viewport);
++}
++
++void ApplyInitialViewport(content::WebContents* source,
++                          const GURL& url,
++                          content::WebContents* destination) {
++  if (!source) {
++    return;
++  }
++  const auto* data = static_cast<const InitialViewport*>(
++      source->GetUserData(kInitialViewport));
++  if (data && data->url == url && !data->size.IsEmpty() &&
++      source->GetBrowserContext() == destination->GetBrowserContext()) {
++    destination->Resize(gfx::Rect(data->size));
++    source->RemoveUserData(kInitialViewport);
++  }
++}
++
++void ConfigureLittleWindow(BrowserWindowInterface* parent,
++                           BrowserWindowInterface* child,
++                           bool input_only) {
++  auto* owner = WebUIBrowserWindow::FromBrowser(parent);
++  auto* little = child ? WebUIBrowserWindow::FromBrowser(child) : nullptr;
++  if (!owner || !little || owner == little ||
++      parent->GetProfile() != child->GetProfile() || little->workspace_id()) {
++    return;
++  }
++  little->SetLittleParent(parent->GetWeakPtr());
++  auto bounds = LittleBounds(owner);
++  if (input_only) {
++    const int right = bounds.right();
++    bounds.set_width(std::min(490, bounds.width()));
++    bounds.set_height(std::min(329, bounds.height()));
++    bounds.set_x(right - bounds.width());
++  }
++  little->SetBounds(bounds);
++  // A modified link is already sized. A new blank window has no source tab.
++  if (auto* tab = child->GetTabStripModel()->GetActiveWebContents();
++      tab && tab->GetSize().width() != bounds.width()) {
++    tab->Resize(gfx::Rect(LittleViewport(bounds)));
++  }
++}
++
++void SetPeekEnabled(content::WebContents* contents, bool enabled) {
++  if (enabled) {
++    contents->SetUserData(kPeekEnabled,
++                          std::make_unique<base::SupportsUserData::Data>());
++  } else {
++    contents->RemoveUserData(kPeekEnabled);
++    contents->RemoveUserData(kPendingPeek);
++  }
++}
++
++// A target="_blank" link gets a fresh WebContents before navigation starts.
++// Keep Chromium's actual contents, including its opener and referrer policy.
++// Annotate only the synchronous insertion so later transfers don't re-peek.
++base::ScopedClosureRunner PrepareLinkPreview(content::WebContents* source,
++                                             content::WebContents* destination,
++                                             const GURL& url) {
++  if (!source || !IsPreviewDestination(source, url) || !GetPage(source)) {
++    return {};
++  }
++  auto* tab = tabs::TabInterface::GetFromContents(source);
++  const auto offset = PeekOrigin(tab);
++  auto data = std::make_unique<LinkPreviewData>();
++  data->preview = tabs_api::mojom::LinkPreview::New(
++      tabs_api::NodeId::FromTabHandle(tab->GetHandle()), url, offset.x(),
++      offset.y());
++  destination->SetUserData(kLinkPreview, std::move(data));
++  return base::ScopedClosureRunner(base::BindOnce(
++      [](base::WeakPtr<content::WebContents> contents) {
++        if (contents) {
++          contents->RemoveUserData(kLinkPreview);
++        }
++      },
++      destination->GetWeakPtr()));
++}
++
++bool ShouldTabPopup(content::WebContents* source, const GURL& target) {
++  if (!source || !GetPage(source) || !target.SchemeIsHTTPOrHTTPS() ||
++      !source->GetPrimaryMainFrame()->GetLastCommittedOrigin().IsSameOriginWith(
++          target) ||
++      IsAuthenticationLink(target)) {
++    return false;
++  }
++  for (auto part :
++       base::SplitStringPiece(target.path(), "/", base::KEEP_WHITESPACE,
++                              base::SPLIT_WANT_NONEMPTY)) {
++    const auto segment = base::ToLowerASCII(part);
++    if (segment == "pay" || segment == "payment" || segment == "checkout" ||
++        segment == "auth" || segment == "payments") {
++      return false;
++    }
++  }
++  return true;
++}
++
++base::ScopedClosureRunner MarkLinkSource(content::WebContents* source,
++                                         content::WebContents* destination) {
++  if (!source || !GetPage(source)) {
++    return {};
++  }
++  auto* tab = tabs::TabInterface::GetFromContents(source);
++  destination->SetUserData(kLinkSource,
++                           std::make_unique<LinkSourceData>(tab->GetHandle()));
++  return base::ScopedClosureRunner(base::BindOnce(
++      [](base::WeakPtr<content::WebContents> contents) {
++        if (contents) {
++          contents->RemoveUserData(kLinkSource);
++        }
++      },
++      destination->GetWeakPtr()));
++}
++
++void AttachLinkPreview(content::WebContents* destination,
++                       tabs_api::mojom::TabCreatedContainer& event) {
++  if (auto* link =
++          static_cast<LinkSourceData*>(destination->GetUserData(kLinkSource))) {
++    event.link_source = tabs_api::NodeId::FromTabHandle(link->source);
++  }
++  auto* data =
++      static_cast<LinkPreviewData*>(destination->GetUserData(kLinkPreview));
++  if (data) {
++    event.link_preview = data->preview.Clone();
++  }
++}
++
++void MaybePeek(content::NavigationThrottleRegistry& registry) {
++  auto& navigation = registry.GetNavigationHandle();
++  if (navigation.IsInPrimaryMainFrame() &&
++      navigation.GetWebContents()->GetUserData(kPeekEnabled)) {
++    registry.AddThrottle(std::make_unique<PeekThrottle>(registry));
++  }
++}
+ 
+ bool IsWebUIBrowserEnabled() {
+   return base::FeatureList::IsEnabled(features::kWebium);
+@@ -34,3 +595,17 @@ bool IsBrowserUIWebContents(content::WebContents* web_contents) {
+ }
+ 
+ }  // namespace webui_browser
++
++void WebUIBrowserPageHandler::OpenPeek(
++    webui_browser::mojom::PeekRequestPtr request,
++    int32_t width,
++    int32_t height,
++    OpenPeekCallback callback) {
++  std::move(callback).Run(webui_browser::OpenPendingPeek(
++      GetBrowser(), *request, gfx::Size(width, height)));
++}
++
++void WebUIBrowserPageHandler::OnTabCloseCancelled(
++    const tabs::TabInterface* tab) {
++  webui_browser::NotifyCloseCancelled(tab->GetContents());
++}
+diff --git a/chrome/browser/ui/webui_browser/webui_browser.h b/chrome/browser/ui/webui_browser/webui_browser.h
+index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..fcdd0e79947c0e5418685e804a21e5355e3f0d96 100644
+--- a/chrome/browser/ui/webui_browser/webui_browser.h
++++ b/chrome/browser/ui/webui_browser/webui_browser.h
+@@ -5,13 +5,65 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
+ #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
+ 
++#ifdef __OBJC__
++@class NSMenu;
++#endif
++
++class BrowserWindowInterface;
++class GURL;
++
++namespace base {
++class ScopedClosureRunner;
++}
++
++namespace tabs_api::mojom {
++class TabCreatedContainer;
++}
++
+ namespace content {
++class NavigationThrottleRegistry;
++struct OpenURLParams;
+ class WebContents;
+ }  // namespace content
+ 
+ namespace webui_browser {
+ 
++#ifdef __OBJC__
++void InstallWorkspaceMenus(NSMenu* menu);
++void AddWorkspaceDockActions(NSMenu* menu);
++#endif
++
+ bool IsWebUIBrowserEnabled();
++bool IsEmptyCanvas(BrowserWindowInterface* browser);
++bool HandleMenuCommand(BrowserWindowInterface* browser, int command);
++bool OpenExternalLink(BrowserWindowInterface* browser, const GURL& url);
++void ShowDestination(content::WebContents* contents, const GURL& url);
++void NotifyCloseCancelled(content::WebContents* contents);
++void MaybePeek(content::NavigationThrottleRegistry& registry);
++void SetLinkGestures(content::WebContents* contents,
++                     bool shift_peek,
++                     bool little_links,
++                     int little_bar);
++bool HandleShiftClick(content::WebContents* source,
++                      const content::OpenURLParams& params);
++base::ScopedClosureRunner PrepareLittleClick(
++    content::WebContents* source,
++    const content::OpenURLParams& params);
++void ApplyInitialViewport(content::WebContents* source,
++                          const GURL& url,
++                          content::WebContents* destination);
++void ConfigureLittleWindow(BrowserWindowInterface* parent,
++                           BrowserWindowInterface* child,
++                           bool input_only = false);
++void SetPeekEnabled(content::WebContents* contents, bool enabled);
++base::ScopedClosureRunner PrepareLinkPreview(content::WebContents* source,
++                                             content::WebContents* destination,
++                                             const GURL& url);
++bool ShouldTabPopup(content::WebContents* source, const GURL& target);
++base::ScopedClosureRunner MarkLinkSource(content::WebContents* source,
++                                         content::WebContents* destination);
++void AttachLinkPreview(content::WebContents* destination,
++                       tabs_api::mojom::TabCreatedContainer& event);
+ 
+ bool IsBrowserUIWebContents(content::WebContents* web_contents);
+ 
+diff --git a/components/browser_apis/tab_strip/tab_strip_api_data_model.mojom b/components/browser_apis/tab_strip/tab_strip_api_data_model.mojom
+index b6cd97001e1f4bb55ad6fe3630fb1a532c913887..4a00542f1f6395428236d0c07362e01aee0df3ef 100644
+--- a/components/browser_apis/tab_strip/tab_strip_api_data_model.mojom
++++ b/components/browser_apis/tab_strip/tab_strip_api_data_model.mojom
+@@ -116,10 +116,22 @@ struct Container {
+   array<Container> children;
+ };
+ 
++// A link that already created its own WebContents can be presented in Peek.
++// This belongs only to the creation event, never to a restored tab.
++struct LinkPreview {
++  NodeId source;
++  url.mojom.Url url;
++  int32 x;
++  int32 y;
++};
++
+ // When a Tab is created, it also needs to know the position.
+ // Use this container to hold tab data as well as the position the tab was
+ // created in.
+ struct TabCreatedContainer {
+   Tab tab;
+   Position position;
++  LinkPreview? link_preview;
++  // The initiating tab, for this insertion only. Never inferred from the URL.
++  NodeId? link_source;
+ };
+diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
+index ca04d96bd8681ffb68f8fb0ac1f505c6916622bb..aa51976265fe8b119dcfed8a48b1432351bebe21 100644
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -5133,6 +5133,11 @@ void RenderFrameImpl::OnDroppedNavigation() {
+ }
+ 
+ void RenderFrameImpl::WasHidden() {
++  // A closing preview can enter TabRestoreService before the deferred
++  // history update. Flush only pending state, using Blink's usual filters.
++  if (delayed_state_sync_timer_.IsRunning()) {
++    SendUpdateState();
++  }
+   frame_->WasHidden();
+   for (auto& observer : observers_) {
+     observer.WasHidden();
+@@ -7131,6 +7136,13 @@ WebView* RenderFrameImpl::CreateNewWindow(
+   params->features = ConvertWebWindowFeaturesToMojoWindowFeatures(features);
+ 
+   params->is_form_submission = request.IsFormSubmission();
++  // Modified clicks follow the navigation-policy path instead. Preserve the
++  // distinction between a new link and a scripted window.open or form.
++  params->features->is_noopener_link =
++      features.noopener && GetWebFrame()->IsOutermostMainFrame() &&
++      !request.IsNull() && !params->is_form_submission &&
++      request.GetRequestContext() ==
++          blink::mojom::RequestContextType::HYPERLINK;
+   params->consumes_user_activation =
+       GetWebFrame()->HasTransientUserActivation();
+   params->form_submission_post_data =
+diff --git a/third_party/blink/public/mojom/window_features/window_features.mojom b/third_party/blink/public/mojom/window_features/window_features.mojom
+index 2d6658298c3352c356391c7d85f92c304ae5f62c..b5eeddc11efb9828ab4bf527719aaa413530baf8 100644
+--- a/third_party/blink/public/mojom/window_features/window_features.mojom
++++ b/third_party/blink/public/mojom/window_features/window_features.mojom
+@@ -33,6 +33,10 @@ struct WindowFeatures {
+     bool is_popup = false;
+     bool always_on_top = false;
+ 
++    // Presentation hint for an ordinary top-level hyperlink that requested
++    // an independent browsing context. Never authorizes a navigation.
++    bool is_noopener_link = false;
++
+     // Split tab hints, from the "split", "splitposition", and "splitsize"
+     // window features. These may only be set when the WindowOpenSplitTab
+     // feature is enabled, and `split_position` and `split_size` may only be
