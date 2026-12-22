@@ -1,0 +1,236 @@
+diff --git a/chrome/browser/resources/downloads/item.css b/chrome/browser/resources/downloads/item.css
+index 71ae0c1a7626d31b23bed90f8e22d4a1b6505869..cf589c4b64c566a962875f6c1cdbb33de8c42610 100644
+--- a/chrome/browser/resources/downloads/item.css
++++ b/chrome/browser/resources/downloads/item.css
+@@ -172,6 +172,27 @@ cr-button {
+   margin: 18px 24px;
+ }
+ 
++@media (max-width: 620px) {
++  .item-tray {
++    width: 100%;
++  }
++
++  .icon-wrapper {
++    margin-inline: 12px 0;
++  }
++
++  #details {
++    overflow-wrap: anywhere;
++    padding-inline-end: 4px;
++  }
++}
++
++@media (max-width: 380px) {
++  .icon-wrapper {
++    display: none;
++  }
++}
++
+ .icon,
+ #file-icon-wrapper {
+   height: 32px;
+diff --git a/chrome/browser/resources/downloads/manager.css b/chrome/browser/resources/downloads/manager.css
+index 5d92f27829e9bf3dd0298d5440a7615eb0ab132c..7bfa8ede7bf68534a27e2c7261d36497085be2a2 100644
+--- a/chrome/browser/resources/downloads/manager.css
++++ b/chrome/browser/resources/downloads/manager.css
+@@ -44,9 +44,14 @@ cr-toast-manager {
+   --cr-toast-max-width: var(--downloads-card-width);
+ }
+ 
+-#downloadsList {
+-  min-width: calc(
+-    var(--downloads-card-width) + 2 * var(--downloads-card-margin));
++/* The guest can be narrower than a normal browser window in a split. */
++@media (max-width: 620px) {
++  downloads-item,
++  #downloadsList,
++  cr-toast-manager {
++    --downloads-card-margin: 12px;
++    --downloads-card-width: calc(100% - 2 * var(--downloads-card-margin));
++  }
+ }
+ 
+ #no-downloads,
+diff --git a/chrome/browser/ui/webui/downloads/BUILD.gn b/chrome/browser/ui/webui/downloads/BUILD.gn
+index e2dd9d34990a7915b747308176815020eb14a186..e3a4cabfa7aba39dc0ee72e0d0e0b092c78507ac 100644
+--- a/chrome/browser/ui/webui/downloads/BUILD.gn
++++ b/chrome/browser/ui/webui/downloads/BUILD.gn
+@@ -37,6 +37,7 @@ source_set("downloads") {
+     "//chrome/browser/enterprise",
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui:chrome_pages",
++    "//chrome/browser/ui/dialogs:browser_dialogs",
+     "//chrome/browser/ui/views/frame:browser_view_header",
+     "//chrome/browser/ui/webui:fileicon_source",
+     "//chrome/browser/ui/webui:managed_ui_handler",
+diff --git a/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc b/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
+index 049825d73ca1d5df372b0ec8cad40bbf660b5bb0..c2e70f9f183f5a587d7b5d50b1d2ca3993f9fd47 100644
+--- a/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
++++ b/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/browser/ui/hats/trust_safety_sentiment_service.h"
+ #include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+@@ -53,6 +54,8 @@
+ #include "chrome/browser/ui/webui/fileicon_source.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/url_constants.h"
++#include "chrome/grit/branded_strings.h"
++#include "chrome/grit/generated_resources.h"
+ #include "components/download/public/common/download_danger_type.h"
+ #include "components/download/public/common/download_item.h"
+ #include "components/feature_engagement/public/feature_constants.h"
+@@ -76,12 +79,15 @@
+ #include "mojo/public/cpp/bindings/pending_remote.h"
+ #include "mojo/public/cpp/bindings/receiver.h"
+ #include "net/base/filename_util.h"
++#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/l10n/time_format.h"
++#include "ui/base/models/dialog_model.h"
+ #include "ui/display/screen.h"
+ #include "ui/gfx/image/image.h"
+ #include "ui/views/interaction/element_tracker_views.h"
+ 
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
++#include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
+ #include "chrome/browser/safe_browsing/download_protection/download_protection_util.h"
+ #endif
+ 
+@@ -131,8 +137,96 @@ bool CanLogWarningMetrics(download::DownloadItem* file) {
+   return file && file->IsDangerous() && !file->IsDone();
+ }
+ 
+-void PromptForScanningInBubble(content::WebContents* web_contents,
+-                               download::DownloadItem* download) {
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE) && BUILDFLAG(IS_MAC)
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kArchivePasswordField);
++
++// A WebUI browser window has no Views download bubble. Keep the password in
++// Chromium's modal UI, using the same disclosures and scan paths as the bubble.
++void PromptForEncryptedScan(content::WebContents* contents,
++                            download::DownloadItem* item) {
++  const auto danger = item->GetDangerType();
++  const bool local =
++      danger ==
++      download::DOWNLOAD_DANGER_TYPE_PROMPT_FOR_LOCAL_PASSWORD_SCANNING;
++  if ((!local &&
++       danger != download::DOWNLOAD_DANGER_TYPE_PROMPT_FOR_SCANNING) ||
++      !contents->HasRecentInteraction() ||
++      contents->GetBrowserContext() !=
++          content::DownloadItemUtils::GetBrowserContext(item)) {
++    return;
++  }
++  ui::DialogModel::Builder dialog;
++  auto scan = base::BindRepeating(
++      [](base::WeakPtr<content::WebContents> contents, const std::string& guid,
++         download::DownloadDangerType danger, ui::DialogModel* model) {
++        auto* manager =
++            contents ? contents->GetBrowserContext()->GetDownloadManager()
++                     : nullptr;
++        auto* current = manager ? manager->GetDownloadByGuid(guid) : nullptr;
++        // Never substitute another file or a different kind of scan after
++        // showing the user the consent text.
++        if (!current ||
++            current->GetState() != download::DownloadItem::IN_PROGRESS ||
++            current->GetDangerType() != danger ||
++            !DownloadItemWarningData::IsTopLevelEncryptedArchive(current)) {
++          return true;
++        }
++        auto* field = model->GetPasswordFieldByUniqueId(kArchivePasswordField);
++        if (field->text().empty()) {
++          field->Invalidate();
++          return false;
++        }
++        const auto password = base::UTF16ToUTF8(field->text());
++        if (danger ==
++            download::DOWNLOAD_DANGER_TYPE_PROMPT_FOR_LOCAL_PASSWORD_SCANNING) {
++          safe_browsing::LogLocalDecryptionEvent(
++              safe_browsing::DeepScanEvent::kPromptAccepted);
++          safe_browsing::DownloadProtectionService::
++              CheckDownloadWithLocalDecryption(current, password);
++        } else {
++          safe_browsing::LogDeepScanEvent(
++              current, safe_browsing::DeepScanEvent::kPromptAcceptedFromWebUI);
++          DownloadItemWarningData::AddWarningActionEvent(
++              current, WarningSurface::DOWNLOADS_PAGE,
++              WarningAction::ACCEPT_DEEP_SCAN);
++          safe_browsing::DownloadProtectionService::
++              UploadForConsumerDeepScanning(
++                  current,
++                  DownloadItemWarningData::DeepScanTrigger::
++                      TRIGGER_ENCRYPTED_CONSUMER_PROMPT,
++                  password);
++        }
++        return true;
++      },
++      contents->GetWeakPtr(), item->GetGuid(), danger,
++      base::Unretained(dialog.model()));
++  const auto description =
++      local
++          ? IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_DEEP_SCANNING_PROMPT_LOCAL_DECRYPTION
++          : IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_DEEP_SCANNING_PROMPT_ENCRYPTED_ARCHIVE;
++  dialog.SetInternalName("EncryptedDownloadScan")
++      .SetTitle(item->GetFileNameToReportUser().LossyDisplayName())
++      .AddParagraph(ui::DialogModelLabel(
++          l10n_util::GetStringFUTF16(description, u"\n\n")))
++      .AddPasswordField(
++          kArchivePasswordField,
++          l10n_util::GetStringUTF16(IDS_DOWNLOAD_BUBBLE_PASSWORD_PROMPT),
++          l10n_util::GetStringUTF16(
++              IDS_DOWNLOAD_BUBBLE_PASSWORD_PROMPT_ACCESSIBLE_ALERT),
++          l10n_util::GetStringUTF16(IDS_DOWNLOAD_BUBBLE_PASSWORD_PROMPT_EMPTY))
++      .SetInitiallyFocusedField(kArchivePasswordField)
++      .AddOkButton(
++          std::move(scan),
++          ui::DialogModel::Button::Params().SetLabel(l10n_util::GetStringUTF16(
++              local ? IDS_DOWNLOAD_BUBBLE_ACCEPT_LOCAL_DECRYPTION
++                    : IDS_DOWNLOAD_BUBBLE_SCAN_UPDATED)))
++      .AddCancelButton(base::DoNothing());
++  chrome::ShowTabModal(dialog.Build(), contents);
++}
++#endif
++
++void PromptForScanning(content::WebContents* web_contents,
++                       download::DownloadItem* download) {
+   // ChromeOS does not have the download bubble and does not support local
+   // password prompts for deep scans.
+ #if !BUILDFLAG(IS_CHROMEOS)
+@@ -141,11 +235,17 @@ void PromptForScanningInBubble(content::WebContents* web_contents,
+   if (!browser) {
+     return;
+   }
+-  BrowserWindow::FromBrowser(browser)
+-      ->GetDownloadBubbleUIController()
+-      ->GetDownloadDisplayController()
+-      ->OpenSecuritySubpage(
+-          OfflineItemUtils::GetContentIdForDownload(download));
++  auto* window = BrowserWindow::FromBrowser(browser);
++  auto* bubble = window ? window->GetDownloadBubbleUIController() : nullptr;
++  auto* display = bubble ? bubble->GetDownloadDisplayController() : nullptr;
++  if (display) {
++    display->OpenSecuritySubpage(
++        OfflineItemUtils::GetContentIdForDownload(download));
++    return;
++  }
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE) && BUILDFLAG(IS_MAC)
++  PromptForEncryptedScan(web_contents, download);
++#endif
+ #endif
+ }
+ 
+@@ -640,9 +740,7 @@ void DownloadsDOMHandler::DeepScan(const std::string& id) {
+   }
+ 
+   if (DownloadItemWarningData::IsTopLevelEncryptedArchive(download)) {
+-    // For encrypted archives, we need a password from the user. We will request
+-    // this in the download bubble.
+-    PromptForScanningInBubble(GetWebUIWebContents(), download);
++    PromptForScanning(GetWebUIWebContents(), download);
+     return;
+   }
+ 
