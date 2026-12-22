@@ -1,0 +1,446 @@
+diff --git a/chrome/browser/resources/history/history_cross_device_signin_promo.css b/chrome/browser/resources/history/history_cross_device_signin_promo.css
+index 0c037c5d61988cf716d201fe6f7181b9811a5986..8aaf7e35ed9eb5ce9a818dcf0a3a504e1b4e0a11 100644
+--- a/chrome/browser/resources/history/history_cross_device_signin_promo.css
++++ b/chrome/browser/resources/history/history_cross_device_signin_promo.css
+@@ -42,6 +42,16 @@
+   width: 200px;
+ }
+ 
++@media (max-width: 600px) {
++  .sync-history-illustration {
++    display: none;
++  }
++
++  #promo {
++    padding-block: 10px 16px;
++  }
++}
++
+ @media (prefers-color-scheme: dark) {
+   .sync-history-illustration  {
+     content: url(images/sync_history_promo_dark.svg);
+diff --git a/chrome/browser/resources/history/history_item.css b/chrome/browser/resources/history/history_item.css
+index d6a7ca0957e9c1dd82bcc4f65165632bcf74a497..cdb9e0fcdb58f5a127ff9091f336a58098bf1970 100644
+--- a/chrome/browser/resources/history/history_item.css
++++ b/chrome/browser/resources/history/history_item.css
+@@ -393,6 +393,52 @@
+   padding-inline-end: 12px;
+ }
+ 
++<if expr="not is_android">
++@media (max-width: 600px) {
++  :host,
++  :host([is-critical-actions-enabled_]) {
++    --item-container-padding-start: 4px;
++    --website-title-margin-start: 6px;
++  }
++
++  #timeAccessed {
++    min-width: 72px;
++  }
++
++  #domain {
++    max-width: 42%;
++  }
++
++  #icons {
++    padding-inline-end: 4px;
++  }
++}
++
++@media (max-width: 400px) {
++  #date-accessed {
++    font-size: 14px;
++    padding-inline: 12px;
++    white-space: normal;
++  }
++
++  #title-and-domain {
++    align-items: stretch;
++    flex-direction: column;
++    justify-content: center;
++  }
++
++  .website-icon {
++    height: 16px;
++  }
++
++  #domain {
++    margin-inline-start: calc(var(--favicon-size) + var(--website-title-margin-start));
++    max-width: none;
++    font-size: 10px;
++  }
++}
++</if>
++
+ #debug-container {
+   color: var(--history-item-time-color);
+   display: flex;
+diff --git a/chrome/browser/resources/history/history_sync_promo.css b/chrome/browser/resources/history/history_sync_promo.css
+index 8deb063ba8cefc20091c73c694e4512d22e4d0d2..1a8d482ce72754a4f187c50ebaa008ebb519d604 100644
+--- a/chrome/browser/resources/history/history_sync_promo.css
++++ b/chrome/browser/resources/history/history_sync_promo.css
+@@ -42,6 +42,16 @@
+   width: 200px;
+ }
+ 
++@media (max-width: 600px) {
++  .sync-history-illustration {
++    display: none;
++  }
++
++  #promo {
++    padding-block: 10px 16px;
++  }
++}
++
+ @media (prefers-color-scheme: dark) {
+   .sync-history-illustration  {
+     content: url(images/sync_history_promo_dark.svg);
+diff --git a/chrome/browser/resources/history/shared_vars.css b/chrome/browser/resources/history/shared_vars.css
+index ee0950516271a860c5c561a4d2eb107df66de209..7326b9fcd2b65079939f1236907bbad1f7c80b92 100644
+--- a/chrome/browser/resources/history/shared_vars.css
++++ b/chrome/browser/resources/history/shared_vars.css
+@@ -21,8 +21,8 @@ html {
+   --toolbar-height: 56px;
+ <if expr="not is_android">
+   --card-max-width: 960px;
+-  --card-min-width: 550px;
+-  --card-padding-side: 24px;
++  --card-min-width: 0;
++  --card-padding-side: clamp(8px, 3vw, 24px);
+ </if>
+ <if expr="is_android">
+   --card-max-width: 600px;
+diff --git a/chrome/browser/resources/password_manager/password_manager_app.html b/chrome/browser/resources/password_manager/password_manager_app.html
+index 1a6a7f761654c063942b5dbc450e850612b11f92..10ec71845c1f81b6a4590210838ee68bfe58f8a8 100644
+--- a/chrome/browser/resources/password_manager/password_manager_app.html
++++ b/chrome/browser/resources/password_manager/password_manager_app.html
+@@ -61,10 +61,10 @@
+    */
+   @media (max-width: 1300px) {
+     #content {
+-      min-width: auto;
++      min-width: 0;
+       /* Add some padding to make room for borders and to prevent focus
+        * indicators from being cropped. */
+-      padding: 0 3px;
++      padding-inline: clamp(8px, 3vw, 24px);
+     }
+   }
+ 
+diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.css b/chrome/browser/resources/settings/settings_ui/settings_ui.css
+index a6b438370fde90fd1dab2947a25d8452819c4eec..85b2917d24b4ee4a0661fe341b4654caa9e0dd52 100644
+--- a/chrome/browser/resources/settings/settings_ui/settings_ui.css
++++ b/chrome/browser/resources/settings/settings_ui/settings_ui.css
+@@ -119,9 +119,9 @@ settings-search-dropdown {
+  * var(--cr-section-padding). */
+ @media (max-width: 980px) {
+   #main {
+-    min-width: auto;
++    min-width: 0;
+     /* Add some padding to make room for borders and to prevent focus
+      * indicators from being cropped. */
+-    padding: 0 3px;
++    padding-inline: clamp(8px, 3vw, 24px);
+   }
+ }
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_app.css b/chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+index 71c1edf5854b4a4c5413e7bb8060c6496b5d4cb2..344b73aa326d2a02b9d43ea847e986c82da28606 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_app.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+@@ -48,51 +48,19 @@
+   }
+ }
+ 
+-:host([app-mode_='regular']) {
+-
+-  #banner-right,
+-  #banner-left {
+-    max-width: 320px;
+-    position: absolute;
+-    top: 0;
+-    width: 17vw;
+-  }
+-
+-  #banner-right {
+-    content: url(right_banner.svg);
+-    right: 0;
+-
+-    @media (prefers-color-scheme: dark) {
+-      content: url(right_banner_dark.svg);
+-    }
+-  }
+-
+-  #banner-left {
+-    content: url(left_banner.svg);
+-    left: 0;
+-
+-    @media (prefers-color-scheme: dark) {
+-      content: url(left_banner_dark.svg);
+-    }
+-  }
+-}
+-
++:host([app-mode_='regular']),
+ :host([app-mode_='regular-refreshed']) {
++  background:
++    radial-gradient(ellipse at 50% 0%, light-dark(#e1e3fb, #353450), transparent 72%),
++    light-dark(#f7f7fa, #23222c);
++  font-family: -apple-system, system-ui, sans-serif;
++
+   #banner-right,
+   #banner-left {
+     display: none;
+   }
+-
+-  background-image: url(shared_gradient_light_background.svg);
+-  background-repeat: no-repeat;
+-  background-size: 100% 100%;
+-
+-  @media (prefers-color-scheme: dark) {
+-    background-image: url(shared_gradient_dark_background.svg);
+-  }
+ }
+ 
+-
+ cr-view-manager {
+   display: flex;
+   font-size: 100%;
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+index 81effe18499c2a47eb96e268e34daec1ba47b910..3ac943a809dbdc6231af9f2328021e620b72420d 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+@@ -15,8 +15,9 @@
+ :host {
+   --profile-item-border-width: 1px;
+   --profile-item-margin: 4px;
+-  --profile-item-background: var(--google-grey-50);
+-  --picker-logo-height: 44px;
++  --profile-item-background: light-dark(#ffffffc9, #ffffff0e);
++  --profile-card-hover-color: light-dark(#e7e8fb, #515171);
++  --picker-logo-height: 64px;
+ }
+ 
+ :host([is-glic_]) {
+@@ -33,15 +34,10 @@
+ }
+ 
+ .title-container {
+-  /* TODO(crbug.com/40909663): dedupe with |--tangible-sync-style-banner-width|
+-    * from |tangible_sync_style_shared.css| */
+-  --banner-width: 17vw;
+-
+   flex: 0 1 auto;
+   margin: 30px auto 0 auto;
+   max-width: 490px;
+-  padding-inline-end: var(--banner-width);
+-  padding-inline-start: var(--banner-width);
++  padding-inline: 6vw;
+   text-align: center;
+ }
+ 
+@@ -50,7 +46,10 @@
+ }
+ 
+ .title {
+-  margin-bottom: 16px;
++  font-size: 22px;
++  font-weight: 600;
++  letter-spacing: -.02em;
++  margin-block: 12px;
+ }
+ 
+ #footer-text {
+@@ -71,8 +70,7 @@
+   display: flex;
+   flex: 0 1 auto;
+   margin-bottom: 4px;
+-  margin-inline-end: 140px;
+-  margin-inline-start: 140px;
++  margin-inline: clamp(24px, 8vw, 140px);
+   min-height: calc(var(--profile-item-height) + 2*var(--profile-item-margin)
+     + 2*var(--profile-item-border-width));
+   overflow-x: hidden;
+@@ -101,7 +99,8 @@
+ .profile-item {
+   align-items: center;
+   background-color: var(--profile-item-background);
+-  border-radius: 8px;
++  border-radius: 16px;
++  box-shadow: inset 0 0 0 1px light-dark(#23203a0c, #ffffff16);
+   display: flex;
+   flex-direction: column;
+   height: var(--profile-item-height);
+@@ -110,6 +109,12 @@
+   width: var(--profile-item-width);
+ }
+ 
++@media (prefers-reduced-motion: no-preference) {
++  .profile-item {
++    transition: background-color 120ms ease-out;
++  }
++}
++
+ .profile-item:focus-within,
+ .profile-item:hover,
+ #addProfile.profile-item:focus-within,
+@@ -168,10 +173,6 @@ cr-checkbox {
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+-  :host {
+-    --profile-item-background: var(--google-grey-900);
+-  }
+-
+   :host([is-refreshed-ui_]) {
+     --profile-item-background: var(--cr-fallback-color-surface5);
+   }
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
+index e1ed80167cfe6450bb5dc74a4840afe6740beaf2..ec06fa155851f4458a5ddee614dacf2ce98eac62 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
+@@ -15,7 +15,8 @@ ${isGlicVersion() ? html`
+ <div class="flex-container">
+   <div class="title-container">
+     <img id="pickerLogo" @click="${this.onProductLogoClick_}"
+-        src="picker_logo.svg" role="presentation">
++        src="${isGlicVersion() ? 'picker_logo.svg' :
++            'chrome://theme/current-channel-logo@2x'}" role="presentation">
+     <h1 class="title" .innerHTML="${this.getTitle_()}"></h1>
+     <div class="subtitle" .innerHTML="${this.getSubtitle_()}"></div>
+   </div>
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
+index 75cc89a6939dcc119620f123485650838cc330c2..dc4336cd0b7dbe9c1b7405b33d5fc59414ffc947 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
+@@ -207,18 +207,18 @@ export class ProfilePickerMainViewElement extends
+   }
+ 
+   protected onProductLogoClick_() {
+-    // No animation for Glic logo version.
+-    if (this.isGlic_) {
++    if (this.isGlic_ || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+       return;
+     }
+ 
++    this.$.pickerLogo.getAnimations().forEach(animation => animation.cancel());
+     this.$.pickerLogo.animate(
+         {
+-          transform: ['none', 'rotate(-10turn)'],
++          transform: ['none', 'scale(.93)', 'scale(1.03)', 'none'],
+         },
+         {
+-          duration: 500,
+-          easing: 'cubic-bezier(1, 0, 0, 1)',
++          duration: 280,
++          easing: 'ease-out',
+         });
+   }
+ 
+diff --git a/chrome/browser/ui/webui/signin/profile_picker_ui.cc b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
+index cc442b7e0ea1a2bc83ce72becaa37f1999c92f45..a8d1fca8f763bdc8eadd4f943078ef629922463f 100644
+--- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
+@@ -25,11 +25,11 @@
+ #include "chrome/browser/ui/managed_ui.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/browser/ui/webui/signin/profile_picker_handler.h"
++#include "chrome/browser/ui/webui/theme_source.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
+ #include "chrome/common/pref_names.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/branded_strings.h"
+-#include "chrome/grit/chrome_unscaled_resources.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/profile_picker_resources.h"
+ #include "chrome/grit/profile_picker_resources_map.h"
+@@ -43,6 +43,7 @@
+ #include "components/signin/public/base/signin_switches.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/url_data_source.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -252,14 +253,6 @@ void AddFlags(content::WebUIDataSource* html_source,
+ void AddResourcePaths(content::WebUIDataSource* html_source,
+                       bool is_glic_version) {
+   const webui::ResourcePath kResourcePaths[] = {
+-      {"left_banner.svg", IDR_SIGNIN_IMAGES_SHARED_LEFT_BANNER_SVG},
+-      {"left_banner_dark.svg", IDR_SIGNIN_IMAGES_SHARED_LEFT_BANNER_DARK_SVG},
+-      {"right_banner.svg", IDR_SIGNIN_IMAGES_SHARED_RIGHT_BANNER_SVG},
+-      {"right_banner_dark.svg", IDR_SIGNIN_IMAGES_SHARED_RIGHT_BANNER_DARK_SVG},
+-      {"shared_gradient_light_background.svg",
+-       IDR_SIGNIN_IMAGES_SHARED_GRADIENT_LIGHT_BACKGROUND_SVG},
+-      {"shared_gradient_dark_background.svg",
+-       IDR_SIGNIN_IMAGES_SHARED_GRADIENT_DARK_BACKGROUND_SVG},
+       {"glic_banner_top_right.svg",
+        glic::GetResourceID(IDR_GLIC_PROFILE_BANNER_TOP_RIGHT)},
+       {"glic_banner_bottom_left.svg",
+@@ -273,10 +266,10 @@ void AddResourcePaths(content::WebUIDataSource* html_source,
+   };
+   html_source->AddResourcePaths(kResourcePaths);
+ 
+-  int logo_resource_id = is_glic_version
+-                             ? glic::GetResourceID(IDR_GLIC_PROFILE_LOGO)
+-                             : IDR_PRODUCT_LOGO_SVG;
+-  html_source->AddResourcePath("picker_logo.svg", logo_resource_id);
++  if (is_glic_version) {
++    html_source->AddResourcePath("picker_logo.svg",
++                                 glic::GetResourceID(IDR_GLIC_PROFILE_LOGO));
++  }
+ }
+ 
+ bool IsInSearchEngineChoiceScreenRegion(Profile& profile) {
+@@ -294,6 +287,7 @@ bool IsInSearchEngineChoiceScreenRegion(Profile& profile) {
+ ProfilePickerUI::ProfilePickerUI(content::WebUI* web_ui)
+     : TopChromeWebUIController(web_ui, /*enable_chrome_send=*/true) {
+   Profile* profile = Profile::FromWebUI(web_ui);
++  content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
+   content::WebUIDataSource* html_source =
+       content::WebUIDataSource::CreateAndAdd(
+           profile, chrome::kChromeUIProfilePickerHost);
+diff --git a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts b/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
+index 735615a4ba785474a91916ab2ba1c5242d465055..b2e712a186dc47db891f021f9343ee55e5346459 100644
+--- a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
++++ b/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
+@@ -14,8 +14,10 @@ export function getHtml(this: CrDrawerElement) {
+     <div class="drawer-header">
+       <slot name="header-icon">
+         <picture>
++          <if expr="not is_macosx">
+           <source media="(prefers-color-scheme: dark)"
+               srcset="//resources/images/chrome_logo_dark.svg">
++          </if>
+           <img id="product-logo"
+               srcset="chrome://theme/current-channel-logo@1x 1x,
+                       chrome://theme/current-channel-logo@2x 2x"
+diff --git a/ui/webui/resources/cr_elements/cr_shared_style_lit.css b/ui/webui/resources/cr_elements/cr_shared_style_lit.css
+index db892c21a9e32c9f9bb998d5ef9fd80a1e407739..6e49fa20e4c60967fe8675cb90835c409cda168b 100644
+--- a/ui/webui/resources/cr_elements/cr_shared_style_lit.css
++++ b/ui/webui/resources/cr_elements/cr_shared_style_lit.css
+@@ -64,7 +64,7 @@
+   height: inherit;
+   margin: 0 auto;
+   max-width: var(--cr-centered-card-max-width);
+-  min-width: 550px;
++  min-width: min(550px, 100%);
+   position: relative;
+   width: calc(100% * var(--cr-centered-card-width-percentage));
+ }
+diff --git a/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts b/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
+index b2004a0e69873c4c644675ba0eb0bba5628176ce..aab75d244d63b966367e3f17e7edc88241d6e45b 100644
+--- a/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
++++ b/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
+@@ -19,8 +19,10 @@ export function getHtml(this: CrToolbarElement) {
+     ` : ''}
+     <slot name="product-logo">
+       <picture>
++        <if expr="not is_macosx">
+         <source media="(prefers-color-scheme: dark)"
+             srcset="//resources/images/chrome_logo_dark.svg">
++        </if>
+         <img id="product-logo"
+             srcset="chrome://theme/current-channel-logo@1x 1x,
+                     chrome://theme/current-channel-logo@2x 2x"
