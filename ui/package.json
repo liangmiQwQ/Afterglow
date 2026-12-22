@@ -1,0 +1,21 @@
+{
+  "name": "@afterglow/browser-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp run cbuild",
+    "check": "vp run ccheck",
+    "test": "vp run ctest"
+  },
+  "devDependencies": {
+    "@liangmi/vp-config": "^1.1.1",
+    "@texel/color": "^1.1.11",
+    "@types/node": "^26.6.12",
+    "emojilib": "^4.0.3",
+    "idb": "^8.0.4",
+    "typescript": "^7.1.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite-plus": "1.11.1"
+  },
+  "packageManager": "pnpm@12.30.1"
+}

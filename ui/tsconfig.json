@@ -1,0 +1,54 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["DOM", "DOM.Iterable", "ESNext"],
+    "target": "ESNext",
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "types": ["node", "vite-plus/client"],
+    "rootDirs": [
+      "./src",
+      "../chromium/src/out/Interface/gen/chrome/browser/resources/webui_browser/preprocessed"
+    ],
+    "paths": {
+      "/strings.m.js": ["../chromium/src/tools/typescript/definitions/strings.d.ts"],
+      "/tab_strip_api/*": [
+        "../chromium/src/out/Interface/gen/components/browser_apis/tab_strip/resources/tsc/*"
+      ],
+      "/shared/*": [
+        "../chromium/src/out/Interface/gen/chrome/browser/resources/webui_toolbar_shared/tsc/*"
+      ],
+      "/tools/typescript/definitions/*": ["../chromium/src/tools/typescript/definitions/*"],
+      "//resources/lit/v3_0/lit.rollup.js": [
+        "../chromium/src/out/Interface/gen/third_party/lit/v3_0/lit.d.ts"
+      ],
+      "//resources/*": ["../chromium/src/out/Interface/gen/ui/webui/resources/tsc/*"],
+      "chrome://resources/lit/v3_0/lit.rollup.js": [
+        "../chromium/src/out/Interface/gen/third_party/lit/v3_0/lit.d.ts"
+      ],
+      "chrome://resources/*": ["../chromium/src/out/Interface/gen/ui/webui/resources/tsc/*"],
+      "lit/*": ["../chromium/src/third_party/node/node_modules/lit/*"],
+      "lit-html/*": ["../chromium/src/third_party/node/node_modules/lit-html/*"],
+      "@lit/*": ["../chromium/src/third_party/node/node_modules/@lit/*"],
+      "@lit-labs/*": ["../chromium/src/third_party/node/node_modules/@lit-labs/*"],
+      "chrome://webui-browser/strings.m.js": [
+        "../chromium/src/tools/typescript/definitions/strings.d.ts"
+      ],
+      "chrome://webui-browser/shared/*": [
+        "../chromium/src/out/Interface/gen/chrome/browser/resources/webui_toolbar_shared/tsc/*"
+      ],
+      "chrome://webui-browser/tab_strip_api/*": [
+        "../chromium/src/out/Interface/gen/components/browser_apis/tab_strip/resources/tsc/*"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "tests",
+    "vite.config.ts",
+    "../chromium/src/chrome/browser/resources/webui_browser/chrome_browser.d.ts"
+  ]
+}
