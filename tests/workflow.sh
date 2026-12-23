@@ -16,6 +16,21 @@ git init -q "$tmp/upstream"
     echo original > file.cc
     echo unused > old.cc
     echo /out/ > .gitignore
+    assets=chrome/app/theme/chromium/mac/Assets.xcassets
+    mkdir -p "$assets/AppIcon.appiconset" "$assets/Icon.iconset" tools/mac/icons
+    echo chromium > "$assets/AppIcon.appiconset/icon.png"
+    echo badge > "$assets/Icon.iconset/icon.png"
+    cat > tools/mac/icons/compile_car.py <<'PYTHON'
+import sys
+from pathlib import Path
+
+catalog = Path(sys.argv[1])
+assert (catalog / "Icon.iconset/icon.png").is_file()
+assert not (catalog / "AppIcon.appiconset").exists()
+icon = catalog.parent / "AppIcon.icon"
+(catalog.parent / "Assets.car").write_bytes((icon / "icon.json").read_bytes())
+(catalog.parent / "app.icns").write_text("generated")
+PYTHON
     git add .
     git commit -qm first
     git tag 1.0.0.0
@@ -30,6 +45,7 @@ git init -q "$tmp/upstream"
 
 mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
 cp -R justfile scripts args.gn "$tmp/app/"
+cp -R ui/AppIcon.icon "$tmp/app/ui/"
 cd "$tmp/app"
 mkdir tests
 cat > tests/macos_shutdown.py <<'PYTHON'
@@ -118,6 +134,8 @@ just ui
 just build | grep -q '/Afterglow.app$'
 src=chromium/src
 test -f "$src/out/Local/Afterglow.app"
+cmp ui/AppIcon.icon/icon.json "$src/out/AfterglowUI/Assets.car"
+cmp ui/dist/app.icns "$src/out/AfterglowUI/app.icns"
 AFTERGLOW_JOBS=10 just build
 just native
 test -f "$src/out/Local/Afterglow.shutdown-tested"
