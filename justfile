@@ -10,6 +10,10 @@ setup:
 build:
     @python3 scripts/afterglow.py build
 
+# Package a standalone Afterglow.app in a drag-to-install disk image.
+dmg app output="release/Afterglow.dmg":
+    @python3 -B scripts/dmg.py {{ quote(app) }} {{ quote(output) }}
+
 # Build and check the Vite+ interface with Chromium's generated bindings.
 ui:
     @python3 scripts/afterglow.py ui

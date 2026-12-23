@@ -25,6 +25,10 @@ If your agent has the Afterglow skills installed, you can call them directly.
 - **Upgrade** — Use `$afterglow-upgrade` to update Chromium to the latest stable release for macOS and test your build.
 - **Monitor** — Use `$afterglow-monitor` to choose when to check for updates, whether to upgrade automatically and whether to publish releases.
 
+### Packaging
+
+Run `just dmg /path/to/Afterglow.app` with a signed, standalone bundle. The component build in `out/Local` still depends on libraries outside the app. The recipe writes `release/Afterglow.dmg` and its SHA-256 checksum. Pass a second argument to choose a different output path.
+
 ## Limitations
 
 Verified Media Path (VMP) and Apple passkeys are currently unavailable.
