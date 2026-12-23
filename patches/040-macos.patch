@@ -166,10 +166,10 @@ index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf7
  
    alert_bridge_->Show(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656edf040c0 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a29e8d16b 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -5,27 +5,68 @@
+@@ -5,29 +5,73 @@
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
  
  #import <AppKit/AppKit.h>
@@ -237,8 +237,13 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +
  namespace {
  
++constexpr NSWindowButton kTrafficLights[] = {
++    NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
++
  AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
-@@ -37,6 +78,96 @@
+   auto* const shim_manager = apps::AppShimManager::Get();
+   CHECK(browser);
+@@ -37,6 +81,96 @@
    return shim_manager->GetHostForRemoteCocoaBrowser(browser);
  }
  
@@ -335,7 +340,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +185,1390 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +188,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -385,8 +390,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +  return [name stringByAppendingString:key];
 +}
 +
- }  // namespace
- 
++}  // namespace
++
 +// A previously registered action must not launch while its replacement
 +// shortcut is being entered in chrome://extensions/shortcuts.
 +@interface AfterglowCommandDispatcherDelegate : ChromeCommandDispatcherDelegate
@@ -408,18 +413,12 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +@property(nonatomic, readonly) AfterglowWindowTint* windowTint;
 +- (void)setControlsVisible:(BOOL)visible
 +                   overlay:(BOOL)overlay
-+              sidebarWidth:(CGFloat)sidebarWidth
-+                     muted:(BOOL)muted;
++              sidebarWidth:(CGFloat)sidebarWidth;
 +@end
 +
 +@implementation AfterglowFrameMaterial {
-+  NSArray<CALayer*>* _rims;
-+  NSTrackingArea* _tracking;
-+  __weak NSView* _trackingHost;
 +  BOOL _showControls;
 +  BOOL _overlay;
-+  BOOL _hovered;
-+  BOOL _muted;
 +  BOOL _configured;
 +  BOOL _retracting;
 +  NSUInteger _slide;
@@ -437,7 +436,6 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +    _windowTint = [[AfterglowWindowTint alloc] initWithFrame:self.bounds];
 +    [self addSubview:_windowTint];
 +    _showControls = YES;
-+    _rims = @[ [CALayer layer], [CALayer layer], [CALayer layer] ];
 +  }
 +  return self;
 +}
@@ -454,34 +452,10 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
 +  if (self.window) {
 +    [center removeObserver:self name:nil object:self.window];
-+    [center removeObserver:self
-+                      name:NSApplicationDidBecomeActiveNotification
-+                    object:NSApp];
-+    [center removeObserver:self
-+                      name:NSApplicationDidResignActiveNotification
-+                    object:NSApp];
-+    [_trackingHost removeTrackingArea:_tracking];
-+    _tracking = nil;
-+    _trackingHost = nil;
-+    for (CALayer* rim in _rims) {
-+      [rim removeFromSuperlayer];
-+    }
 +  }
 +  [super viewWillMoveToWindow:window];
 +  if (window) {
-+    // A browser can remain the main window while another application is key.
 +    for (NSNotificationName name in @[
-+           NSApplicationDidBecomeActiveNotification,
-+           NSApplicationDidResignActiveNotification
-+         ]) {
-+      [center addObserver:self
-+                 selector:@selector(windowStateChanged:)
-+                     name:name
-+                   object:NSApp];
-+    }
-+    for (NSNotificationName name in @[
-+           NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
-+           NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification,
 +           NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification,
 +           NSWindowDidEnterFullScreenNotification,
 +           NSWindowDidExitFullScreenNotification
@@ -499,19 +473,13 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +  [self updateControls];
 +}
 +
-+- (void)viewDidChangeEffectiveAppearance {
-+  [super viewDidChangeEffectiveAppearance];
-+  [self updateControls];
-+}
-+
 +- (void)windowStateChanged:(NSNotification*)notification {
 +  [self updateControls];
 +}
 +
 +- (void)setControlsVisible:(BOOL)visible
 +                   overlay:(BOOL)overlay
-+              sidebarWidth:(CGFloat)sidebarWidth
-+                     muted:(BOOL)muted {
++              sidebarWidth:(CGFloat)sidebarWidth {
 +  NSWindow* window = self.window;
 +  const BOOL changed = visible != _showControls;
 +  const BOOL floating = visible ? overlay : _overlay;
@@ -522,7 +490,6 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +  _configured = YES;
 +  _showControls = visible;
 +  _overlay = overlay;
-+  _muted = muted;
 +  if (!changed) {
 +    [self updateControls];
 +    return;
@@ -550,8 +517,9 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +      if (material && material->_slide == slide) {
 +        material->_retracting = NO;
 +        [material updateControls];
-+        for (CALayer* rim in material->_rims) {
-+          [rim.superlayer removeAnimationForKey:key];
++        for (NSWindowButton type : kTrafficLights) {
++          [[material.window standardWindowButton:type].layer
++              removeAnimationForKey:key];
 +        }
 +      }
 +    }];
@@ -597,54 +565,31 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +    motion.removedOnCompletion = visible;
 +    motion.fillMode = kCAFillModeForwards;
 +  }
-+  for (CALayer* rim in _rims) {
++  for (NSWindowButton type : kTrafficLights) {
++    CALayer* layer = [window standardWindowButton:type].layer;
 +    if (motion) {
-+      [rim.superlayer addAnimation:motion forKey:key];
++      [layer addAnimation:motion forKey:key];
 +    } else {
-+      [rim.superlayer removeAnimationForKey:key];
++      [layer removeAnimationForKey:key];
 +    }
 +  }
 +  [CATransaction commit];
 +}
 +
-+- (void)mouseEntered:(NSEvent*)event {
-+  _hovered = YES;
-+  [self updateControls];
-+}
-+
-+- (void)mouseExited:(NSEvent*)event {
-+  _hovered = NO;
-+  [self updateControls];
-+}
-+
++// Move the standard buttons with the sidebar. AppKit draws all button states
++// and handles both positioning and visibility in full screen.
 +- (void)updateControls {
 +  NSWindow* window = self.window;
-+  if (!window || !_rims) {
++  if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) {
 +    return;
 +  }
-+  const BOOL fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
 +  const BOOL visible = _showControls || _retracting;
-+  const BOOL active =
-+      NSApp.active && (window.isKeyWindow || window.isMainWindow);
-+  const BOOL dark =
-+      [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
-+        NSAppearanceNameAqua, NSAppearanceNameDarkAqua
-+      ]] isEqualToString:NSAppearanceNameDarkAqua];
 +  const CGFloat offset = _overlay ? 5 : 0;
-+  NSView* host = [window standardWindowButton:NSWindowCloseButton].superview;
-+  NSRect group = NSZeroRect;
-+  NSArray<NSColor*>* colors = @[
-+    NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemGreenColor
-+  ];
 +  [CATransaction begin];
 +  [CATransaction setDisableActions:YES];
-+  for (NSWindowButton type :
-+       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
++  for (NSWindowButton type : kTrafficLights) {
 +    NSButton* control = [window standardWindowButton:type];
-+    CALayer* rim = _rims[type];
-+    if (!control || fullscreen) {
-+      // AppKit positions and reveals its own controls in full screen.
-+      rim.hidden = YES;
++    if (!control) {
 +      continue;
 +    }
 +    control.hidden = !visible;
@@ -662,61 +607,9 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +    if (!NSEqualRects(control.frame, bounds)) {
 +      control.frame = bounds;
 +    }
-+    group = NSUnionRect(group, [control convertRect:control.bounds
-+                                             toView:host]);
-+
-+    // Decorate the system controls without replacing their native hit targets,
-+    // accessibility actions, hover glyphs or the zoom button's tiling menu.
 +    if (!control.layer) {
 +      control.wantsLayer = YES;
 +    }
-+    if (rim.superlayer != control.layer) {
-+      [control.layer addSublayer:rim];
-+    }
-+    const CGFloat diameter = MIN(NSWidth(bounds), NSHeight(bounds));
-+    rim.bounds = CGRectMake(0, 0, diameter, diameter);
-+    rim.position = CGPointMake(NSMidX(control.bounds), NSMidY(control.bounds));
-+    rim.cornerRadius = diameter / 2;
-+    rim.borderWidth = 1;
-+    NSColor* color = colors[type];
-+    NSColor* edge = dark ? [[NSColor colorWithWhite:0.07 alpha:1]
-+                               blendedColorWithFraction:0.30
-+                                                ofColor:color]
-+                         : [color colorWithAlphaComponent:0.12];
-+    rim.borderColor = edge.CGColor;
-+    // An in-window command bar keeps the NSWindow key. Cover the active
-+    // system colors with the same neutral centers as an inactive window.
-+    NSColor* fill = [NSColor colorWithWhite:1 alpha:dark ? 0.18 : 0];
-+    if (_muted && active) {
-+      fill = dark
-+                 ? [NSColor colorWithSRGBRed:0.35 green:0.35 blue:0.36 alpha:1]
-+                 : [NSColor colorWithSRGBRed:0.78 green:0.78 blue:0.84 alpha:1];
-+    }
-+    rim.backgroundColor = fill.CGColor;
-+  }
-+  if (_trackingHost != host || !NSEqualRects(_tracking.rect, group)) {
-+    [_trackingHost removeTrackingArea:_tracking];
-+    _tracking = nil;
-+    _trackingHost = nil;
-+    _hovered = NO;
-+    if (host && !NSIsEmptyRect(group)) {
-+      _tracking = [[NSTrackingArea alloc]
-+          initWithRect:group
-+               options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
-+                 owner:self
-+              userInfo:nil];
-+      [host addTrackingArea:_tracking];
-+      _trackingHost = host;
-+      _hovered = NSPointInRect(
-+          [host convertPoint:window.mouseLocationOutsideOfEventStream
-+                    fromView:nil],
-+          group);
-+    }
-+  }
-+  const BOOL nativeColors =
-+      !visible || fullscreen || _hovered || (active && !_muted);
-+  for (CALayer* rim in _rims) {
-+    rim.hidden = nativeColors;
 +  }
 +  [CATransaction commit];
 +}
@@ -1012,8 +905,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +      });
 +  return match && match->page() ? match : nullptr;
 +}
-+}  // namespace
-+
+ }  // namespace
+ 
 +void WebUIBrowserPageHandler::ClaimTab(const std::string& id,
 +                                       const std::string& family,
 +                                       ClaimTabCallback callback) {
@@ -1546,8 +1439,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
 +  }
 +  [FrameMaterial(window) setControlsVisible:show_controls
 +                                    overlay:overlay
-+                               sidebarWidth:sidebar_width
-+                                      muted:muted];
++                               sidebarWidth:sidebar_width];
 +
 +  // Match window-local shortcuts before the focused tab or main menu takes
 +  // them.
@@ -1726,7 +1618,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1592,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1482,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -1750,7 +1642,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1628,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1518,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -1759,7 +1651,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1647,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1537,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -1770,7 +1662,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
          return false;
        }
  
-@@ -148,6 +1676,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1566,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -1803,7 +1695,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..68828cb2cb5a994c21425197c3f4d656
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1732,17 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1622,17 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;
