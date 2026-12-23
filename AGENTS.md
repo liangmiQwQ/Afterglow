@@ -14,6 +14,8 @@ Use `just` and Python's standard library for checkout and build recipes. Edit th
 
 Check the status of both repositories before editing Chromium. Run `just save` after Chromium source changes and review the exported files in `patches/`. The series excludes separate dependency repositories such as V8.
 
+When testing Afterglow, remember to remove the test browser's notification item in System Settings.
+
 If you find AGENTS.md is outdated, please notice users to change in response.
 
 Use existing dependencies and tools. Feel free to add dependencies. Don't reinvent the wheel.
