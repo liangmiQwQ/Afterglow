@@ -20,6 +20,62 @@ export function historyPrefix(input: string): string {
   return host.toLowerCase() + value.slice(host.length)
 }
 
+export function historyQuery(input: string) {
+  const text = input.trim()
+  if (text.includes(' ')) {
+    return text.length <= 512 && !/[\\@?#:\t\r\n]/.test(text) ? text : ''
+  }
+  return historyPrefix(text)
+}
+
+// Match every word across the displayed name, original title and URL.
+// A complete path segment is a better hit than an incidental substring.
+export function pageMatcher(query: string) {
+  const key = query.trim().toLowerCase()
+  const words = key.split(/\s+/)
+  return (url: string, title: string, name = '') => {
+    const raw = url.split(/[?#]/, 1)[0]!.toLowerCase()
+    const path = key.includes('://') ? raw : raw.replace(/^https?:\/\//, '')
+    const heading = title.toLowerCase()
+    const custom = name.toLowerCase()
+    if (
+      heading === key ||
+      custom === key ||
+      path.replace(/\/$/, '').endsWith(`/${key}`) ||
+      path === key
+    ) {
+      return 4
+    }
+    if (
+      heading.startsWith(key) ||
+      custom.startsWith(key) ||
+      path.startsWith(key) ||
+      path.startsWith(`www.${key}`)
+    ) {
+      return 3
+    }
+    const text = `${custom} ${heading} ${path}`
+    if (!words.every(word => text.includes(word))) {
+      return 0
+    }
+    const parts = text.split(/[^\p{L}\p{N}]+/u)
+    return words.every(word => parts.some(part => part.startsWith(word))) ? 2 : 1
+  }
+}
+
+// Mirror the native keyword and prefix lookups while the reply is in flight.
+// Keep the whole redirect chain when one of its addresses still matches.
+export function refineHistory(prefix: string, rows: CommandVisit[]) {
+  const landings = new Set<string>()
+  const score = pageMatcher(prefix)
+  for (const row of rows) {
+    if (score(row.url, row.title)) {
+      landings.add(row.landing)
+    }
+  }
+  return rows.filter(row => landings.has(row.landing))
+}
+
 export function locationLabel(url: string) {
   const host = pageLabel(url)
   const path = new URL(url).pathname.replace(/\/$/, '')
@@ -77,6 +133,7 @@ export function matchesDisplayedPath(direct: string, url: string) {
 // Distinct addresses remain available below the raw search row.
 export function historyMatches(input: string, rows: CommandVisit[], inline: boolean) {
   const direct = address(input)
+  const score = pageMatcher(input)
   const enteredHost = direct && !historyPrefix(input).includes('/') ? pageLabel(direct) : ''
   const candidates = []
   for (const row of rows) {
@@ -102,7 +159,9 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
       suffix: inline ? suffix : undefined
     }
     const key = host + url.pathname.replace(/\/$/, '')
-    candidates.push({ row, page, primary, exact, suffix, key })
+    // Rank keyword hits by the full indexed title, even for shortened aliases.
+    const relevance = !primary && suffix === undefined ? score(row.url, row.title) : 0
+    candidates.push({ row, page, primary, exact, suffix, key, relevance })
   }
   candidates.sort(
     (a, b) =>
@@ -110,12 +169,16 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
       Number(b.exact) - Number(a.exact) ||
       Number(b.row.url === direct) - Number(a.row.url === direct) ||
       Number(b.suffix !== undefined) - Number(a.suffix !== undefined) ||
+      b.relevance - a.relevance ||
       Number(!b.primary && b.row.url === b.row.landing) -
         Number(!a.primary && a.row.url === a.row.landing) ||
-      b.row.typed - a.row.typed ||
-      b.row.visits - a.row.visits ||
-      b.row.lastVisit - a.row.lastVisit ||
-      Number(b.row.url.startsWith('https:')) - Number(a.row.url.startsWith('https:'))
+      // Keep Chromium's visit and recency ranking for equal keyword hits.
+      (a.relevance
+        ? 0
+        : b.row.typed - a.row.typed ||
+          b.row.visits - a.row.visits ||
+          b.row.lastVisit - a.row.lastVisit ||
+          Number(b.row.url.startsWith('https:')) - Number(a.row.url.startsWith('https:')))
   )
   const seen = new Set<string>()
   const pages: HistoryPage[] = []

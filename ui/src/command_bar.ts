@@ -14,7 +14,13 @@ import { InputMethod } from 'chrome://resources/mojo/components/omnibox/browser/
 import type { CommandVisit } from './browser.mojom-webui.js'
 import { browserProxyFactory, CommandMenuResult } from './browser.mojom-webui.js'
 import type { HistoryPage } from './command_history.js'
-import { historyMatches, historyPrefix, locationLabel } from './command_history.js'
+import {
+  historyMatches,
+  historyQuery,
+  locationLabel,
+  pageMatcher,
+  refineHistory
+} from './command_history.js'
 import {
   commandAddress,
   credentialAddress,
@@ -58,6 +64,37 @@ interface Result extends Action {
 
 function queryField() {
   return document.querySelector<HTMLInputElement>('#query')!
+}
+
+function refineCompletions(matches: AutocompleteMatch[], previous: string, query: string) {
+  const key = query.toLowerCase()
+  const score = pageMatcher(key)
+  const kept: AutocompleteMatch[] = []
+  for (const [index, match] of matches.entries()) {
+    const text = previous + match.inlineAutocompletion
+    const inline =
+      index === 0 &&
+      !match.isSearchType &&
+      match.allowedToBeDefaultMatch &&
+      query.length > previous.length &&
+      text.startsWith(query)
+    const fill = match.fillIntoEdit || match.suggestTemplate.primaryText.text
+    if (
+      !inline &&
+      !fill.toLowerCase().startsWith(key) &&
+      (match.isSearchType || !score(match.destinationUrl, match.suggestTemplate.primaryText.text))
+    ) {
+      continue
+    }
+    // Only the new provider response can supply valid deletion indices.
+    kept.push({
+      ...match,
+      supportsDeletion: false,
+      allowedToBeDefaultMatch: inline,
+      inlineAutocompletion: inline ? text.slice(query.length) : ''
+    })
+  }
+  return kept
 }
 
 function image(url: string) {
@@ -547,11 +584,12 @@ export class CommandBar {
     }
     const tabs = new Set([...session.recent, ...session.state.tabs])
     const switches = tabMatches(session.state, session.panes, tabs, key, this.mode === 'split').map(
-      ({ tab, group, detail }) => ({
+      ({ tab, group, detail, local }) => ({
         title: label(tab),
         tab,
         group,
         detail,
+        local,
         run: () => this.choose(tab)
       })
     )
@@ -596,7 +634,7 @@ export class CommandBar {
     const titleMatch =
       !direct &&
       !this.transferred &&
-      switches.find(item => label(item.tab).toLowerCase().startsWith(key))
+      switches.find(item => item.local && item.title.toLowerCase() === key)
     const results: Result[] = []
     if (this.accepted) {
       results.push(this.website(this.accepted.page))
@@ -625,11 +663,11 @@ export class CommandBar {
     const selected = results[0]?.website
     if (selected && this.mode === 'new') {
       const existing = switches.find(item => item.tab.url === selected.url)
-      if (existing && (selected.suffix || this.accepted)) {
-        // Reuse the tab for inline completions, including after →.
+      if (existing?.local && (selected.suffix || this.accepted)) {
+        // Reuse a local tab for inline completions, including after →.
         results[0] = { ...existing, website: { ...selected, domain: undefined } }
-      } else if (existing && selected.url === direct) {
-        // A fully typed address offers both navigation and switching.
+      } else if (existing) {
+        // Keep switching Spaces an explicit choice below navigation.
         results.push(existing)
       }
     }
@@ -637,10 +675,43 @@ export class CommandBar {
     if (priority && results[0] === priority) {
       results.push(...actions.filter(a => a !== priority).slice(0, 3))
     }
-    const seen = new Set([selected?.url])
+    const seen = new Set(results.map(item => item.website?.url ?? item.tab?.url))
     if (direct && selected?.url === direct && !direct.endsWith('/')) {
       // Avoid repeating the same displayed path in tab and omnibox results.
       seen.add(`${direct}/`)
+    }
+    // A matching open tab supersedes the same URL in local history.
+    for (const item of switches) {
+      if (results.length >= 5) {
+        break
+      }
+      if (!seen.has(item.tab.url)) {
+        results.push(item)
+        seen.add(item.tab.url)
+      }
+    }
+    // The current page can be opened again, but switching to it is a no-op.
+    const active = session.focused
+    if (
+      results.length < 5 &&
+      this.mode === 'new' &&
+      !session.incognito &&
+      active &&
+      !seen.has(active.url) &&
+      /^https?:\/\//.test(active.url) &&
+      !privateAddress(active.url) &&
+      address(active.url) &&
+      pageMatcher(key)(active.url, active.title, active.name)
+    ) {
+      results.push(
+        this.website({
+          title: label(active),
+          url: active.url,
+          domain: locationLabel(active.url),
+          image: active.icon
+        })
+      )
+      seen.add(active.url)
     }
     for (const page of history.more) {
       if (results.length >= 5) {
@@ -651,8 +722,18 @@ export class CommandBar {
         seen.add(page.url)
       }
     }
+    // Chromium can interleave history and bookmarks with engine suggestions.
+    // Keep navigable pages ahead of partial command matches and search terms.
+    for (const match of suggestions) {
+      if (results.length >= 5) {
+        break
+      }
+      if (!match.isSearchType && !seen.has(match.destinationUrl)) {
+        results.push(this.suggestion(match))
+        seen.add(match.destinationUrl)
+      }
+    }
     results.push(...actions.filter(a => !results.includes(a)))
-    results.push(...switches.filter(s => !results.includes(s) && !seen.has(s.tab.url)))
     for (const text of this.incognitoSuggestions) {
       if (results.length >= 5) {
         break
@@ -665,19 +746,17 @@ export class CommandBar {
       if (results.length >= 5) {
         break
       }
+      if (!match.isSearchType || seen.has(match.destinationUrl)) {
+        continue
+      }
       const item = this.suggestion(match)
       if (
-        !seen.has(match.destinationUrl) &&
         !results.some(
-          r =>
-            (item.icon === 'search' &&
-              r.icon === 'search' &&
-              r.title.toLowerCase() === item.title.toLowerCase()) ||
-            r.website?.url === match.destinationUrl ||
-            r.tab?.url === match.destinationUrl
+          r => r.icon === 'search' && r.title.toLowerCase() === item.title.toLowerCase()
         )
       ) {
         results.push(item)
+        seen.add(match.destinationUrl)
       }
     }
     return results.slice(0, 5)
@@ -747,6 +826,7 @@ export class CommandBar {
       return
     }
     field.setCustomValidity('')
+    const { query: previous, history, completions, incognitoSuggestions } = this
     this.reset(field.value)
     this.transferred = type === 'insertFromPaste' || type === 'insertFromDrop'
     this.containsPaste ||= this.transferred
@@ -765,7 +845,10 @@ export class CommandBar {
       type === 'insertText' &&
       field.selectionStart === this.query.length &&
       this.query.trim() === this.query
-    this.complete()
+    // Re-rank still-matching suggestions for this keystroke before painting.
+    // Each provider replaces its own provisional results when it responds.
+    const continuing =
+      !this.transferred && (this.query.startsWith(previous) || previous.startsWith(this.query))
     if (this.session.incognito) {
       if (
         !this.site &&
@@ -775,35 +858,44 @@ export class CommandBar {
       ) {
         const id = this.queryId
         const prefix = this.query
+        const key = prefix.toLowerCase()
+        this.incognitoSuggestions = incognitoSuggestions.filter(text =>
+          text.toLowerCase().startsWith(key)
+        )
         this.suggestionTimer = globalThis.setTimeout(
           () => void this.loadPrivateSuggestions(prefix, id),
           180
         )
       }
     } else {
-      const prefix = this.site ? '' : historyPrefix(this.query)
+      const prefix = this.site ? '' : historyQuery(this.query)
       if (prefix) {
+        if (continuing) {
+          this.history = refineHistory(prefix, history)
+        }
         this.waitingHistory = true
         void this.loadHistory(prefix, this.queryId)
       }
       // Keep local history completion without a competing omnibox URL.
-      if (this.composing || (!this.site && localWebAddress(this.query.trim()) === 'loopback')) {
-        this.refresh()
-        return
+      if (!this.composing && (this.site || localWebAddress(this.query.trim()) !== 'loopback')) {
+        if (continuing && !this.site) {
+          this.completions = refineCompletions(completions, previous, this.query)
+        }
+        this.waitingOmnibox = true
+        this.proxy.handler.queryAutocomplete(
+          this.queryId,
+          null,
+          this.query,
+          !this.inline,
+          field.selectionStart ?? this.query.length,
+          SuggestInventory.kDefault,
+          false,
+          this.site?.keyword ?? '',
+          InputMethod.kKeyboard
+        )
       }
-      this.waitingOmnibox = true
-      this.proxy.handler.queryAutocomplete(
-        this.queryId,
-        null,
-        this.query,
-        !this.inline,
-        field.selectionStart ?? this.query.length,
-        SuggestInventory.kDefault,
-        false,
-        this.site?.keyword ?? '',
-        InputMethod.kKeyboard
-      )
     }
+    this.complete()
     this.refresh()
   }
 

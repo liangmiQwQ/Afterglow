@@ -102,6 +102,46 @@ it('Tab offers only configured site searches and ignores URL lookalikes', () => 
   }
 })
 
+it('A project name beats incidental matches beyond the first five recent tabs', () => {
+  const state = fresh()
+  const recent = Array.from({ length: 6 }, (_, i) =>
+    entry(`https://example.org/afterglow-${i}/issues`, state.current)
+  )
+  const project = entry('https://github.com/owner/Afterglow', state.current)
+  project.title = 'owner/Afterglow: A browser'
+  project.name = 'Work'
+  const copies = Array.from({ length: 5 }, () => entry(recent[0]!.url, state.current))
+  state.tabs.push(...copies, ...recent, project)
+  const matches = (text: string) => tabMatches(state, [], state.tabs, text, false).map(m => m.tab)
+  assert.deepEqual(matches('afterglow'), [project, copies[0], ...recent.slice(1, 4)])
+  assert.deepEqual(matches('BROWSER github work'), [project])
+  assert.deepEqual(matches('afterglow unrelated'), [])
+})
+
+it('Current Space tabs and Favorites win before duplicate URLs and the result limit', () => {
+  const state = fresh()
+  const homework = space('Homework')
+  state.spaces.push(homework)
+  const local = entry('https://chatgpt.com/', state.current)
+  const favorite = entry('https://chat.example.org/', homework.id)
+  favorite.section = 'favorite'
+  const recent = Array.from({ length: 5 }, (_, i) =>
+    entry(`https://chat.example.org/${i}`, homework.id)
+  )
+  const duplicate = entry(local.url, homework.id)
+  duplicate.title = 'ChatGPT'
+  state.tabs.push(duplicate, ...recent, local, favorite)
+
+  const matches = tabMatches(state, [], state.tabs, 'cha', false)
+  assert.deepEqual(
+    matches.map(m => m.tab),
+    [local, favorite, ...recent.slice(0, 3)]
+  )
+  assert.equal(matches[1]?.detail, 'Switch to Tab')
+  assert.equal(matches[2]?.detail, homework.name)
+  assert.equal(tabMatches(state, [], state.tabs, 'ChatGPT', false)[0]?.tab, local)
+})
+
 it('A split has one cross-Space result, with the latest matching pane as its activation target', () => {
   const state = fresh()
   const home = state.current

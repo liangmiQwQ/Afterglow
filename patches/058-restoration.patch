@@ -102,7 +102,7 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c6832245b6d5 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301916f99c3 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 @@ -2,68 +2,149 @@
@@ -306,7 +306,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +313,3172 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +313,3383 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -408,6 +408,30 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
 +          !read(0).includes('/inbox') || read(1) !== prefix ||
 +          !read(2).includes('title2.html')) {
 +        return [field.value, field.selectionStart, field.selectionEnd,
++                read(0), read(1), read(2)].join(' | ');
++      }
++      // Hold the next history reply across a paint. Typing through the
++      // selected suffix must not collapse the list or flash a bare prefix.
++      const {browserProxyFactory} =
++          await import('chrome://webui-browser/browser.mojom-webui.js');
++      const {handler} = browserProxyFactory.getInstance();
++      const history = handler.getCommandHistory.bind(handler);
++      const gate = Promise.withResolvers();
++      handler.getCommandHistory = async text => {
++        const result = await history(text);
++        await gate.promise;
++        return result;
++      };
++      document.execCommand('insertText', false, 'o');
++      await new Promise(requestAnimationFrame);
++      handler.getCommandHistory = history;
++      gate.resolve();
++      if (field.value !== $1 + '/inbox' ||
++          field.selectionStart !== prefix.length + 1 ||
++          field.selectionEnd !== field.value.length ||
++          !read(0).includes('/inbox') || read(1) !== prefix + 'o' ||
++          !read(2).includes('title2.html')) {
++        return ['flicker', field.value, field.selectionStart, field.selectionEnd,
 +                read(0), read(1), read(2)].join(' | ');
 +      }
 +      // Select All must take effect before the next keystroke. Waiting for
@@ -530,6 +554,193 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
 +  )JS",
 +                                                       selector))
 +      .ExtractBool();
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarKeepsCurrentSpace) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL url =
++      embedded_test_server()->GetURL("chatgpt.test", "/title1.html");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
++  auto* model = browser()->tab_strip_model();
++  auto* other = model->GetActiveWebContents();
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".row[data-current=true]"));
++  auto design = webui_browser::mojom::SpaceDesign::New();
++  design->name = "Development";
++  design->appearance = "auto";
++  design->colors = {"#8685ff"};
++  base::test::TestFuture<bool> created;
++  shell->page()->CreateProfileSpace(std::move(design), created.GetCallback());
++  ASSERT_TRUE(created.Get());
++  ASSERT_TRUE(content::WaitForLoadStop(model->GetActiveWebContents()));
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
++  auto* current = model->GetActiveWebContents();
++  ASSERT_NE(other, current);
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".outline:not(.outgoing) .row[data-current=true]"));
++
++  // The visible tab is excluded from switching. Its copy in another Space
++  // must remain an explicit choice instead of taking over the completion.
++  shell->page()->Shortcut("cmd+t");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.execCommand('insertText', false, 'cha');
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, "#result-0:not(:has(.detail)) + #result-1 .detail"));
++  EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++    document.querySelector('#result-1 .detail').innerText.trim() ===
++        document.querySelector('.dock button[aria-current=false]').title
++  )JS"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
++  )JS"));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return model->GetActiveWebContents() != current; }));
++  auto* opened = model->GetActiveWebContents();
++  EXPECT_NE(other, opened);
++  ASSERT_TRUE(content::WaitForLoadStop(opened));
++  EXPECT_EQ(url, opened->GetLastCommittedURL());
++  EXPECT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".dock button[title=Development][aria-current=true]"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarLocalKeywordResults) {
++  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
++      [](const net::test_server::HttpRequest& request)
++          -> std::unique_ptr<net::test_server::HttpResponse> {
++        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++        response->set_content_type("text/html");
++        response->set_content(
++            request.relative_url == "/releases"
++                ? "<title>Release Afterglow 0.1</title>"
++                : "<title>owner/Afterglow: A browser</title>");
++        return response;
++      }));
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const auto page = [&](const char* path) {
++    return embedded_test_server()->GetURL("project.test", path);
++  };
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page("/releases")));
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), page("/owner/Afterglow")));
++  auto* model = browser()->tab_strip_model();
++  auto* repository = model->GetActiveWebContents();
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".row[data-current=true]"));
++  shell->page()->Shortcut("cmd+t");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++  ASSERT_EQ("ok", content::EvalJs(workspace, R"JS(
++    (async () => {
++      // Local results must work even when the engine fills all five slots.
++      const {SearchboxBrowserProxy} = await import(
++          'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js');
++      const {handler, callbackRouter} = SearchboxBrowserProxy.getInstance();
++      const reply = callbackRouter.autocompleteResultChanged.createReceiverHandler(false);
++      handler.queryAutocomplete = (queryId, tabId, query) => {
++        const matches = ['chords', 'lyrics', 'meaning', 'song', 'music'].map(word => ({
++          type: 'search-suggest', isSearchType: true,
++          destinationUrl: 'https://search.test/' + word,
++          fillIntoEdit: query + ' ' + word, inlineAutocompletion: '',
++          suggestTemplate: {primaryText: {text: word}}
++        }));
++        queueMicrotask(() => reply({queryId, matches}));
++      };
++      window.findPages = async (query, test) => {
++        const field = document.querySelector('#query');
++        field.value = query;
++        field.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));
++        const deadline = performance.now() + 3000;
++        let rows;
++        do {
++          await new Promise(requestAnimationFrame);
++          rows = Array.from(document.querySelectorAll('#results button'),
++                            row => row.innerText.trim());
++          if (rows[0] === query && field.value === query && test(rows)) return 'ok';
++        } while (performance.now() < deadline);
++        return JSON.stringify(rows);
++      };
++      const active = await findPages('afterglow', rows =>
++          rows[1]?.includes('owner/Afterglow') && !rows[1].includes('Switch to Tab') &&
++          rows[2]?.includes('Release Afterglow'));
++      if (active !== 'ok') return active;
++      return findPages('afterglow release', rows => rows[1]?.includes('Release Afterglow'));
++    })()
++  )JS"));
++  shell->page()->Shortcut("escape");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body:not(:has(#query))"));
++  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++      browser(), embedded_https_test_server().GetURL("/title1.html"),
++      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++  shell->page()->Shortcut("cmd+t");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++  ASSERT_EQ("ok", content::EvalJs(workspace, R"JS(
++    findPages('Afterglow', rows => rows[1]?.includes('Switch to Tab') &&
++        rows.filter(row => row.includes('owner/Afterglow')).length === 1 &&
++        rows[2]?.includes('Release Afterglow'))
++  )JS"));
++  ASSERT_TRUE(content::ExecJs(workspace,
++                              "document.querySelector('#result-1').click()"));
++  EXPECT_TRUE(base::test::RunUntil(
++      [&] { return model->GetActiveWebContents() == repository; }));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarPendingSuggestions) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  shell->page()->Shortcut("cmd+t");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++  EXPECT_EQ("ok", content::EvalJs(workspace, R"JS(
++    (async () => {
++      // Control the order of native replies without contacting a search engine.
++      const {SearchboxBrowserProxy} = await import(
++          'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js');
++      const {handler, callbackRouter} = SearchboxBrowserProxy.getInstance();
++      const reply = callbackRouter.autocompleteResultChanged.createReceiverHandler(false);
++      let queryId;
++      handler.queryAutocomplete = id => queryId = id;
++      const field = document.activeElement;
++      const type = text => document.execCommand('insertText', false, text);
++      const paint = () => new Promise(requestAnimationFrame);
++      const titles = () => [...document.querySelectorAll('#results .result-title')]
++          .map(row => row.textContent.trim());
++      const search = text => ({
++        type: 'search-suggest', isSearchType: true, supportsDeletion: true,
++        destinationUrl: 'https://search.test/?q=' + encodeURIComponent(text),
++        fillIntoEdit: text, inlineAutocompletion: '',
++        suggestTemplate: {primaryText: {text}}
++      });
++      type('zzq');
++      const first = queryId;
++      reply({queryId, matches: [{
++        type: 'history-url', allowedToBeDefaultMatch: true,
++        destinationUrl: 'https://zzquery.test/', fillIntoEdit: 'zzquery.test',
++        inlineAutocompletion: 'uery.test',
++        suggestTemplate: {primaryText: {text: 'zzquery.test'}}
++      }, search('zzquery news'), search('zzq other')]});
++      await paint();
++      if (field.value !== 'zzquery.test' || titles().length !== 4)
++        return 'initial suggestions: ' + titles();
++      type('u');
++      reply({queryId: first, matches: []});
++      await paint();
++      if (field.value !== 'zzquery.test' || field.selectionStart !== 4 ||
++          field.selectionEnd !== field.value.length ||
++          titles().join('|') !== 'zzquery.test|zzqu|zzquery news' ||
++          document.querySelector('#results .remove-match'))
++        return 'pending: ' + field.value + ' | ' + titles();
++      reply({queryId, matches: [search('zzqu latest')]});
++      await paint();
++      if (field.value !== 'zzqu' || titles().join('|') !== 'zzqu|zzqu latest')
++        return 'updated: ' + field.value + ' | ' + titles();
++      return 'ok';
++    })()
++  )JS"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarModes) {
@@ -3479,7 +3690,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +3665,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +3876,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -3510,7 +3721,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +3707,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +3918,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -3535,7 +3746,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +3731,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +3942,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -3544,7 +3755,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +3740,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +3951,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -3573,7 +3784,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +3893,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4104,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -3591,7 +3802,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c683
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +3932,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4143,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

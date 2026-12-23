@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
-import { completion, locationLabel, matchesDisplayedPath } from './command_history.js'
+import { completion, locationLabel, matchesDisplayedPath, pageMatcher } from './command_history.js'
 import type { Entry, Workspace } from './workspace.js'
 import { address, label, matchesDeviceHome, members, pageLabel } from './workspace.js'
 
@@ -105,7 +105,23 @@ export function privateTabCompletion(
   return match && (match.suffix || matchesDeviceHome(input, match.url)) ? match : undefined
 }
 
-// A split occupies one result and activates its most recent matching member.
+// Prefer tabs reachable without changing Spaces before deduplicating URLs.
+// Stable sorting preserves recent use within each relevance level.
+function rankedTabs(state: Workspace, tabs: Iterable<Entry>, query: string) {
+  const score = query ? pageMatcher(query) : undefined
+  const hits = []
+  for (const tab of tabs) {
+    const relevance = score?.(tab.url, tab.title, tab.name) ?? 1
+    if (relevance) {
+      const local = tab.section === 'favorite' || tab.space === state.current
+      hits.push({ tab, relevance, local })
+    }
+  }
+  hits.sort((a, b) => Number(b.local) - Number(a.local) || b.relevance - a.relevance)
+  return hits
+}
+
+// A split occupies one result and activates its best matching member.
 // Keep its icons and titles in workspace order.
 export function tabMatches(
   state: Workspace,
@@ -114,15 +130,12 @@ export function tabMatches(
   query: string,
   adding: boolean
 ) {
-  const key = query.toLowerCase()
   const seen = new Set<string>()
+  const urls = new Set<string>()
   const results = []
-  for (const tab of tabs) {
+  for (const { tab, local } of rankedTabs(state, tabs, query)) {
     const id = tab.split || tab.id
-    if (panes.includes(tab) || seen.has(id)) {
-      continue
-    }
-    if (key && !label(tab).toLowerCase().includes(key) && !tab.url.toLowerCase().includes(key)) {
+    if (panes.includes(tab) || seen.has(id) || urls.has(tab.url)) {
       continue
     }
     const group = members(state, tab)
@@ -130,16 +143,15 @@ export function tabMatches(
       continue
     }
     seen.add(id)
-    const space = tab.section !== 'favorite' && state.spaces.find(s => s.id === tab.space)
+    if (query) {
+      urls.add(tab.url)
+    }
+    const space = local ? undefined : state.spaces.find(s => s.id === tab.space)
     results.push({
       tab,
       group,
-      detail:
-        space && space.id !== state.current
-          ? space.name
-          : group.length > 1
-            ? 'Switch to Split View'
-            : 'Switch to Tab'
+      local,
+      detail: space?.name ?? (group.length > 1 ? 'Switch to Split View' : 'Switch to Tab')
     })
     if (results.length === 5) {
       break

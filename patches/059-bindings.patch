@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
-index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f52714d1f903a 100644
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..fea96e2f0566464f018fcff29e0d30fbf81e410a 100644
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
 @@ -3,11 +3,12 @@
@@ -25,7 +25,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      "find_bar_owner_webui_browser.cc",
      "webui_browser.cc",
      "webui_browser_client_view.cc",
-@@ -76,37 +79,68 @@ source_set("impl") {
+@@ -76,37 +79,69 @@ source_set("impl") {
      "webui_browser_web_contents_delegate.h",
      "webui_browser_window.cc",
      "webui_stub_location_bar.cc",
@@ -58,6 +58,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
 +    "//base:i18n",
 +    "//chrome/browser:browser_process",
      "//chrome/browser/app_mode",
++    "//chrome/browser/autocomplete",
      "//chrome/browser/bookmarks",
      "//chrome/browser/contextual_search",
      "//chrome/browser/devtools",
@@ -95,7 +96,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      "//chrome/browser/ui/extensions",
      "//chrome/browser/ui/find_bar",
      "//chrome/browser/ui/fullscreen",
-@@ -114,16 +148,22 @@ source_set("impl") {
+@@ -114,16 +149,22 @@ source_set("impl") {
      "//chrome/browser/ui/side_panel",
      "//chrome/browser/ui/side_panel:side_panel_views_dependent",
      "//chrome/browser/ui/tabs:tabs_public",
@@ -118,7 +119,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
      "//chrome/browser/ui/views/toolbar",
      "//chrome/browser/ui/views/translate",
-@@ -139,16 +179,39 @@ source_set("impl") {
+@@ -139,16 +180,39 @@ source_set("impl") {
      "//chrome/common:chrome_features",
      "//components/browser_apis/tab_strip/resources",
      "//components/browser_apis/ui_controllers/toolbar:mojom",
@@ -158,7 +159,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      "//ui/views",
      "//ui/views/controls/webview",
      "//ui/webui/tracked_element",
-@@ -159,12 +222,16 @@ source_set("impl") {
+@@ -159,12 +223,16 @@ source_set("impl") {
    }
  
    if (is_mac) {
@@ -175,7 +176,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      ]
    }
  }
-@@ -201,7 +268,9 @@ source_set("browser_tests") {
+@@ -201,7 +269,9 @@ source_set("browser_tests") {
      "//build:branding_buildflags",
      "//chrome/browser/devtools",
      "//chrome/browser/ui:browser_commands",
@@ -185,7 +186,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f5271
      "//chrome/browser/ui/webui:webui_util",
      "//chrome/browser/ui/webui/searchbox",
      "//chrome/common:chrome_features",
-@@ -211,13 +280,103 @@ source_set("browser_tests") {
+@@ -211,13 +281,103 @@ source_set("browser_tests") {
      "//components/viz/common",
      "//content/public/browser",
      "//content/test:test_support",
