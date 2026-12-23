@@ -1359,13 +1359,7 @@ async function route(url: string, destination: string, peek?: PeekRequest) {
   }
   await session.open(url)
 }
-callbackRouter.externalLink.addListener((url: string) => {
-  const destination = routeFor(state, url)
-  if (destination !== 'little') {
-    void route(url, destination)
-  }
-  return { little: destination === 'little' }
-})
+callbackRouter.externalLink.addListener((url, destination) => route(url, destination))
 callbackRouter.setFocusToLocationBar.addListener((user: boolean) => {
   if (user) {
     command.show('edit')
@@ -1440,9 +1434,12 @@ async function start() {
   // A new window can inherit another window's rows without being a relaunch.
   const reopening = saved && result.sourceId === null && !state.resumeTab
   phase = 'restoring'
-  const restoring = session.start()
-  // Paint the saved Space as soon as its window is identified, before tab recovery.
-  draw()
+  const restoring = session.start(result.littleUrl)
+  // Little can draw its actual title bar as soon as the native tab arrives.
+  // A regular Space paints before tab recovery finishes.
+  if (!little) {
+    draw()
+  }
   await Promise.all([restoring, libraryReady])
   if (
     [...state.spaces, ...state.folders].some(item => item.icon.startsWith('sf:')) ||
@@ -1455,6 +1452,7 @@ async function start() {
   // Wait for Chromium to select any explicitly requested startup URL first.
   if (
     !session.active &&
+    !result.littleUrl &&
     !command.mode &&
     !panels.open &&
     (little || session.incognito || result.sourceId !== null || (reopening && document.hasFocus()))

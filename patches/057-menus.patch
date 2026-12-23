@@ -1192,10 +1192,10 @@ index 0000000000000000000000000000000000000000..bfe519eee1a4bba3564b81a36940c601
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c5623d7777f
+index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af70cf29d0
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2009 @@
+@@ -0,0 +1,2035 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1236,6 +1236,7 @@ index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c56
 +#include "content/public/test/browser_test_utils.h"
 +#include "mojo/public/cpp/bindings/remote.h"
 +#include "net/base/apple/url_conversions.h"
++#include "net/test/embedded_test_server/controllable_http_response.h"
 +#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 +#include "ui/display/screen.h"
 +#include "ui/events/test/cocoa_test_event_utils.h"
@@ -1252,6 +1253,7 @@ index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c56
 +
 +namespace {
 +NSPoint g_sidebar_test_point;
++__weak NSWindow* g_other_desktop_window;
 +int g_haptic_count = 0;
 +int g_share_count = 0;
 +
@@ -1322,7 +1324,7 @@ index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c56
 +
 +@implementation AfterglowOtherDesktop
 +- (BOOL)isOnActiveSpace {
-+  return NO;
++  return ![self isEqual:g_other_desktop_window];
 +}
 +@end
 +
@@ -1546,37 +1548,61 @@ index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c56
 +// regular browser before the workspace could choose Little.
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkAcrossDesktops) {
 +  ASSERT_TRUE(WaitForCommands());
++  net::test_server::ControllableHttpResponse slow(embedded_test_server(),
++                                                  "/slow");
 +  ASSERT_TRUE(embedded_test_server()->Start());
 +  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
 +  NSWindow* main = owner->GetNativeWindow().GetNativeNSWindow();
 +  [main orderOut:nil];
 +  ASSERT_FALSE(main.visible);
-+  const auto url = embedded_test_server()->GetURL("/title1.html");
++  const auto url = embedded_test_server()->GetURL("/slow");
 +  auto open = [&] {
 +    [NSApp.delegate application:NSApp openURLs:@[ net::NSURLWithGURL(url) ]];
 +  };
 +  ui_test_utils::BrowserCreatedObserver created;
++  BrowserWindowInterface* child;
 +  {
++    g_other_desktop_window = main;
 +    base::apple::ScopedObjCClassSwizzler desktop(NSWindow.class,
 +                                                 AfterglowOtherDesktop.class,
 +                                                 @selector(isOnActiveSpace));
 +    ASSERT_FALSE(owner->IsOnCurrentWorkspace());
 +    open();
++    child = created.Wait();
++    g_other_desktop_window = nil;
 +  }
-+  auto* child = created.Wait();
 +  ASSERT_TRUE(child);
 +  auto* little = WebUIBrowserWindow::FromBrowser(child);
 +  ASSERT_TRUE(little && little->is_little());
 +  EXPECT_EQ(browser(), little->little_parent());
 +  auto* native =
 +      (NativeWidgetMacNSWindow*)little->GetNativeWindow().GetNativeNSWindow();
-+  EXPECT_TRUE(native.activationIndependence);
 +  EXPECT_TRUE(native.collectionBehavior &
 +              NSWindowCollectionBehaviorFullScreenAuxiliary);
 +  EXPECT_FALSE(main.visible);
++  // A slow site used to show the empty lookup prompt until its first byte.
++  slow.WaitForRequest();
++  base::test::TestFuture<WebUIBrowserUI*> ready;
++  little->WhenWorkspaceReady(ready.GetCallback());
++  auto* shell = ready.Get();
++  ASSERT_TRUE(shell);
++  auto* workspace = shell->web_ui()->GetWebContents();
++  EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++    !document.querySelector('#query') &&
++      !!document.querySelector('cr-tab-webview.visible') &&
++      document.querySelector('.little-address .host').textContent.includes('127.0.0.1')
++  )JS"));
++  EXPECT_EQ(NSNormalWindowLevel, native.level);
++  EXPECT_FALSE(native.activationIndependence);
++  EXPECT_FALSE(native.collectionBehavior &
++               NSWindowCollectionBehaviorCanJoinAllSpaces);
++  slow.Send(net::HTTP_OK, "text/html", "<title>Ready</title>");
++  slow.Done();
 +  auto* page = child->GetTabStripModel()->GetActiveWebContents();
 +  ASSERT_TRUE(page && content::WaitForLoadStop(page));
 +  EXPECT_EQ(url, page->GetLastCommittedURL());
++  EXPECT_EQ(false,
++            content::EvalJs(workspace, "!!document.querySelector('#query')"));
 +  ASSERT_TRUE(content::ExecJs(page, "window.lookup = 42"));
 +  [native orderOut:nil];
 +  open();

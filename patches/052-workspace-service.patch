@@ -67,10 +67,10 @@ index 0000000000000000000000000000000000000000..d4ba786b044fbc8e5464a8402c1c5428
 +#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_FACTORY_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_handler.cc b/chrome/browser/ui/webui_browser/workspace_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b52b6bb3be3b04fdd4408dfd69c9094b8020cfbe
+index 0000000000000000000000000000000000000000..722bee4b621231d03d4c7640da55b2d71b23ba63
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_handler.cc
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,148 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -114,9 +114,13 @@ index 0000000000000000000000000000000000000000..b52b6bb3be3b04fdd4408dfd69c9094b
 +    Unavailable(std::move(reply));
 +    return;
 +  }
++  if (auto design = window->TakeLittleDesign()) {
++    std::move(reply).Run(std::move(design));
++    return;
++  }
 +  auto blank_source = window->TakeBlankSource();
 +  const bool blank = blank_source.has_value();
-+  service->Load(window->workspace_id().value_or(""),
++  service->Load(window->DesignWorkspaceId(),
 +                blank ? std::move(blank_source) : std::move(source),
 +                window->is_little(), std::move(reply), blank);
 +}
@@ -217,10 +221,10 @@ index 0000000000000000000000000000000000000000..b52b6bb3be3b04fdd4408dfd69c9094b
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_service.cc b/chrome/browser/ui/webui_browser/workspace_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7e8e4891d
+index 0000000000000000000000000000000000000000..e9ac78f6a881042edd3cf756875bd905c9c68966
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_service.cc
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,273 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -228,6 +232,7 @@ index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7
 +#include "chrome/browser/ui/webui_browser/workspace_service.h"
 +
 +#include <algorithm>
++#include <optional>
 +#include <utility>
 +
 +#include "base/functional/bind.h"
@@ -273,7 +278,7 @@ index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7
 +  }
 +};
 +
-+void NotifyWindows(Profile* profile, bool failure) {
++void NotifyWindows(Profile* profile, const std::optional<std::string>& design) {
 +  if (!profile || profile->ShutdownStarted()) {
 +    return;
 +  }
@@ -283,13 +288,14 @@ index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7
 +          return true;
 +        }
 +        auto* window = WebUIBrowserWindow::FromBrowser(browser);
-+        if (window &&
-+            (failure ? window->is_primary_workspace() : window->is_little())) {
++        if (window && (design ? window->is_little() &&
++                                    window->DesignWorkspaceId() == *design
++                              : window->is_primary_workspace())) {
 +          if (auto* ui = window->GetWebUIBrowserUI(); ui && ui->page()) {
-+            if (failure) {
-+              ui->page()->WorkspaceForgetFailed();
-+            } else {
++            if (design) {
 +              ui->page()->WorkspaceDesignChanged();
++            } else {
++              ui->page()->WorkspaceForgetFailed();
 +            }
 +          }
 +        }
@@ -444,20 +450,23 @@ index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7
 +    std::move(reply).Run(api::WorkspaceStatus::kConflict);
 +    return;
 +  }
-+  const bool design =
-+      window.empty() && (changes->layout || !changes->spaces.empty() ||
-+                         !changes->removed_spaces.empty());
++  std::optional<std::string> design;
++  if (changes->layout || !changes->spaces.empty() ||
++      !changes->removed_spaces.empty()) {
++    design = window;
++  }
 +  database_.AsyncCall(&WorkspaceDatabase::Commit)
 +      .WithArgs(window, revision, std::move(changes))
 +      .Then(base::BindOnce(
-+          [](base::WeakPtr<WorkspaceService> self, bool design,
++          [](base::WeakPtr<WorkspaceService> self,
++             const std::optional<std::string>& design,
 +             Handler::CommitWorkspaceCallback reply,
 +             api::WorkspaceStatus status) {
 +            if (!self) {
 +              return;
 +            }
 +            if (design && status == api::WorkspaceStatus::kOk) {
-+              NotifyWindows(self->profile_.get(), false);
++              NotifyWindows(self->profile_.get(), design);
 +            }
 +            std::move(reply).Run(status);
 +          },
@@ -483,7 +492,7 @@ index 0000000000000000000000000000000000000000..e53310fba9509454d2a6d0bf63eae3d7
 +          [](base::WeakPtr<WorkspaceService> self,
 +             api::WorkspaceStatus status) {
 +            if (self && status != api::WorkspaceStatus::kOk) {
-+              NotifyWindows(self->profile_.get(), true);
++              NotifyWindows(self->profile_.get(), std::nullopt);
 +            }
 +          },
 +          weak_factory_.GetWeakPtr()));

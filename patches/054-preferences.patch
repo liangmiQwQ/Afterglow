@@ -385,10 +385,10 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b35ab6eb1607c6c79bca4220f3c20b79ee25a593
+index 0000000000000000000000000000000000000000..8eb65da88bc562b6bffaeb2f83da12ccf59c7c13
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,546 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -724,7 +724,8 @@ index 0000000000000000000000000000000000000000..b35ab6eb1607c6c79bca4220f3c20b79
 +#endif
 +  if (!browser || little || browser->GetProfile()->IsOffTheRecord() ||
 +      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
-+    std::move(callback).Run(little, std::nullopt, std::nullopt, system_dark);
++    std::move(callback).Run(little, std::nullopt, std::nullopt, system_dark,
++                            little ? window->TakeLittleURL() : std::nullopt);
 +    return;
 +  }
 +  std::optional<std::string> source;
@@ -746,7 +747,8 @@ index 0000000000000000000000000000000000000000..b35ab6eb1607c6c79bca4220f3c20b79
 +                                 *window->workspace_id());
 +  }
 +  workspace_source_ = source;
-+  std::move(callback).Run(false, window->workspace_id(), source, system_dark);
++  std::move(callback).Run(false, window->workspace_id(), source, system_dark,
++                          std::nullopt);
 +}
 +
 +void WebUIBrowserPageHandler::WorkspaceReady() {

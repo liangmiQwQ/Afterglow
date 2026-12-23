@@ -13,17 +13,17 @@ index 62f68487c9a3ebca32c4100ceceec7f74e90c586..115154a0b682b6428d9bd31b138e5e29
  // already existed, notify the AppController of the profile in use.
  void CreateGuestProfileIfNeeded();
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa8342c1a5b9 100644
+index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb901b8f72 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -16,6 +16,7 @@
- #include "base/apple/foundation_util.h"
- #include "base/apple/scoped_cftyperef.h"
- #include "base/auto_reset.h"
-+#include "base/callback_list.h"
- #include "base/check_is_test.h"
- #include "base/check_op.h"
- #include "base/command_line.h"
+@@ -5,6 +5,7 @@
+ #import "chrome/browser/app_controller_mac.h"
+ 
+ #include <AppKit/AppKit.h>
++#include <Carbon/Carbon.h>
+ #include <dispatch/dispatch.h>
+ #include <stddef.h>
+ 
 @@ -34,6 +35,7 @@
  #include "base/strings/string_number_conversions.h"
  #include "base/strings/sys_string_conversions.h"
@@ -62,10 +62,22 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  // Returns the list of windows for all browser windows (excluding apps).
  NSSet<NSWindow*>* GetBrowserWindows() {
    NSMutableSet<NSWindow*>* result = [NSMutableSet set];
-@@ -437,6 +455,15 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
+@@ -437,6 +455,27 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
  void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                           Profile* profile);
  
++// Peek only. AppKit owns the event and must still deliver it to openURLs:.
++bool HasPendingGetURL() {
++  const EventTypeSpec spec = {kEventClassAppleEvent, kEventAppleEvent};
++  EventRef event;
++  AEEventID event_id = 0;
++  return ReceiveNextEvent(1, &spec, kEventDurationNoWait, false, &event) ==
++             noErr &&
++         GetEventParameter(event, kEventParamAEEventID, typeType, nullptr,
++                           sizeof(event_id), nullptr, &event_id) == noErr &&
++         event_id == kAEGetURL;
++}
++
 +bool IsSingleWebLink(const StartupTabs& tabs) {
 +  if (tabs.size() != 1 || tabs.front().is_untrusted_launch) {
 +    return false;
@@ -78,7 +90,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  void OpenStartupTabsInBrowser(StartupTabs tabs) {
    StartupTabs regular_tabs;
    std::vector<base::FilePath> shortcuts;
-@@ -634,6 +661,7 @@ void OnProfileWasRemoved(const base::FilePath& profile_path,
+@@ -634,6 +673,7 @@ void OnProfileWasRemoved(const base::FilePath& profile_path,
                             const std::u16string& profile_name) override {
      // When a profile is deleted we need to notify the AppController,
      // so it can correctly update its pointer to the last used profile.
@@ -86,7 +98,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
      [app_controller_ profileWasRemoved:profile_path forIncognito:false];
    }
  
-@@ -716,6 +744,8 @@ @implementation AppController {
+@@ -716,6 +756,8 @@ @implementation AppController {
    // Launch Services) before we've launched the browser, we queue them up in
    // |_startupTabs| so that they can go in the first browser window/tab.
    StartupTabs _startupTabs;
@@ -95,34 +107,51 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
    BOOL _startupComplete;
  
    // Outlets for testing close tab/window menu items.
-@@ -785,6 +815,11 @@ @implementation AppController {
+@@ -785,6 +827,9 @@ @implementation AppController {
    // WeakPtr self-nulls on browser destruction.
    base::WeakPtr<BrowserWindowInterface> _lastActiveBrowser;
  
-+  NSRunningApplication* __strong _previousApplication;
-+  base::TimeTicks _lastAppSwitch;
-+  base::TimeTicks _lastUnhide;
-+  base::OnceClosureList _pendingLittleWindows;
++  __weak NSWindow* _activatingWorkspace;
++  NSArray<NSNumber*>* _windowOrderBeforeActivation;
 +
    // The controller that manages the "Confirm Quit" HUD. This is lazily
    // initialized on the first keyboard-initiated quit attempt and cleared when
    // the panel is dismissed or the quit is canceled.
-@@ -920,6 +955,14 @@ - (void)mainMenuCreated {
+@@ -920,6 +965,9 @@ - (void)mainMenuCreated {
  
    // Initialize the Profile menu.
    [self initProfileMenu];
 +  if (webui_browser::IsWebUIBrowserEnabled()) {
 +    webui_browser::InstallWorkspaceMenus(NSApp.mainMenu);
-+    [NSWorkspace.sharedWorkspace.notificationCenter
-+        addObserver:self
-+           selector:@selector(otherApplicationDeactivated:)
-+               name:NSWorkspaceDidDeactivateApplicationNotification
-+             object:nil];
 +  }
  }
  
  - (void)unregisterEventHandlers {
-@@ -1249,6 +1292,17 @@ - (void)setUpdateCheckInterval {
+@@ -1131,6 +1179,23 @@ - (void)windowDidBecomeMain:(NSNotification*)notify {
+   if (!browser)
+     return;
+ 
++  // AppKit has just ordered this window in, but has not presented the frame.
++  // Keep its place until we know whether the activation was for a URL.
++  if (_windowOrderBeforeActivation) {
++    NSWindow* main = notify.object;
++    auto* window = WebUIBrowserWindow::FromBrowser(browser);
++    if (window && !window->is_little() && main.visible && main.onActiveSpace &&
++        !main.miniaturized) {
++      NSUInteger index =
++          [_windowOrderBeforeActivation indexOfObject:@(main.windowNumber)];
++      if (index != NSNotFound && index > 0) {
++        _activatingWorkspace = main;
++        [main orderWindow:NSWindowBelow
++               relativeTo:_windowOrderBeforeActivation[index - 1].integerValue];
++      }
++    }
++  }
++
+   // Since we may have different windows with different profiles, we clear the
+   // subscription each time a window becomes the main.
+   _verticalTabSubscription = {};
+@@ -1249,6 +1314,17 @@ - (void)setUpdateCheckInterval {
  #endif
  }
  
@@ -140,7 +169,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  - (void)openStartupUrls {
    CHECK(_startupComplete);
    [self openStartupTabsReplacingNTP:std::move(_startupTabs)];
-@@ -1256,10 +1310,6 @@ - (void)openStartupUrls {
+@@ -1256,10 +1332,6 @@ - (void)openStartupUrls {
  }
  
  - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
@@ -151,7 +180,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
    if (!_startupComplete) {
      for (auto& tab : tabs) {
        _startupTabs.push_back(std::move(tab));
-@@ -1267,7 +1317,24 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
+@@ -1267,7 +1339,24 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
      return;
    }
  
@@ -177,7 +206,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  }
  
  - (void)resetKeepAliveWhileHidden {
-@@ -1342,7 +1409,21 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+@@ -1342,7 +1431,21 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
      _lastActiveBrowser = browser->GetWeakPtr();
    }
    [self updateHandoffManager:activeWebContents];
@@ -200,7 +229,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  
    PrefService* localState = g_browser_process->local_state();
    if (localState) {
-@@ -1585,6 +1666,9 @@ - (BOOL)canOpenNewBrowser {
+@@ -1585,6 +1688,9 @@ - (BOOL)canOpenNewBrowser {
  // browser).
  - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
    SEL action = [item action];
@@ -210,85 +239,71 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
    BOOL enable = NO;
    // Whether the profile is loaded and opening a new browser window is allowed.
    BOOL canOpenNewBrowser = [self canOpenNewBrowser];
-@@ -2060,7 +2144,77 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
+@@ -2060,7 +2166,63 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
    return ProfileManager::MaybeForceOffTheRecordMode(profile);
  }
  
-+// Launch Services can activate and unhide the browser before delivering a
-+// URL. Remember the app that just yielded the foreground to Afterglow.
-+- (void)otherApplicationDeactivated:(NSNotification*)notification {
-+  NSRunningApplication* previous =
-+      notification.userInfo[NSWorkspaceApplicationKey];
-+  auto* current = NSRunningApplication.currentApplication;
-+  if (![previous isEqual:current] &&
-+      [NSWorkspace.sharedWorkspace.frontmostApplication isEqual:current]) {
-+    _previousApplication = previous;
-+    _lastAppSwitch = base::TimeTicks::Now();
++// Launch Services can activate us before it delivers Get URL. Capture only
++// the current desktop's order, and release it as soon as activation completes.
++- (void)applicationWillBecomeActive:(NSNotification*)notification {
++  NSEvent* event = NSApp.currentEvent;
++  if (_startupComplete && webui_browser::IsWebUIBrowserEnabled() &&
++      event.type == NSEventTypeAppKitDefined &&
++      event.subtype == NSEventSubtypeApplicationActivated) {
++    _windowOrderBeforeActivation =
++        [NSWindow windowNumbersWithOptions:NSWindowNumberListAllApplications];
 +  }
 +}
 +
-+- (void)applicationWillUnhide:(NSNotification*)notification {
-+  _lastUnhide = base::TimeTicks::Now();
++- (void)applicationDidUnhide:(NSNotification*)notification {
++  // After Cmd-H, AppKit makes the window main before WillBecomeActive.
++  // There is no previous visible position to restore in that case.
++  NSWindow* main = NSApp.mainWindow;
++  if (_startupComplete && webui_browser::IsWebUIBrowserEnabled() &&
++      NSApp.active && main.visible && main.onActiveSpace &&
++      !main.miniaturized) {
++    auto* window =
++        WebUIBrowserWindow::FromNativeWindow(gfx::NativeWindow(main));
++    if (window && !window->is_little()) {
++      _activatingWorkspace = main;
++      [main orderWindow:NSWindowBelow relativeTo:0];
++    }
++  }
++}
++
++- (void)applicationDidBecomeActive:(NSNotification*)notification {
++  _windowOrderBeforeActivation = nil;
++  if (!_activatingWorkspace) {
++    return;
++  }
++  // Only a plain app activation should raise the workspace. A Get URL
++  // event either clears the pending activation in openURLs: or is still
++  // queued when this task runs. Explicit Space routes show their own window.
++  __weak NSWindow* activating = _activatingWorkspace;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(^{
++        NSWindow* window = activating;
++        if (!window || self->_activatingWorkspace != window) {
++          return;
++        }
++        self->_activatingWorkspace = nil;
++        if (NSApp.active && NSApp.mainWindow == window && window.visible &&
++            window.onActiveSpace && !HasPendingGetURL()) {
++          [window orderFront:nil];
++        }
++      }));
 +}
 +
 +- (void)applicationDidResignActive:(NSNotification*)notification {
-+  _previousApplication = nil;
-+  _pendingLittleWindows.Notify();
-+}
-+
-+- (void)openExternalLittle:(const GURL&)url
-+                   profile:(Profile*)profile
-+                    parent:(BrowserWindowInterface*)parent {
-+  // Restore focus only for the switch that accompanied this URL. A later
-+  // click or a background open must not take focus away from another app.
-+  const auto now = base::TimeTicks::Now();
-+  const auto recent = base::Milliseconds(500);
-+  NSRunningApplication* previous = _previousApplication;
-+  if (!NSApp.active || !previous || previous.terminated ||
-+      now - _lastAppSwitch > recent ||
-+      ![NSWorkspace.sharedWorkspace.frontmostApplication
-+          isEqual:NSRunningApplication.currentApplication]) {
-+    webui_browser::OpenLittleWindow(profile, parent, &url);
-+    return;
-+  }
-+  _previousApplication = nil;
-+  auto keep_alive = ScopedProfileKeepAlive::TryAcquire(
-+      profile, ProfileKeepAliveOrigin::kBrowserWindow);
-+  if (!keep_alive) {
-+    return;
-+  }
-+  // If Little becomes key before resigning, AppKit takes keyboard focus
-+  // right back from it. Wait for deactivation, with a fallback if denied.
-+  _pendingLittleWindows.AddUnsafe(base::BindOnce(
-+      [](std::unique_ptr<ScopedProfileKeepAlive> keep_alive,
-+         base::WeakPtr<BrowserWindowInterface> parent, GURL url) {
-+        webui_browser::OpenLittleWindow(keep_alive->profile(), parent.get(),
-+                                        &url);
-+      },
-+      std::move(keep_alive), parent ? parent->GetWeakPtr() : nullptr, url));
-+  if (now - _lastUnhide <= recent) {
-+    [NSApp hide:nil];
-+  } else {
-+    [previous activateWithOptions:0];
-+  }
-+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-+      FROM_HERE, base::BindOnce(^{
-+        self->_pendingLittleWindows.Notify();
-+      }),
-+      base::Milliseconds(250));
++  _activatingWorkspace = nil;
 +}
 +
  - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
-+  // Only a foreground Get URL event can be paired with the app switch.
-+  if (urls.count != 1 ||
-+      NSAppleEventManager.sharedAppleEventManager.currentAppleEvent.eventID !=
-+          kAEGetURL) {
-+    _previousApplication = nil;
-+  }
++  _activatingWorkspace = nil;
    StartupTabs startupTabs;
    for (NSURL* url in urls) {
      // Handle the google-chrome:// scheme (and chromium://).
-@@ -2104,7 +2258,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+@@ -2104,7 +2266,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
    }
    // Re-use an existing browser, or create a new one.
    if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
@@ -299,7 +314,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
    } else {
      chrome::OpenOptionsWindow(profile);
    }
-@@ -2144,6 +2300,16 @@ - (void)commandFromDock:(id)sender {
+@@ -2144,6 +2308,16 @@ - (void)commandFromDock:(id)sender {
    [self commandDispatch:sender];
  }
  
@@ -316,7 +331,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
    NSMenu* dockMenu = [[NSMenu alloc] initWithTitle:@""];
  
-@@ -2170,6 +2336,9 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+@@ -2170,6 +2344,9 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
    // profile picker is shown at startup, these buttons won't be added until the
    // user picks a profile.
    if (!profile) {
@@ -326,7 +341,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
      return dockMenu;
    }
  
-@@ -2197,6 +2366,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+@@ -2197,6 +2374,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
      [dockMenu addItem:item];
    }
  
@@ -353,32 +368,20 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
    return dockMenu;
  }
  
-@@ -2653,6 +2842,24 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+@@ -2653,6 +2850,12 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
      profile = ProfileManager::MaybeForceOffTheRecordMode(
          profile->GetOriginalProfile());
    }
 +  // FindTabbedBrowser only searches the current macOS Space. Resolve a
 +  // single web link before Chromium decides to create a regular window.
 +  if (IsSingleWebLink(tabs) && !profile->IsOffTheRecord() &&
-+      webui_browser::OpenExternalLink(
-+          profile, tabs.front().url,
-+          base::BindOnce(
-+              [](base::WeakPtr<Profile> profile, GURL url,
-+                 BrowserWindowInterface* parent) {
-+                if (profile) {
-+                  [AppController.sharedController
-+                      openExternalLittle:url
-+                                 profile:profile.get()
-+                                  parent:parent];
-+                }
-+              },
-+              profile->GetWeakPtr(), tabs.front().url))) {
++      webui_browser::OpenExternalLink(profile, tabs.front().url)) {
 +    return;
 +  }
    // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
    // window, not in PWA/app windows which cannot accept new tabs.
    BrowserWindowInterface* browser =
-@@ -2736,6 +2943,11 @@ bool IsOpeningNewWindow() {
+@@ -2736,6 +2939,11 @@ bool IsOpeningNewWindow() {
    return g_is_opening_new_window;
  }
  
@@ -894,10 +897,10 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db266d5eee58 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa81488b3d74f 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -5,29 +5,75 @@
+@@ -5,29 +5,76 @@
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
  
  #import <AppKit/AppKit.h>
@@ -917,6 +920,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
 +#include "base/strings/string_util.h"
 +#include "base/strings/sys_string_conversions.h"
 +#include "base/task/bind_post_task.h"
++#include "base/task/single_thread_task_runner.h"
  #include "build/build_config.h"
  #include "chrome/app/chrome_command_ids.h"
 +#import "chrome/browser/app_controller_mac.h"
@@ -973,7 +977,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
  AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
    auto* const shim_manager = apps::AppShimManager::Get();
    CHECK(browser);
-@@ -37,6 +83,105 @@
+@@ -37,6 +84,105 @@
    return shim_manager->GetHostForRemoteCocoaBrowser(browser);
  }
  
@@ -1079,7 +1083,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +199,1272 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +200,1272 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -2352,7 +2356,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1488,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1489,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -2376,7 +2380,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1524,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1525,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -2385,7 +2389,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1543,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1544,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -2396,7 +2400,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
          return false;
        }
  
-@@ -148,6 +1572,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1573,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -2429,7 +2433,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1628,17 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1629,43 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;
@@ -2440,6 +2444,32 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db26
    raw_ptr<BrowserWindowInterface> browser_;
  };
  
++void WebUIBrowserWindow::PrepareLittleWindowForShow() {
++  widget_->SetCanAppearInExistingFullscreenSpaces(true);
++  // A regular activating window pulls us out of another app's full-screen
++  // Space. Use panel behavior only while AppKit orders Little into that Space.
++  const bool temporary = !NSApp.mainWindow.onActiveSpace &&
++                         widget_->GetZOrderLevel() == ui::ZOrderLevel::kNormal;
++  if (temporary) {
++    widget_->SetZOrderLevel(ui::ZOrderLevel::kFloatingWindow);
++    widget_->SetActivationIndependence(true);
++  }
++  widget_->MoveToActiveFullscreenSpace();
++  if (temporary) {
++    // Like MoveToActiveFullscreenSpace, restore on the next turn. Resetting
++    // during Show() makes AppKit place the window on the workspace's desktop.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(
++                       [](base::WeakPtr<views::Widget> widget) {
++                         if (widget) {
++                           widget->SetZOrderLevel(ui::ZOrderLevel::kNormal);
++                           widget->SetActivationIndependence(false);
++                         }
++                       },
++                       widget_->GetWeakPtr()));
++  }
++}
++
 +bool WebUIBrowserWindow::IsOnCurrentWorkspace() const {
 +  NSWindow* window = GetNativeWindow().GetNativeNSWindow();
 +  return !window || window.onActiveSpace;

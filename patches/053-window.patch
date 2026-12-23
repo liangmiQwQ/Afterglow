@@ -86,7 +86,7 @@ index 5e6d29db20561289a1251d87a36e35036499ca32..6d8429943485dbb913c1fb86d618de4f
   private:
    void OnLocationIconMoved(ui::TrackedElement* element);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
-index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29ac3b5e00 100644
+index f62a8f30e551dc4fb94c5cfa252053c1c7467137..36baee1f59134ec34830c69658485f78a5daa21f 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 @@ -7,14 +7,23 @@
@@ -205,25 +205,23 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    browser_->GetFeatures().TearDownPreBrowserWindowDestruction();
    web_view_ = nullptr;
    // We want to destroy the extensions container before the `widget_` since
-@@ -297,8 +337,15 @@ void WebUIBrowserWindow::Show() {
+@@ -297,8 +337,13 @@ void WebUIBrowserWindow::Show() {
    BrowserActiveStateManager::From(browser_)->DidBecomeActive();
  #endif
  
 -  // If the window is already visible, just activate it.
 -  if (widget_->IsVisible()) {
-+  // Moving a Little window can order it in. A first show still needs to
-+  // initialize focus, just like a window that was not ordered in yet.
 +  const bool visible = widget_->IsVisible();
 +#if BUILDFLAG(IS_MAC)
 +  if (is_little() && !IsFullscreen()) {
-+    widget_->MoveToActiveFullscreenSpace();
++    PrepareLittleWindowForShow();
 +  }
 +#endif
 +  if (visible) {
      widget_->Activate();
      return;
    }
-@@ -317,6 +364,11 @@ void WebUIBrowserWindow::Show() {
+@@ -317,6 +362,11 @@ void WebUIBrowserWindow::Show() {
  // The code about Browser's activation state is copied from
  // BrowserView::PaintAsActiveChanged().
  void WebUIBrowserWindow::PaintAsActiveChanged() {
@@ -235,7 +233,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    if (widget_->ShouldPaintAsActive()) {
      BrowserActiveStateManager::From(browser_)->DidBecomeActive();
    } else {
-@@ -347,7 +399,7 @@ void WebUIBrowserWindow::EnsureActiveTabHasNonZeroSize() {
+@@ -347,7 +397,7 @@ void WebUIBrowserWindow::EnsureActiveTabHasNonZeroSize() {
      return;
    }
  
@@ -244,7 +242,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
      return;
    }
  
-@@ -424,18 +476,19 @@ gfx::NativeWindow WebUIBrowserWindow::GetNativeWindow() const {
+@@ -424,18 +474,19 @@ gfx::NativeWindow WebUIBrowserWindow::GetNativeWindow() const {
    // to verify.
    return gfx::NativeWindow();
  #else
@@ -267,7 +265,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::SetTopControlsShownRatio(
-@@ -532,6 +585,11 @@ ui::ColorProviderKey WebUIBrowserWindow::GetColorProviderKey() const {
+@@ -532,6 +583,11 @@ ui::ColorProviderKey WebUIBrowserWindow::GetColorProviderKey() const {
        return;
      }
  
@@ -279,7 +277,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
      const auto browser_color_scheme = theme_service->GetBrowserColorScheme();
      if (browser_color_scheme != ThemeService::BrowserColorScheme::kSystem) {
        key.color_mode =
-@@ -618,6 +676,17 @@ bool WebUIBrowserWindow::GetAcceleratorForCommandId(
+@@ -618,6 +674,17 @@ bool WebUIBrowserWindow::GetAcceleratorForCommandId(
    return false;
  }
  
@@ -297,7 +295,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  void WebUIBrowserWindow::OnWidgetBoundsChanged(views::Widget* widget,
                                                 const gfx::Rect& new_bounds) {
    CHECK_EQ(widget, widget_.get(), base::NotFatalUntil::M162);
-@@ -780,10 +849,17 @@ void WebUIBrowserWindow::OnActiveTabChanged(content::WebContents* old_contents,
+@@ -780,10 +847,17 @@ void WebUIBrowserWindow::OnActiveTabChanged(content::WebContents* old_contents,
    // The WebUI layout therefore cannot size the tab until after loading has
    // started. Seed an unsized foreground tab from the outgoing tab so its
    // initial layout does not use a zero-sized viewport.
@@ -317,7 +315,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
      }
    }
  
-@@ -809,6 +885,7 @@ void WebUIBrowserWindow::OnActiveTabChanged(content::WebContents* old_contents,
+@@ -809,6 +883,7 @@ void WebUIBrowserWindow::OnActiveTabChanged(content::WebContents* old_contents,
    // State of extensions depends on what's active --- e.g. some may be disabled
    // on some URLs.
    extensions_container_->NotifyOfAllActions();
@@ -325,7 +323,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  
    UpdateTitleBar();
  }
-@@ -818,8 +895,17 @@ void WebUIBrowserWindow::OnTabDetached(content::WebContents* contents,
+@@ -818,8 +893,17 @@ void WebUIBrowserWindow::OnTabDetached(content::WebContents* contents,
    NOTIMPLEMENTED_LOG_ONCE();
  }
  
@@ -344,7 +342,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  bool WebUIBrowserWindow::IsContentsElementReady() const {
-@@ -852,8 +938,7 @@ void WebUIBrowserWindow::OnContentsElementShown(ui::TrackedElement* element) {
+@@ -852,8 +936,7 @@ void WebUIBrowserWindow::OnContentsElementShown(ui::TrackedElement* element) {
  
  autofill::AutofillBubbleHandler*
  WebUIBrowserWindow::GetAutofillBubbleHandler() {
@@ -354,7 +352,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  LocationBar* WebUIBrowserWindow::GetLocationBar() const {
-@@ -869,6 +954,9 @@ PinnedToolbarActions* WebUIBrowserWindow::GetPinnedToolbarActions() {
+@@ -869,6 +952,9 @@ PinnedToolbarActions* WebUIBrowserWindow::GetPinnedToolbarActions() {
  }
  
  void WebUIBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
@@ -364,7 +362,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    if (webui_browser::mojom::Page* page = GetWebUIBrowserUI()->page()) {
      page->SetFocusToLocationBar(is_user_initiated);
    }
-@@ -881,7 +969,7 @@ void WebUIBrowserWindow::UpdateReloadStopState(bool is_loading, bool force) {
+@@ -881,7 +967,7 @@ void WebUIBrowserWindow::UpdateReloadStopState(bool is_loading, bool force) {
  }
  
  void WebUIBrowserWindow::UpdateToolbar(content::WebContents* contents) {
@@ -373,7 +371,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  bool WebUIBrowserWindow::UpdateToolbarSecurityState() {
-@@ -899,7 +987,16 @@ void WebUIBrowserWindow::ResetToolbarTabState(content::WebContents* contents) {
+@@ -899,7 +985,16 @@ void WebUIBrowserWindow::ResetToolbarTabState(content::WebContents* contents) {
  }
  
  void WebUIBrowserWindow::FocusToolbar() {
@@ -391,7 +389,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::ToolbarSizeChanged(bool is_animating) {
-@@ -942,7 +1039,7 @@ bool WebUIBrowserWindow::IsToolbarShowing() const {
+@@ -942,7 +1037,7 @@ bool WebUIBrowserWindow::IsToolbarShowing() const {
  }
  
  bool WebUIBrowserWindow::IsLocationBarVisible() const {
@@ -400,7 +398,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::ShowUpdateChromeDialog() {
-@@ -983,7 +1080,8 @@ ShowTranslateBubbleResult WebUIBrowserWindow::ShowTranslateBubble(
+@@ -983,7 +1078,8 @@ ShowTranslateBubbleResult WebUIBrowserWindow::ShowTranslateBubble(
  
  DownloadBubbleUIController*
  WebUIBrowserWindow::GetDownloadBubbleUIController() {
@@ -410,7 +408,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    return nullptr;
  }
  
-@@ -991,7 +1089,21 @@ void WebUIBrowserWindow::ConfirmBrowserCloseWithPendingDownloads(
+@@ -991,7 +1087,21 @@ void WebUIBrowserWindow::ConfirmBrowserCloseWithPendingDownloads(
      int download_count,
      UnloadController::DownloadCloseType dialog_type,
      base::OnceCallback<void(bool)> callback) {
@@ -433,7 +431,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::UserChangedTheme(
-@@ -1011,8 +1123,55 @@ void WebUIBrowserWindow::ZoomChangedForActiveTab(bool can_show_bubble) {
+@@ -1011,8 +1121,87 @@ void WebUIBrowserWindow::ZoomChangedForActiveTab(bool can_show_bubble) {
      return;
    }
  
@@ -475,6 +473,38 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
 +  return std::exchange(blank_source_, std::nullopt);
 +}
 +
++void WebUIBrowserWindow::SetLittle(
++    BrowserWindowInterface* parent,
++    const GURL* url,
++    webui_browser::mojom::WorkspaceLoadPtr design) {
++  little_.emplace();
++  if (parent) {
++    little_->parent = parent->GetWeakPtr();
++  }
++  if (url) {
++    little_->url = *url;
++  }
++  little_->design = std::move(design);
++}
++
++std::optional<GURL> WebUIBrowserWindow::TakeLittleURL() {
++  return little_ ? std::exchange(little_->url, std::nullopt) : std::nullopt;
++}
++
++webui_browser::mojom::WorkspaceLoadPtr WebUIBrowserWindow::TakeLittleDesign() {
++  return little_ ? std::move(little_->design) : nullptr;
++}
++
++std::string WebUIBrowserWindow::DesignWorkspaceId() const {
++  auto* parent = little_parent();
++  if (parent && !parent->IsDeleteScheduled()) {
++    if (auto* owner = FromBrowser(parent)) {
++      return owner->workspace_id().value_or("");
++    }
++  }
++  return workspace_id_.value_or("");
++}
++
 +void WebUIBrowserWindow::WhenWorkspaceReady(
 +    base::OnceCallback<void(WebUIBrowserUI*)> action) {
 +  if (primary_workspace_.has_value()) {
@@ -490,7 +520,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::ShowAppMenu() {
-@@ -1040,6 +1199,10 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
+@@ -1040,6 +1229,10 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -501,7 +531,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    ui::Accelerator accelerator =
        ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
  
-@@ -1063,15 +1226,17 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
+@@ -1063,15 +1256,17 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -523,7 +553,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    if (accelerator_manager_.Process(accelerator)) {
      return content::KeyboardEventProcessingResult::HANDLED;
    }
-@@ -1134,17 +1299,28 @@ ExclusiveAccessContext* WebUIBrowserWindow::GetExclusiveAccessContext() {
+@@ -1134,17 +1329,28 @@ ExclusiveAccessContext* WebUIBrowserWindow::GetExclusiveAccessContext() {
  }
  
  std::string WebUIBrowserWindow::GetWorkspace() const {
@@ -557,7 +587,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  std::unique_ptr<content::EyeDropper> WebUIBrowserWindow::OpenEyeDropper(
-@@ -1225,8 +1401,8 @@ gfx::Rect WebUIBrowserWindow::GetRestoredBounds() const {
+@@ -1225,8 +1431,8 @@ gfx::Rect WebUIBrowserWindow::GetRestoredBounds() const {
  }
  
  ui::mojom::WindowShowState WebUIBrowserWindow::GetRestoredState() const {
@@ -568,7 +598,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  void WebUIBrowserWindow::Maximize() {
-@@ -1255,6 +1431,22 @@ void WebUIBrowserWindow::OnWindowCloseRequested(
+@@ -1255,6 +1461,22 @@ void WebUIBrowserWindow::OnWindowCloseRequested(
      return;
    }
  
@@ -591,7 +621,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
    UnloadController::From(browser_)->OnWindowClosing();
    if (!browser_->tab_strip_model()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
-@@ -1281,11 +1473,17 @@ WebUIBrowserWindow::WidgetDelegate::WidgetDelegate(
+@@ -1281,11 +1503,17 @@ WebUIBrowserWindow::WidgetDelegate::WidgetDelegate(
    SetCanMinimize(true);
  }
  
@@ -610,7 +640,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
           chrome::ShouldSaveWindowPlacement(browser_window_->browser());
  }
  
-@@ -1313,10 +1511,21 @@ views::ClientView* WebUIBrowserWindow::WidgetDelegate::CreateClientView(
+@@ -1313,10 +1541,21 @@ views::ClientView* WebUIBrowserWindow::WidgetDelegate::CreateClientView(
  }
  
  std::u16string WebUIBrowserWindow::WidgetDelegate::GetWindowTitle() const {
@@ -636,7 +666,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  }
  
  bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
-@@ -1340,11 +1549,17 @@ bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
+@@ -1340,11 +1579,17 @@ bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
  #endif  // BUILDFLAG(IS_CHROMEOS)
  }
  
@@ -659,10 +689,10 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..5526a7f600eb0eeb8ab2cae343966e29
  
  void WebUIBrowserWindow::ShowSidePanel(SidePanelEntryKey side_panel_entry_key) {
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/browser/ui/webui_browser/webui_browser_window.h
-index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b312c294a 100644
+index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d36191624 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
-@@ -6,9 +6,14 @@
+@@ -6,15 +6,21 @@
  #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WINDOW_H_
  
  #include <memory>
@@ -677,7 +707,14 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
  #include "chrome/browser/ui/bookmarks/bookmark_bar.h"
  #include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
  #include "chrome/browser/ui/browser_window.h"
-@@ -90,6 +95,9 @@ class WebUIBrowserWindow : public BrowserWindow,
+ #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+ #include "chrome/browser/ui/unload_controller.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/icon_table.h"
++#include "chrome/browser/ui/webui_browser/browser.mojom-forward.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/interaction/element_tracker.h"
+@@ -90,6 +96,9 @@ class WebUIBrowserWindow : public BrowserWindow,
                            int reason) override;
    void OnTabDetached(content::WebContents* contents, bool was_active) override;
    gfx::Size GetContentsSize() const override;
@@ -687,7 +724,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
    void SetContentsSize(const gfx::Size& size) override;
    autofill::AutofillBubbleHandler* GetAutofillBubbleHandler() override;
    LocationBar* GetLocationBar() const override;
-@@ -216,6 +224,7 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -216,6 +225,7 @@ class WebUIBrowserWindow : public BrowserWindow,
                                    ui::Accelerator* accelerator) const override;
  
    // views::WidgetObserver:
@@ -695,7 +732,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
    void OnWidgetBoundsChanged(views::Widget* widget,
                               const gfx::Rect& new_bounds) override;
  
-@@ -227,6 +236,29 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -227,6 +237,33 @@ class WebUIBrowserWindow : public BrowserWindow,
  
    BrowserWindowInterface* browser() { return browser_.get(); }
    views::Widget* widget() { return widget_.get(); }
@@ -704,12 +741,16 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
 +  void SetSpaceColorMode(std::optional<ui::ColorProviderKey::ColorMode> mode);
 +
 +  // Little remains temporary even when its workspace closes or never existed.
-+  bool is_little() const { return little_parent_.has_value(); }
-+  void SetLittleParent(base::WeakPtr<BrowserWindowInterface> parent) {
-+    little_parent_ = std::move(parent);
-+  }
++  bool is_little() const { return little_.has_value(); }
++  void SetLittle(BrowserWindowInterface* parent,
++                 const GURL* url,
++                 webui_browser::mojom::WorkspaceLoadPtr design);
++  std::optional<GURL> TakeLittleURL();
++  webui_browser::mojom::WorkspaceLoadPtr TakeLittleDesign();
++  // Little follows its parent while it exists, then the primary workspace.
++  std::string DesignWorkspaceId() const;
 +  BrowserWindowInterface* little_parent() const {
-+    return little_parent_ ? little_parent_->get() : nullptr;
++    return little_ ? little_->parent.get() : nullptr;
 +  }
 +
 +  // This identity belongs to the window and survives a WebUI reload.
@@ -725,7 +766,16 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
  
    void PaintAsActiveChangedForTesting() { PaintAsActiveChanged(); }
  
-@@ -287,14 +319,22 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -282,19 +319,36 @@ class WebUIBrowserWindow : public BrowserWindow,
+ 
+   void OnWindowCloseRequested(views::Widget::ClosedReason close_reason);
+ 
++#if BUILDFLAG(IS_MAC)
++  void PrepareLittleWindowForShow();
++#endif
++
+   bool IsContentsElementReady() const;
+ 
    void OnContentsElementShown(ui::TrackedElement* element);
  
    std::optional<gfx::Size> deferred_contents_size_;
@@ -733,7 +783,12 @@ index e2491b11d4cd630e45ebac619029999c665bc700..958fac25d4d87f35c89f69bf2ed1238b
    ui::ElementTracker::Subscription contents_element_shown_subscription_;
  
 +  gfx::Size initial_viewport_;
-+  std::optional<base::WeakPtr<BrowserWindowInterface>> little_parent_;
++  struct LittleWindow {
++    base::WeakPtr<BrowserWindowInterface> parent;
++    std::optional<GURL> url;
++    webui_browser::mojom::WorkspaceLoadPtr design;
++  };
++  std::optional<LittleWindow> little_;
 +  std::optional<std::string> workspace_id_;
 +  std::optional<std::string> blank_source_;
 +  std::optional<bool> primary_workspace_;

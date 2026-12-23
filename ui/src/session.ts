@@ -72,7 +72,7 @@ export class LivePage {
   peekEnabled = false
   gestures?: number
   boost?: string
-  awaitingPreview = false
+  awaitingNavigation = false
   automaticPip?: boolean
   media?: { playing: boolean; pip: boolean; inPip: boolean }
 
@@ -233,7 +233,11 @@ export class Session {
     try {
       let { result } = await handler.loadWorkspace()
       const existing = result.status === WorkspaceStatus.kOk
-      if (result.status === WorkspaceStatus.kNeedsImport && windowId === '' && !little) {
+      if (little && result.status === WorkspaceStatus.kNeedsImport) {
+        // Leave first-run import to the primary workspace.
+        return false
+      }
+      if (result.status === WorkspaceStatus.kNeedsImport && windowId === '') {
         const imported = await handler.importLegacyWorkspaces(legacyWindows(localStorage))
         result = imported.result
       }
@@ -406,7 +410,7 @@ export class Session {
     return this.pages.get(tab.id)
   }
 
-  async start() {
+  async start(littleUrl: string | null) {
     const previous = this.current.last
     const snapshot = await this.service.getTabs()
     const existing: Tab[] = []
@@ -420,6 +424,14 @@ export class Session {
     const ids = await Promise.all(existing.map(data => this.sessionId(data.id)))
     existing.forEach((data, index) => {
       const id = ids[index]!
+      // TabUIHelper reports about:blank until the first response.
+      // Attach the real tab now and let commits replace the initial address.
+      if (littleUrl && data.isActive && (data.url === 'about:blank' || !data.url)) {
+        const tab = entry(littleUrl, this.current.id)
+        this.state.tabs.unshift(tab)
+        this.add(data, true, tab)
+        return
+      }
       const target = existingTab(
         this.state.tabs.filter(tab => !this.live(tab)),
         data.url,
@@ -703,7 +715,7 @@ export class Session {
     if (this.dormant.has(tab)) {
       this.sizeDormantPage(page)
     }
-    page.awaitingPreview = tab === this.peek
+    page.awaitingNavigation = tab === this.peek || (this.little && initial && Boolean(requested))
     this.pages.set(tab.id, page)
     delete tab.closedId
     if (sessionId) {
@@ -791,9 +803,9 @@ export class Session {
     // Keep the requested host and any saved icon until the navigation commits.
     // A target="_blank" preview can send several idle updates before loading.
     const initialBlank =
-      data.url === 'about:blank' && (opening || page.loading || page.awaitingPreview)
+      data.url === 'about:blank' && (opening || page.loading || page.awaitingNavigation)
     if (!isNewTabPage(data.url) && !initialBlank) {
-      page.awaitingPreview = false
+      page.awaitingNavigation = false
       updatePage(tab, data.url, data.title, data.favicon.dataUrl)
     }
     const foregroundChanged = data.isActive && this.foreground !== data.id
