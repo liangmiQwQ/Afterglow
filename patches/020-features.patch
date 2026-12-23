@@ -75,6 +75,51 @@ index cc3e5c3e2662a0387d590ee88788193f759236b8..eca5d745b7659caafafd5ea010454bf7
  
    // This is used to determine whether the website has used an
    // EnterAutoPictureInPicture action handler to open a picture-in-picture
+diff --git a/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc b/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
+index 952d76c4267eaaa4b3cc0074c16009ff19cc0455..b696e0c74702b35cecebf54eed944cfdb7411226 100644
+--- a/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
++++ b/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
+@@ -35,6 +35,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/browser/ui/views/location_bar/lens_overlay_homework_page_action_controller.h"
++#include "chrome/common/chrome_features.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "components/contextual_search/contextual_search_service.h"
+ #include "components/contextual_tasks/public/features.h"
+@@ -82,8 +83,10 @@ LensOverlayEntryPointController* LensOverlayEntryPointController::From(
+ 
+ // static
+ bool LensOverlayEntryPointController::IsEnabledOnInit(Profile* profile) {
+-  // Feature is disabled via finch.
+-  if (!lens::features::IsLensOverlayEnabled()) {
++  // The overlay requires an active contents WebView. WebUI embeds tabs
++  // without one, so it cannot host the overlay.
++  if (!lens::features::IsLensOverlayEnabled() ||
++      base::FeatureList::IsEnabled(::features::kWebium)) {
+     return false;
+   }
+ 
+diff --git a/chrome/browser/ui/lens/lens_search_controller.cc b/chrome/browser/ui/lens/lens_search_controller.cc
+index 5993f406441daaca49304851a174543e152f7df8..6ef46ab6c2aa1ae8308ffcd54be6bd0eeb84dc2d 100644
+--- a/chrome/browser/ui/lens/lens_search_controller.cc
++++ b/chrome/browser/ui/lens/lens_search_controller.cc
+@@ -1005,6 +1005,15 @@ void LensSearchController::StartLensSession(
+ bool LensSearchController::RunLensEligibilityChecks(
+     lens::LensOverlayInvocationSource invocation_source,
+     base::RepeatingClosure permission_granted_callback) {
++  // Direct invocations can bypass the menu or outlive the original window.
++  // Check the current host before requesting permission or starting a session.
++  auto* window = tab_->GetBrowserWindowInterface();
++  auto* entry_point =
++      window ? lens::LensOverlayEntryPointController::From(window) : nullptr;
++  if (!entry_point || !entry_point->IsEnabled()) {
++    return false;
++  }
++
+   // The UI should only show if the tab is in the foreground or if the tab web
+   // contents is not in a crash state.
+   if (!tab_->IsActivated() || tab_->GetContents()->IsCrashed()) {
 diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
 index 0ab672afcd6f86bb7e778a7d97176a575e86fcd0..1c1da6e9e3de13506293e4d20d98e1db838b4d8c 100644
 --- a/chrome/browser/ui/startup/first_run_service.cc

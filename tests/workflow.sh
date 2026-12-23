@@ -134,6 +134,8 @@ echo quoted > "$src/chrome/browser/ui/webui_browser/quoted\".cc"
 cat > "$tmp/features" <<'FEATURES'
 009-strings chrome/app/chromium_strings.grd
 015-settings chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+020-features chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
+020-features chrome/browser/ui/lens/lens_search_controller.cc
 040-macos chrome/browser/chrome_browser_main_mac.h
 040-macos chrome/browser/chrome_browser_main_mac.mm
 040-macos chrome/browser/lifetime/application_lifetime_desktop.cc

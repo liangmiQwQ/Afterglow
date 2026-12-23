@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
-index f8228e14d2d63f5c748d5322e5c9b1694789cd26..3c626bae3d9d6badff6210ac0f6786fe9329bd73 100644
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..cf385b51a91177979a39dc5d4c3f52714d1f903a 100644
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
 @@ -3,11 +3,12 @@
@@ -185,7 +185,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..3c626bae3d9d6badff6210ac0f6786fe
      "//chrome/browser/ui/webui:webui_util",
      "//chrome/browser/ui/webui/searchbox",
      "//chrome/common:chrome_features",
-@@ -211,13 +280,102 @@ source_set("browser_tests") {
+@@ -211,13 +280,103 @@ source_set("browser_tests") {
      "//components/viz/common",
      "//content/public/browser",
      "//content/test:test_support",
@@ -207,6 +207,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..3c626bae3d9d6badff6210ac0f6786fe
 +      "//chrome/browser:app_controller_mac",
 +      "//chrome/browser/image_editor",
 +      "//chrome/browser/profiles",
++      "//chrome/browser/ui/lens",
 +      "//chrome/browser/ui/qrcode_generator",
 +      "//chrome/browser/ui/sharing_hub",
 +      "//chrome/browser/ui/views:bubble_anchor_util_views",

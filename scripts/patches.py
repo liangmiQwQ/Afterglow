@@ -35,6 +35,8 @@ SERIES = {
         b"chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc",
         b"chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h",
         b"chrome/browser/ui/startup/first_run_service.cc",
+        b"chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc",
+        b"chrome/browser/ui/lens/lens_search_controller.cc",
     ),
     "030-interface": (b"chrome/browser/resources/webui_browser/",),
     "040-macos": (

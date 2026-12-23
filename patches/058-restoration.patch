@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f198a1b65a7 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..78bf4bf1ea0ba6251905cb65dc68c6832245b6d5 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,68 +2,148 @@
+@@ -2,68 +2,149 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -238,6 +238,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  #include "ui/gfx/geometry/size.h"
  
 +#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/lens/lens_search_controller.h"
 +#include "device/fido/ctap_get_assertion_request.h"
 +#include "device/fido/mac/fake_icloud_keychain.h"
 +#include "device/fido/mac/icloud_keychain.h"
@@ -254,7 +255,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/test/base/scoped_channel_override.h"
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
-@@ -85,10 +165,37 @@ class WebUIBrowserTest : public InProcessBrowserTest {
+@@ -85,10 +166,37 @@ class WebUIBrowserTest : public InProcessBrowserTest {
      InProcessBrowserTest::SetUpOnMainThread();
    }
  
@@ -292,7 +293,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  class FakeBookmarkBarPage : public bookmark_bar::mojom::Page {
   public:
    mojo::PendingRemote<bookmark_bar::mojom::Page> BindAndGetRemote() {
-@@ -185,6 +292,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -185,6 +293,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
    ASSERT_TRUE(web_contents);
    EXPECT_TRUE(content::WaitForLoadStop(web_contents));
  
@@ -305,7 +306,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +312,3158 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +313,3172 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -1998,6 +1999,20 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
 +  )JS"));
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, LensOverlayRequiresNativeTabView) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  EXPECT_FALSE(
++      chrome::IsCommandEnabled(browser(), IDC_CONTENT_CONTEXT_LENS_OVERLAY));
++
++  // Non-menu entry points can invoke Lens directly.
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  auto* lens = LensSearchController::FromTabWebContents(page);
++  ASSERT_TRUE(lens);
++  chrome::ExecLensOverlay(browser());
++  EXPECT_TRUE(lens->IsOff());
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, DetachedWindowCoordinates) {
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
 +  ASSERT_TRUE(window);
@@ -3464,7 +3479,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +3650,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +3665,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -3495,7 +3510,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +3692,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +3707,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -3520,7 +3535,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +3716,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +3731,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -3529,7 +3544,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +3725,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +3740,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -3558,7 +3573,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +3878,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +3893,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -3576,7 +3591,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5c2c060d2375fd413375cb82965d4f19
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +3917,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +3932,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
