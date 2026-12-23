@@ -7,13 +7,19 @@ import { members } from './workspace.js'
 
 export function closingPositions(state: Workspace, tabs: Entry[], active?: Entry) {
   const groups = new Map<string, { tab: Entry; weight: number }[]>()
+  const indices = tabs.length > 1 ? new Map(state.tabs.map((tab, i) => [tab, i])) : undefined
+  const splits =
+    indices && tabs.some(tab => tab.split) ? Map.groupBy(state.tabs, tab => tab.split) : undefined
   return tabs.map(tab => {
     const { split, vertical } = tab
-    const index = state.tabs.indexOf(tab)
+    const index = indices?.get(tab) ?? state.tabs.indexOf(tab)
     if (split && !groups.has(split)) {
       groups.set(
         split,
-        members(state, tab).map(pane => ({ tab: pane, weight: pane.weight }))
+        (splits?.get(split) ?? members(state, tab)).map(pane => ({
+          tab: pane,
+          weight: pane.weight
+        }))
       )
     }
     return {

@@ -72,6 +72,9 @@ export class LivePage {
   peekEnabled = false
   gestures?: number
   boost?: string
+  boostUrl?: string
+  boostOrigin = ''
+  navigationRequest = 0
   awaitingNavigation = false
   automaticPip?: boolean
   media?: { playing: boolean; pip: boolean; inPip: boolean }
@@ -95,6 +98,15 @@ export class LivePage {
   }
 
   muted = false
+
+  private bounds?: string
+
+  setBounds(bounds: string) {
+    if (this.bounds !== bounds) {
+      this.bounds = bounds
+      this.view.style.cssText = bounds
+    }
+  }
 }
 
 async function idlePages(pages: LivePage[]) {
@@ -125,6 +137,8 @@ export class Session {
   }
 
   readonly pages = new Map<string, LivePage>()
+  private readonly nativePages = new Map<string, LivePage>()
+  private developerModes = new WeakMap<Entry, { url: string; enabled: boolean }>()
   readonly state: Workspace
   readonly selected = new Set<Entry>()
   recent: Entry[] = []
@@ -384,7 +398,13 @@ export class Session {
   }
 
   developerEnabled(tab: Entry) {
-    return developerEnabled(this.state, tab.url)
+    const cached = this.developerModes.get(tab)
+    if (cached?.url === tab.url) {
+      return cached.enabled
+    }
+    const enabled = developerEnabled(this.state, tab.url)
+    this.developerModes.set(tab, { url: tab.url, enabled })
+    return enabled
   }
 
   toggleDeveloper(tab: Entry) {
@@ -400,6 +420,8 @@ export class Session {
     } else {
       this.state.developer.push(host)
     }
+    // The rule is shared by all tabs at this host, including archived ones.
+    this.developerModes = new WeakMap()
     this.changed()
   }
 
@@ -537,8 +559,8 @@ export class Session {
     this.refresh()
   }
 
-  private byNative(id: string) {
-    return [...this.pages.values()].find(p => p.data.id === id)
+  byNative(id: string) {
+    return this.nativePages.get(id)
   }
 
   private async sessionId(id: string, closed = false) {
@@ -675,6 +697,7 @@ export class Session {
     }
     let returnTo: Entry | undefined
     const destination = this.arriving.get(data.id)
+    this.arriving.delete(data.id)
     const moved = this.moving?.get(data.id)
     const target =
       requested ??
@@ -698,7 +721,6 @@ export class Session {
       if (!initial && !destination && !data.isActive && !this.incognito) {
         tab.unread = true
       }
-      this.arriving.delete(data.id)
       if (!initial && !moved && !destination && source && this.state.tabs.includes(source)) {
         if (source.section !== 'favorite') {
           tab.space = source.space
@@ -717,6 +739,7 @@ export class Session {
     }
     page.awaitingNavigation = tab === this.peek || (this.little && initial && Boolean(requested))
     this.pages.set(tab.id, page)
+    this.nativePages.set(data.id, page)
     delete tab.closedId
     if (sessionId) {
       tab.sessionId = sessionId
@@ -786,6 +809,9 @@ export class Session {
       return
     }
     const tab = page.tab
+    const { url, title, icon, originalPage } = tab
+    const previous = page.data
+    const audible = page.audible
     page.data = data
     if (page.loading) {
       page.stopTimer ??= globalThis.setTimeout(() => {
@@ -832,17 +858,39 @@ export class Session {
     if (data.isActive || page.visible) {
       void this.updateNavigation(page)
     }
-    this.changed(tab)
+    // The constructor passes its initial snapshot through this same path.
+    // Progress notifications often leave both the row and the page unchanged.
+    if (
+      previous === data ||
+      url !== tab.url ||
+      title !== tab.title ||
+      originalPage !== tab.originalPage
+    ) {
+      this.changed(tab)
+    } else if (
+      foregroundChanged ||
+      icon !== tab.icon ||
+      audible !== page.audible ||
+      previous.isBlocked !== data.isBlocked ||
+      previous.networkState !== data.networkState
+    ) {
+      this.refresh()
+    }
   }
 
   async updateNavigation(page: LivePage) {
     const view = page.view
+    const request = ++page.navigationRequest
     // The native tab can close between the request and its first paint.
     const [back, forward] = await Promise.all([
       view.canGoBack().catch(() => false),
       view.canGoForward().catch(() => false)
     ])
-    if (!view.isConnected) {
+    if (
+      !view.isConnected ||
+      request !== page.navigationRequest ||
+      (page.back === back && page.forward === forward)
+    ) {
       return
     }
     page.back = back
@@ -1039,6 +1087,7 @@ export class Session {
 
   private remove(nativeId: string) {
     this.linkSources.delete(nativeId)
+    this.arriving.delete(nativeId)
     this.closures.finish(nativeId, true)
     // A small file may finish and close its native tab before createTabAt
     // Resolves. Retain the close notification alongside any queued updates.
@@ -1064,12 +1113,16 @@ export class Session {
     globalThis.clearTimeout(page.stopTimer)
     page.view.remove()
     this.pages.delete(tab.id)
+    this.nativePages.delete(nativeId)
     // Native teardown also detaches every live tab.
     // Keep the selection and splits intact for any queued final write.
     if (this.closing) {
       return
     }
     this.origins.delete(tab)
+    if (this.linkReturn === tab) {
+      this.linkReturn = undefined
+    }
     this.recent = this.recent.filter(t => t !== tab)
     this.selected.delete(tab)
     if (this.peek === tab) {
@@ -1128,6 +1181,14 @@ export class Session {
   ) {
     const page = this.byNative(nativeId)
     if (page) {
+      const media = page.media
+      if (
+        controllable
+          ? media?.playing === playing && media.pip === pip && media.inPip === inPip
+          : !media
+      ) {
+        return
+      }
       page.media = controllable ? { playing, pip, inPip } : undefined
       this.refresh()
     }
@@ -1135,7 +1196,7 @@ export class Session {
 
   muteChanged(nativeId: string, muted: boolean) {
     const page = this.byNative(nativeId)
-    if (page) {
+    if (page && page.muted !== muted) {
       page.muted = muted
       this.refresh()
     }
@@ -1171,8 +1232,7 @@ export class Session {
 
   private sizeDormantPage(page: LivePage) {
     const size = this.viewport(page.tab)
-    page.view.style.width = `${size.width}px`
-    page.view.style.height = `${size.height}px`
+    page.setBounds(`width:${size.width}px;height:${size.height}px`)
     return size
   }
 

@@ -45,16 +45,22 @@ export class WorkspaceWriter {
   }
 
   changed(tab?: Entry) {
+    if (this.blocked) {
+      return
+    }
     this.dirty = true
-    if (tab) {
-      this.touched.add(tab)
-    } else {
-      this.structural = true
+    if (!this.structural) {
+      if (tab) {
+        this.touched.add(tab)
+      } else {
+        this.structural = true
+        this.touched.clear()
+      }
     }
     if (!this.since) {
       this.since = performance.now()
     }
-    if (!this.retry && !this.blocked && !this.holds) {
+    if (!this.retry && !this.holds) {
       this.schedule(Math.min(60, 300 - (performance.now() - this.since)))
     }
   }
@@ -75,8 +81,15 @@ export class WorkspaceWriter {
   }
 
   abortMove() {
+    this.block('Tab transfer interrupted. Reopen Afterglow before making more edits.')
+  }
+
+  private block(message: string) {
     this.blocked = true
-    this.report('Tab transfer interrupted. Reopen Afterglow before making more edits.')
+    globalThis.clearTimeout(this.timer)
+    this.touched.clear()
+    this.pending = undefined
+    this.report(message)
   }
 
   private schedule(delay: number) {
@@ -122,8 +135,10 @@ export class WorkspaceWriter {
     } catch {
       // A disconnected pipe has an ambiguous result.
       // Reload the persisted revision before sending further mutations.
-      this.blocked = true
-      this.report('Workspace disconnected. Changes may be unsaved. Reopen Afterglow.')
+      this.block('Workspace disconnected. Changes may be unsaved. Reopen Afterglow.')
+      return false
+    }
+    if (this.blocked) {
       return false
     }
     if (status === 'retry') {
@@ -133,8 +148,7 @@ export class WorkspaceWriter {
       return false
     }
     if (status !== 'ok') {
-      this.blocked = true
-      this.report(
+      this.block(
         status === 'conflict'
           ? 'Workspace changed elsewhere. Reopen Afterglow before making more edits.'
           : 'Couldn’t save changes. Your previous workspace is intact.'

@@ -104,7 +104,7 @@ function refresh() {
 
 function dismissNotice() {
   globalThis.clearTimeout(noticeTimer)
-  notice = { ...notice, visible: false }
+  notice = { ...notice, undo: undefined, visible: false }
   refresh()
 }
 
@@ -1107,8 +1107,8 @@ function draw() {
   root.style.setProperty('--width', `${sidebar.width}px`)
   root.style.setProperty('--count', String(session.panes.length + 1))
   const previousFocus = document.activeElement
-  stage.sync()
-  render(stage.render(confirmingPeek), pageChrome)
+  const slots = stage.sync()
+  render(stage.render(slots, confirmingPeek), pageChrome)
   sidebar.beforeRender(insertionUntil)
   render(
     html`
@@ -1127,7 +1127,7 @@ function draw() {
     ${switchVisible ? switcher() : nothing}
     ${sidebar.dragPreview()}
     ${session.storageError ? html`<div class="destination storage-error" role="alert">${session.storageError}</div>` : nothing}
-    <div role="status" aria-atomic="true" class="toast ${notice.zoom ? 'zoom' : ''}" style="--bar:${stage.toolbarHeight}px" ?data-visible=${notice.visible}
+    <div role="status" aria-atomic="true" class="toast ${notice.zoom ? 'zoom' : ''}" style="--bar:${stage.toolbarHeight(slots)}px" ?data-visible=${notice.visible}
         ?data-cleared=${Boolean(notice.undo)}
         ?data-developer=${notice.developerHint}
         ?inert=${!notice.visible} @pointerleave=${dismissNoticeSoon} @focusout=${dismissNoticeSoon}>

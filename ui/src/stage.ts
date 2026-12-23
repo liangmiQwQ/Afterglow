@@ -187,13 +187,13 @@ export class Stage {
   ) {
     const { callbackRouter } = browserProxyFactory.getInstance()
     callbackRouter.linkDestination.addListener((url, id) => {
-      const page = [...session.pages.values()].find(item => item.data.id === id)
+      const page = session.byNative(id)
       if (page?.visible) {
         this.linkHint(page, url)
       }
     })
     callbackRouter.devToolsDocked.addListener((id, token, x, y, width, height) => {
-      const page = [...session.pages.values()].find(item => item.data.id === id)
+      const page = session.byNative(id)
       if (!page) {
         return
       }
@@ -288,10 +288,10 @@ export class Stage {
     })
   }
 
-  get toolbarHeight() {
+  toolbarHeight(slots: Stage['slots']) {
     return this.session.peek
       ? 32
-      : (this.slots.find(slot => slot.tab === this.session.focused)?.bar ?? 0)
+      : (slots.find(slot => slot.tab === this.session.focused)?.bar ?? 0)
   }
 
   get paneCenter() {
@@ -386,7 +386,11 @@ export class Stage {
       view.classList.toggle('positioned', page.visible && show)
       view.classList.toggle('snap-extent', tab === this.snapExtent)
       if (this.panels.studio.available) {
-        const origin = webOrigin(tab.url)
+        if (page.boostUrl !== tab.url) {
+          page.boostUrl = tab.url
+          page.boostOrigin = webOrigin(tab.url)
+        }
+        const origin = page.boostOrigin
         const css = this.panels.studio.css(origin)
         const key = `${origin}\n${css}`
         if (page.boost !== key) {
@@ -416,7 +420,10 @@ export class Stage {
         view.classList.toggle('visible', show)
       }
       // Keep the page behind Peek painted and out of keyboard navigation.
-      view.inert = !show || behindPeek
+      const inert = !show || behindPeek
+      if (view.inert !== inert) {
+        view.inert = inert
+      }
       view.classList.toggle('preview', peek)
       view.classList.toggle('dimmed', behindPeek)
       view.classList.toggle('under-bar', Boolean(slot?.bar) || (peek && session.state.toolbar))
@@ -432,14 +439,17 @@ export class Stage {
           dock.frame.style.cssText = `${slot.bounds}--bar:${slot.bar}px;`
         }
         view.classList.toggle('inspected', Boolean(withTools))
-        view.style.cssText = `${slot.bounds}--bar:${slot.bar}px;padding-top:var(--bar);${withTools ? dock.bounds : ''}`
+        page.setBounds(
+          `${slot.bounds}--bar:${slot.bar}px;padding-top:var(--bar);${withTools ? dock.bounds : ''}`
+        )
       } else if (peek) {
-        view.style.cssText = session.state.toolbar ? '--bar:32px;padding-top:var(--bar)' : ''
+        page.setBounds(session.state.toolbar ? '--bar:32px;padding-top:var(--bar)' : '')
       }
       // A hidden document keeps its last pane bounds until it is presented again.
     }
     this.lastActive = active
     this.lastVisible = visible
+    return slots
   }
 
   splitMenu(e: MouseEvent, tab: Entry) {
@@ -876,8 +886,7 @@ export class Stage {
       }`
   }
 
-  render(confirming?: Entry) {
-    const slots = this.slots
+  render(slots: Stage['slots'], confirming?: Entry) {
     const session = this.session
     const peek = !this.fullscreen && session.peek
     const confirmingPeek = Boolean(peek && peek === confirming)
@@ -909,7 +918,9 @@ export class Stage {
       }
       ${repeat(
         slots,
-        slot => slot.tab.id,
+        // A plain pane owns the window's bounds anchor. Retain it across
+        // Single-tab switches, while split and toolbar controls follow the tab.
+        slot => (slot.split || slot.bar ? slot.tab.id : ''),
         ({ tab, bounds, bar, dev, split, divider }, i) => html`
         <div class="pane ${split && !this.adding && tab === session.active ? 'focused' : ''} ${peek ? 'dimmed' : ''}"
             ?inert="${Boolean(peek)}" style="${bounds}--bar:${bar}px">

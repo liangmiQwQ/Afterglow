@@ -129,7 +129,15 @@ export class Library {
   }
 
   private get listingFiles() {
-    return this.hovering || (this.visible && this.fileList)
+    return this.hovering || ((this.visible || this.swiping) && this.fileList)
+  }
+
+  private releaseFiles() {
+    if (!this.listingFiles) {
+      this.updates = undefined
+      this.files = []
+      this.previews.clear()
+    }
   }
 
   previewRecent(hovering: boolean) {
@@ -139,13 +147,17 @@ export class Library {
     this.hovering = hovering
     if (hovering) {
       void this.update()
-    } else if (!this.visible) {
-      this.updates = undefined
+    } else {
+      this.releaseFiles()
     }
   }
 
   recentDownloads() {
-    const recent = this.files.filter(file => file.canOpen || file.canReveal).slice(0, 4)
+    const recent = this.files
+      .values()
+      .filter(file => file.canOpen || file.canReveal)
+      .take(4)
+      .toArray()
     return html`<strong>Recent Downloads</strong>
       ${
         recent.length > 0
@@ -181,6 +193,9 @@ export class Library {
     }
     if (!this.swiping) {
       this.swiping = true
+      if (!this.visible && this.fileList) {
+        void this.update()
+      }
       document.querySelector('.library.departing')?.remove()
       this.refresh()
     }
@@ -192,6 +207,7 @@ export class Library {
       return
     }
     this.swiping = false
+    this.releaseFiles()
     this.settle()
   }
 
@@ -207,6 +223,8 @@ export class Library {
     globalThis.clearTimeout(this.badgeTimer)
     if (this.fileList) {
       void this.update()
+    } else {
+      this.releaseFiles()
     }
     this.refresh()
     requestAnimationFrame(() => {
@@ -226,8 +244,7 @@ export class Library {
     }
     this.visible = false
     this.swiping = false
-    this.previews.clear()
-    this.updates = undefined
+    this.releaseFiles()
     this.settle()
   }
 
@@ -238,17 +255,18 @@ export class Library {
     }
     const shelf = document.querySelector<HTMLElement>('#chrome .library')
     if (shelf) {
+      const transform = getComputedStyle(shelf).transform
+      const scrollTop = shelf.querySelector('.library-results')!.scrollTop
       const snapshot = shelf.cloneNode(true) as HTMLElement
       snapshot.inert = true
       snapshot.ariaHidden = 'true'
       snapshot.classList.add('departing')
       document.body.append(snapshot)
-      snapshot.querySelector('.library-results')!.scrollTop =
-        shelf.querySelector('.library-results')!.scrollTop
-      const exit = snapshot.animate(
-        [{ transform: getComputedStyle(shelf).transform }, { transform: 'translateX(-100%)' }],
-        { duration: 125, easing: 'ease-out' }
-      )
+      snapshot.querySelector('.library-results')!.scrollTop = scrollTop
+      const exit = snapshot.animate([{ transform }, { transform: 'translateX(-100%)' }], {
+        duration: 125,
+        easing: 'ease-out'
+      })
       const remove = () => snapshot.remove()
       exit.addEventListener('finish', remove)
       exit.addEventListener('cancel', remove)

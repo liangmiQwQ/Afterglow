@@ -304,10 +304,11 @@ export function routeFor(state: Workspace, url: string, fallback = state.fallbac
 const loopbackHost = /^(?:127(?:\.\d+){3}|(?:.+\.)?localhost\.?|\[::1\]|0\.0\.0\.0)$/i
 
 export function developerEnabled(state: Workspace, url: string) {
-  if (!URL.canParse(url)) {
+  const parsed = URL.parse(url)
+  if (!parsed) {
     return false
   }
-  const { host, hostname } = new URL(url)
+  const { host, hostname } = parsed
   return (
     !state.developerDisabled.includes(host) &&
     (state.developer.includes(host) || loopbackHost.test(hostname))
