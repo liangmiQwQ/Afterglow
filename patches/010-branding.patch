@@ -1,8 +1,8 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index f36d478df172b25d39da15cfb788177b6da317d9..8417a2bbabf821b6580736b5a5bc726ce8ab4bc3 100644
+index f36d478df172b25d39da15cfb788177b6da317d9..f5ec0e63c2a03eddf4f8986b8061192954c381b8 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -703,7 +703,7 @@ if (is_win) {
+@@ -703,12 +703,12 @@ if (is_win) {
    }
  
    bundle_data("chrome_app_icon") {
@@ -11,8 +11,14 @@ index f36d478df172b25d39da15cfb788177b6da317d9..8417a2bbabf821b6580736b5a5bc726c
      outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
    }
  
+   bundle_data("chrome_asset_catalog") {
+-    sources = [ "app/theme/$branding_path_component/mac/Assets.car" ]
++    sources = [ "//out/AfterglowUI/Assets.car" ]
+     outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
+   }
+ 
 diff --git a/chrome/app/app-Info.plist b/chrome/app/app-Info.plist
-index 6fada0a2b1a1f4b5675fc657a3a7b2337e43c4a1..72f716af24aa29c3a757b79d5dc69e459b566f23 100644
+index 6fada0a2b1a1f4b5675fc657a3a7b2337e43c4a1..5e69c25c6298f542268fab0e10f2778f8f35d78d 100644
 --- a/chrome/app/app-Info.plist
 +++ b/chrome/app/app-Info.plist
 @@ -2,6 +2,8 @@
@@ -24,15 +30,6 @@ index 6fada0a2b1a1f4b5675fc657a3a7b2337e43c4a1..72f716af24aa29c3a757b79d5dc69e45
  	<key>CFBundleDevelopmentRegion</key>
  	<string>en</string>
  	<key>CFBundleDisplayName</key>
-@@ -149,8 +151,6 @@
- 	<string>${EXECUTABLE_NAME}</string>
- 	<key>CFBundleIconFile</key>
- 	<string>app.icns</string>
--	<key>CFBundleIconName</key>
--	<string>AppIcon</string>
- 	<key>CFBundleIdentifier</key>
- 	<string>${CHROMIUM_BUNDLE_ID}</string>
- 	<key>CFBundleInfoDictionaryVersion</key>
 diff --git a/chrome/app/password_manager_ui_strings.grdp b/chrome/app/password_manager_ui_strings.grdp
 index e49648c05c5488197b74cad16ad0791704bb9997..6ad2a2f22858df86dae21cb60433634944c46f19 100644
 --- a/chrome/app/password_manager_ui_strings.grdp

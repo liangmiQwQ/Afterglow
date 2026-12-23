@@ -172,6 +172,30 @@ def stage_ui():
     install_input("resources.json", json.dumps(resources, indent=2).encode() + b"\n")
 
 
+def stage_icon():
+    icon = UI / "AppIcon.icon"
+    assets = SRC / "chrome/app/theme/chromium/mac/Assets.xcassets"
+    compiler = SRC / "tools/mac/icons/compile_car.py"
+    output = UI_OUT / "Assets.car"
+    # actool generates new rendition IDs even for identical inputs.
+    if output.exists():
+        built = output.stat().st_mtime_ns
+        inputs = [compiler, Path(__file__), icon, assets, *icon.rglob("*"), *assets.rglob("*")]
+        if all(path.stat().st_mtime_ns <= built for path in inputs):
+            return
+
+    with TemporaryDirectory() as folder:
+        # Retain the document badges, but exclude Chromium's app icon bitmaps.
+        work = Path(folder)
+        catalog = shutil.copytree(
+            assets, work / assets.name, ignore=shutil.ignore_patterns("AppIcon.appiconset")
+        )
+        shutil.copytree(icon, work / icon.name)
+        run(sys.executable, compiler, catalog)
+        # Keep the original app.icns instead of actool's reduced-size export.
+        install_input("Assets.car", (work / "Assets.car").read_bytes())
+
+
 def install_input(name, data):
     output = UI_OUT / name
     if not output.exists() or output.read_bytes() != data:
@@ -213,6 +237,8 @@ def build(version, mode="build"):
             "Install and open Xcode, then point DEVELOPER_DIR to Xcode.app/Contents/Developer."
         )
     stage_ui()
+    if not interface:
+        stage_icon()
     out = SRC / "out/Interface" if interface else OUT
     out.mkdir(parents=True, exist_ok=True)
     local_args = out / "args.gn"
@@ -256,7 +282,11 @@ def build(version, mode="build"):
             )
     else:
         run(*ninja, "chrome")
-        print(out / "Afterglow.app")
+        app = out / "Afterglow.app"
+        # macOS caches icons by the bundle's modification date.
+        if (UI_OUT / "Assets.car").stat().st_mtime_ns > app.stat().st_mtime_ns:
+            app.touch()
+        print(app)
 
 
 def save(version):
