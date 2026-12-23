@@ -1,0 +1,40 @@
+diff --git a/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc b/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
+index 90d4d557f41f842f274caeaa312b3d3fd7e83025..e1bd9c64e86e942ddf6b9ff40265b3402d5ddec5 100644
+--- a/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
++++ b/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
+@@ -179,9 +179,20 @@ void LineBreakCandidateContext::EnsureFirstSentinel(
+ 
+ void LineBreakCandidateContext::EnsureLastSentinel(
+     const LineInfo& last_line_info) {
+-#if EXPENSIVE_DCHECKS_ARE_ON()
+   const InlineItemResult* last_item_result =
+       LastNonOutOfFlowPositionedItemResult(last_line_info);
++  if (last_item_result &&
++      last_item_result != &last_line_info.Results().back()) {
++    // AppendLine advances past an atomic inline or closing tag, but skips
++    // positioned items. Consume those items on the last line without moving
++    // the measured end of the content.
++    const InlineItemTextIndex after_item{last_item_result->item_index + 1,
++                                         last_item_result->EndOffset()};
++    if (candidates_.back().offset == after_item) {
++      candidates_.back().offset = last_line_info.End();
++    }
++  }
++#if EXPENSIVE_DCHECKS_ARE_ON()
+   if (last_item_result) {
+     DCHECK(last_item_result->can_break_after);
+     DCHECK(candidates_.back().offset == last_item_result->End() ||
+diff --git a/third_party/blink/renderer/platform/graphics/color.cc b/third_party/blink/renderer/platform/graphics/color.cc
+index 925833ad166e6b8f699baced43a76e76c439bc7a..2b28d7baad34d31aa1e27f7a243d6b507a51f5eb 100644
+--- a/third_party/blink/renderer/platform/graphics/color.cc
++++ b/third_party/blink/renderer/platform/graphics/color.cc
+@@ -796,8 +796,8 @@ void Color::ConvertToColorSpace(ColorSpace destination_color_space,
+         auto [x, y, z] = ExportAsXYZD50Floats();
+         auto [l, a, b] = gfx::XYZD50ToOklab(x, y, z);
+         std::tie(param0_, param1_, param2_) = gfx::LabToLch(l, a, b);
+-        param2_ = AngleToUnitCircleDegrees(param2_);
+       }
++      param2_ = AngleToUnitCircleDegrees(param2_);
+ 
+       // Hue component is powerless for archromatic colors.
+       if (param1_ <= kAchromaticChromaThreshold) {

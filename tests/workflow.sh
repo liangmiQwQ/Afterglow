@@ -188,6 +188,8 @@ cat > "$tmp/features" <<'FEATURES'
 065-bubbles chrome/browser/ui/webid/identity_dialog_controller.cc
 070-focus content/browser/renderer_host/render_frame_host_impl.cc
 070-focus content/browser/web_contents/web_contents_impl.cc
+075-rendering third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
+075-rendering third_party/blink/renderer/platform/graphics/color.cc
 FEATURES
 while read -r feature file; do
     mkdir -p "$src/${file%/*}"

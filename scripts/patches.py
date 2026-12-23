@@ -174,6 +174,10 @@ SERIES = {
         b"content/browser/web_contents/web_contents_impl.cc",
         b"content/public/browser/surface_embed_connector.h",
     ),
+    "075-rendering": (
+        b"third_party/blink/renderer/core/layout/inline/line_break_candidate.cc",
+        b"third_party/blink/renderer/platform/graphics/color.cc",
+    ),
     "080-developer": (
         b"chrome/browser/devtools/",
         b"chrome/browser/ui/browser_window/internal/browser_window_features.cc",
