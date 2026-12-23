@@ -693,26 +693,59 @@ export function moveFolder(state: Workspace, source: Folder, owner: string, pare
   }
 }
 
-export function destinations(state: Workspace, spaceId = state.current): Entry[] {
-  const result = state.tabs.filter(t => t.section === 'favorite')
-  const local = state.tabs.filter(t => t.space === spaceId)
-  function collect(id: string) {
-    result.push(...local.filter(t => t.section === 'pinned' && t.folder === id))
-    for (const folder of state.folders) {
-      if (folder.space === spaceId && folder.parent === id) {
-        collect(folder.id)
+// The workspace mutates in place. The list and native menu share one index per draw.
+export function workspaceOutline(state: Workspace, spaceId = state.current) {
+  const favorites: Entry[] = []
+  const today: Entry[] = []
+  const pinned: Entry[] = []
+  const grouped: Entry[] = []
+  for (const tab of state.tabs) {
+    if (tab.split) {
+      grouped.push(tab)
+    }
+    if (tab.section === 'favorite') {
+      favorites.push(tab)
+    } else if (tab.space === spaceId) {
+      if (tab.section === 'today') {
+        today.push(tab)
+      } else {
+        pinned.push(tab)
       }
     }
   }
+  const splits = Map.groupBy(grouped, tab => tab.split)
+  const pins = Map.groupBy(pinned, tab => tab.folder)
+  const children = Map.groupBy(
+    state.folders.filter(f => f.space === spaceId),
+    f => f.parent
+  )
+  const tabs = [...favorites]
+  function collect(id: string) {
+    tabs.push(...(pins.get(id) ?? []))
+    for (const folder of children.get(id) ?? []) {
+      collect(folder.id)
+    }
+  }
   collect('')
-  result.push(...local.filter(t => t.section === 'today'))
-  return result
+  tabs.push(...today)
+  return { tabs, favorites, today, pins, children, splits }
+}
+
+export type WorkspaceOutline = ReturnType<typeof workspaceOutline>
+
+export function destinations(state: Workspace, spaceId = state.current): Entry[] {
+  return workspaceOutline(state, spaceId).tabs
 }
 
 // A sidebar row routes to its most recently focused pane. Closing still targets individual pages.
-export function navigationRows(state: Workspace, recent: Entry[], collapsed = false) {
+export function navigationRows(
+  state: Workspace,
+  recent: Entry[],
+  collapsed = false,
+  tabs = destinations(state)
+) {
   const rows = new Map<string, Entry>()
-  for (const tab of destinations(state)) {
+  for (const tab of tabs) {
     if (collapsed && tab.section === 'pinned') {
       continue
     }
@@ -721,7 +754,8 @@ export function navigationRows(state: Workspace, recent: Entry[], collapsed = fa
       rows.set(id, tab)
     }
   }
-  for (const tab of recent.toReversed()) {
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const tab = recent[i]!
     if (tab.split && rows.has(tab.split)) {
       rows.set(tab.split, tab)
     }

@@ -182,3 +182,18 @@ index 74a33e586d3bda7af1c3f8a149b79452dfc336df..6e2f03f64dc2ddbdb890dc44b2a94bc4
    goBack() {
      this.guestHandler.goBack();
    }
+diff --git a/third_party/lit/v3_0/lit.ts b/third_party/lit/v3_0/lit.ts
+index 95ae048ad2b232c9799fd30106bc75419eadd6a2..fb95348c5dc2e0f794451d33299d3d96746149f1 100644
+--- a/third_party/lit/v3_0/lit.ts
++++ b/third_party/lit/v3_0/lit.ts
+@@ -2,8 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-export {css, CSSResultGroup, html, LitElement, nothing, render, PropertyValues, TemplateResult} from 'lit/index.js';
+-export {directive, PartInfo, PartType} from 'lit-html/directive.js';
++export {css, CSSResultGroup, html, LitElement, noChange, nothing, render, PropertyValues, TemplateResult} from 'lit/index.js';
++export {Directive, directive, PartInfo, PartType} from 'lit-html/directive.js';
+ export {AsyncDirective} from 'lit-html/async-directive.js';
+ export {CrLitElement} from './cr_lit_element.js';
+ export {dedupingMixin} from './deduping_mixin.js';

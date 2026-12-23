@@ -38,7 +38,10 @@ SERIES = {
         b"chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc",
         b"chrome/browser/ui/lens/lens_search_controller.cc",
     ),
-    "030-interface": (b"chrome/browser/resources/webui_browser/",),
+    "030-interface": (
+        b"chrome/browser/resources/webui_browser/",
+        b"third_party/lit/v3_0/lit.ts",
+    ),
     "040-macos": (
         b"chrome/browser/app_controller_mac.h",
         b"chrome/browser/app_controller_mac.mm",

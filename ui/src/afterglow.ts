@@ -26,7 +26,7 @@ import { keys, shortcutConflict } from './shortcuts.js'
 import { setCommandHeld, Sidebar } from './sidebar.js'
 import { reducedMotion } from './sidebar_motion.js'
 import { Stage } from './stage.js'
-import type { Entry } from './workspace.js'
+import type { Entry, WorkspaceOutline } from './workspace.js'
 import {
   cleaned,
   cycleIndex,
@@ -35,9 +35,10 @@ import {
   members,
   resetPin,
   routeFor,
-  separate
+  separate,
+  workspaceOutline
 } from './workspace.js'
-import { menuState } from './workspace_menus.js'
+import { menuState, menuUpdates } from './workspace_menus.js'
 
 const root = document.documentElement
 const chromeArea = document.querySelector<HTMLElement>('#chrome')!
@@ -67,7 +68,7 @@ let showingSidePanel = false
 let lastMaterial = ''
 let materialFrame = 0
 let lastBindings = ''
-let lastMenu = ''
+const menuUpdate = menuUpdates()
 let phase: 'opening' | 'restoring' | 'ready' = 'opening'
 let little = false
 let switchIndex = -1
@@ -893,8 +894,8 @@ for (let i = 1; i <= 9; ++i) {
 
 const alternateCommands = new Map<string, string>()
 
-function bindWindow() {
-  const snapshot = menuState(session, little)
+function bindWindow(outline: WorkspaceOutline) {
+  const snapshot = menuState(session, little, outline)
   snapshot.canUndoArchive &&=
     !command.mode &&
     !session.peek &&
@@ -902,10 +903,9 @@ function bindWindow() {
     !sidebar.previewOpen &&
     !panels.open &&
     switchIndex < 0
-  const serialized = JSON.stringify(snapshot)
-  if (serialized !== lastMenu) {
-    lastMenu = serialized
-    handler.setWorkspaceMenuState(snapshot)
+  const update = menuUpdate(snapshot)
+  if (update) {
+    handler.setWorkspaceMenuState(update)
   }
   const bindings = [...shortcuts.keys()]
     .filter(key => key !== 'cmd+e' || extensions.pinnedActions.length > 0)
@@ -1110,10 +1110,11 @@ function draw() {
   const slots = stage.sync()
   render(stage.render(slots, confirmingPeek), pageChrome)
   sidebar.beforeRender(insertionUntil)
+  const outline = workspaceOutline(state)
   render(
     html`
     ${state.topDrag && !little && !stage.fullscreen ? html`<div class="window-grip"></div>` : nothing}
-    ${sidebar.render(stage.adding)}
+    ${sidebar.render(outline, stage.adding)}
     ${little ? stage.littleBar() : nothing}
     ${
       !little && ((!state.docked && !sidebar.overlay) || panels.library || stage.fullscreen)
@@ -1168,7 +1169,7 @@ function draw() {
   permissions.sync()
   extensions.sync(previousFocus)
   sidebar.sync()
-  bindWindow()
+  bindWindow(outline)
   if (phase === 'ready') {
     root.classList.add('ready')
   }

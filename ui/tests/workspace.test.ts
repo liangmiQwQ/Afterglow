@@ -14,6 +14,7 @@ import {
   label,
   members,
   moveFolder,
+  navigationRows,
   place,
   removeSpace,
   resetPin,
@@ -23,8 +24,41 @@ import {
   sidebarWidth,
   space,
   updatePage,
+  workspaceOutline,
   workspaceSnapshot
 } from '../src/workspace'
+
+it('Nested pins, global favorites and split commands keep their order after moving a folder', () => {
+  const state = fresh()
+  const work = space('Work')
+  state.spaces.push(work)
+  const parent = {
+    space: state.current,
+    name: 'Parent',
+    id: 'p',
+    parent: '',
+    expanded: false,
+    icon: ''
+  }
+  const child = { ...parent, id: 'c', name: 'Child', parent: 'p' }
+  state.folders.push(child, parent)
+  const favorite = entry('https://fav.test', work.id)
+  const pin = entry('https://pin.test', state.current)
+  const left = entry('https://left.test', state.current)
+  const right = entry('https://right.test', state.current)
+  const hidden = entry('https://elsewhere.test', work.id)
+  state.tabs.push(hidden, left, right)
+  place(state, favorite, 'favorite', work.id)
+  place(state, pin, 'pinned', state.current, child.id)
+  combine(state, [left, right])
+  const first = workspaceOutline(state)
+  assert.deepEqual(first.tabs, [favorite, pin, left, right])
+  assert.deepEqual(first.splits.get(left.split), [left, right])
+  assert.deepEqual(navigationRows(state, [right], false, first.tabs), [favorite, pin, right])
+  moveFolder(state, parent, work.id, '')
+  assert.deepEqual(destinations(state), [favorite, left, right])
+  assert.deepEqual(destinations(state, work.id), [favorite, pin, hidden])
+})
 
 it('A Little window follows its owner’s appearance and Space without replacing edited pages', () => {
   const little = fresh()

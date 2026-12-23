@@ -17,8 +17,10 @@ const spaceMotion = {
 const splitDelay = 32
 const rowSelector = '.heading, .rows [data-drop]:not(.rule), .rule'
 
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)')
+
 export function reducedMotion() {
-  return matchMedia('(prefers-reduced-motion: reduce)').matches
+  return motionPreference.matches
 }
 
 function key(row: HTMLElement) {
@@ -26,11 +28,14 @@ function key(row: HTMLElement) {
 }
 
 function layout(state: Workspace) {
-  return [
-    state.invitation,
-    ...state.folders.map(folder => [folder.id, folder.parent, folder.expanded]),
-    ...state.tabs.map(tab => [tab.id, tab.space, tab.folder, tab.section, tab.split])
-  ].join('|')
+  const values: (string | boolean | number)[] = [state.invitation, state.folders.length]
+  for (const folder of state.folders) {
+    values.push(folder.id, folder.space, folder.parent, folder.expanded)
+  }
+  for (const tab of state.tabs) {
+    values.push(tab.id, tab.space, tab.folder, tab.section, tab.split)
+  }
+  return values
 }
 
 function depart(
@@ -55,7 +60,7 @@ function clearPreviews(panel: HTMLElement) {
 }
 
 export function sidebarMotion() {
-  let signature = ''
+  let signature: ReturnType<typeof layout> | undefined
   let positions: Map<string, DOMRect> | undefined
   let entering: Animation | undefined
   let pendingReturn: (() => void) | undefined
@@ -186,22 +191,34 @@ export function sidebarMotion() {
 
     const scroll = list.querySelector('.rows')!
     if (!direction) {
-      if (previous && previous !== signature) {
+      if (
+        previous &&
+        (signature.length !== previous.length ||
+          signature.some((value, i) => previous[i] !== value))
+      ) {
         insertionDelay = Math.max(0, insertionUntil - performance.now())
         scrolling = scroll.scrollTop
         const live = new Map(state.tabs.map(tab => [tab.id, tab]))
+        const folders = new Set(state.folders.map(folder => folder.id))
         const panel = list.parentElement!
         const bounds = panel.getBoundingClientRect()
         joining = undefined
         removing = false
-        for (const row of scroll.querySelectorAll<HTMLElement>('.row[data-drop]:not(.new)')) {
-          const tab = live.get(key(row))
+        positions = new Map()
+        const ghosts: { ghost: HTMLElement; regroup: boolean }[] = []
+        for (const row of list.querySelectorAll<HTMLElement>(rowSelector)) {
+          const id = key(row)
+          const rect = row.getBoundingClientRect()
+          positions.set(id, rect)
+          if (!row.matches('.row:not(.new)') || folders.has(id)) {
+            continue
+          }
+          const tab = live.get(id)
           const regroup = tab?.split && row.dataset.current === 'true' && !row.closest('.group')
           if (tab && !regroup) {
             continue
           }
           removing ||= !tab
-          const rect = row.getBoundingClientRect()
           if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
             continue
           }
@@ -220,7 +237,10 @@ export function sidebarMotion() {
             ghost.style.backgroundColor = 'var(--selected)'
             ghost.style.color = getComputedStyle(row).color
           }
-          panel.append(ghost)
+          ghosts.push({ ghost, regroup: Boolean(regroup) })
+        }
+        panel.append(...ghosts.map(item => item.ghost))
+        for (const { ghost, regroup } of ghosts) {
           const fade = regroup
             ? ghost.animate([{ opacity: 1 }, { opacity: 1 }], splitDelay)
             : ghost.animate([{ opacity: 1 }, { opacity: 0, scale: '0.97' }], 78)
@@ -228,12 +248,6 @@ export function sidebarMotion() {
           fade.addEventListener('finish', remove)
           fade.addEventListener('cancel', remove)
         }
-        positions = new Map(
-          Array.from(list.querySelectorAll<HTMLElement>(rowSelector), row => [
-            key(row),
-            row.getBoundingClientRect()
-          ])
-        )
       }
       return
     }
@@ -292,12 +306,29 @@ export function sidebarMotion() {
       delay: insertionDelay,
       fill: 'backwards' as const
     }
-    const scrolled = list.querySelector('.rows')!.scrollTop - scrolling
-    for (const row of list.querySelectorAll<HTMLElement>(rowSelector)) {
-      const previous = positions.get(key(row))
-      if (key(row) === joining) {
+    const rows = list.querySelector('.rows')!
+    const scrolled = rows.scrollTop - scrolling
+    const viewport = rows.getBoundingClientRect()
+    // Snapshot every destination first. Interleaving reads and animations forces layout per row.
+    const measured = Array.from(list.querySelectorAll<HTMLElement>(rowSelector), row => ({
+      row,
+      current: row.getBoundingClientRect()
+    }))
+    for (const { row, current } of measured) {
+      const id = key(row)
+      const previous = positions.get(id)
+      if (id === joining) {
         // Keep the group interactive while the old row is still drawn.
         row.closest('.group')?.animate([{ opacity: 0 }, { opacity: 0 }], splitDelay)
+        continue
+      }
+      // Leave a one-row margin and keep moves crossing the viewport in either direction.
+      const oldBottom = previous ? previous.bottom - scrolled : current.bottom
+      const oldTop = previous ? previous.top - scrolled : current.top
+      if (
+        Math.max(oldBottom, current.bottom) < viewport.top - current.height ||
+        Math.min(oldTop, current.top) > viewport.bottom + current.height
+      ) {
         continue
       }
       if (!previous) {
@@ -327,7 +358,6 @@ export function sidebarMotion() {
         )
         continue
       }
-      const current = row.getBoundingClientRect()
       const x = previous.left - current.left
       const y = previous.top - current.top - scrolled
       if (x || y) {

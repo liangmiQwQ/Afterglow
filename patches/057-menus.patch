@@ -528,10 +528,10 @@ index 0000000000000000000000000000000000000000..c4bd88db17daa88822a69cbaeea5e264
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..bfe519eee1a4bba3564b81a36940c6019deb9b59
+index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4b6e9a170
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
-@@ -0,0 +1,658 @@
+@@ -0,0 +1,669 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1185,10 +1185,21 @@ index 0000000000000000000000000000000000000000..bfe519eee1a4bba3564b81a36940c601
 +  if (!window) {
 +    return;
 +  }
-+  AfterglowWindowCommands* target = [[AfterglowWindowCommands alloc] init];
-+  target->controller = controller_;
++  AfterglowWindowCommands* target = [menus->_windows objectForKey:window];
++  if (!target || target->controller.get() != controller_.get()) {
++    target = [[AfterglowWindowCommands alloc] init];
++    target->controller = controller_;
++    [menus->_windows setObject:target forKey:window];
++  }
++  // The first message from a document carries the complete list. Never
++  // reuse another window's entries, even during a tab transfer.
++  if (state->reuse_tabs_selection && target->state) {
++    state->tabs = std::move(target->state->tabs);
++    for (auto& row : state->tabs) {
++      row->current = row->id == *state->reuse_tabs_selection;
++    }
++  }
 +  target->state = std::move(state);
-+  [menus->_windows setObject:target forKey:window];
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
