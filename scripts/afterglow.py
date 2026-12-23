@@ -180,27 +180,20 @@ def install_input(name, data):
         temp.replace(output)
 
 
-# Select Afterglow scenarios without running unrelated Chromium shell tests.
-BROWSER_CASES = """
-    StartupAndShutdown NewTabGetsFocus NavigatePage SetContentsSize*
-    CommandBar* LinkHintLifetime AddressExitOverEmbeddedPage
-    Middle* PrivateShiftPeek ConsecutiveCloseAndRestore DragBackgroundRowAfterActivation
-    Sidebar* SplitNavigationAndFind UndoArchivedPage CaptureFullPage
-    BlankWindowMoveToMain SharedTodayHandOff ModifiedLink* LibraryEditors
-    ShareFolderLinks ReceiveProfileSpace RepeatedCopyFeedback
-    PinnedNewTabPeek PeekViewport NewTabPeekExclusions ApplePasskey*
-    CloseOntoUnreadTab NativeCloseWaitsForBeforeUnload Workspace*
-    CreateSpaceFromForm NewSpaceCanvas PrivateSearchSuggestions
-    IndependentWindowWorkspaces MoveEmbeddedTabBetweenWindows
-    ActiveTabHasNonZeroSizeOnWindowCreation ColorProviderKeyIncognito
-    DiscardEmbeddedBackgroundTab AccessibleInputRestoresPageFocus
-""".split()
-
+# Run the full Afterglow shell suites, including new crash regressions.
 NATIVE_TESTS = {
-    "afterglow_unit_tests": "BubbleAnchorUtil*:TabsStripServiceMojoTraitsTest.*:WorkspaceDatabaseTest.*",
+    "afterglow_unit_tests": ":".join([
+        "BubbleAnchorUtil*",
+        "TabsStripServiceMojoTraitsTest.*",
+        "WorkspaceDatabaseTest.*",
+        "KeychainKeyProvider*.*",
+        "CodeSignCloneManagerTest.*",
+    ]),
+    "afterglow_worker_tests": "WorkerWatcherTest.*",
     "afterglow_browser_tests": ":".join([
-        *(f"WebUIBrowserTest.{name}" for name in BROWSER_CASES),
-        "WebUIBrowserSurfaceEmbedPixelTest.NewActiveTab*",
+        "WebUIBrowserTest.*",
+        "WebUIBrowserSurfaceEmbedPixelTest.*",
+        "WebUIBrowserEnterpriseIsolatedTest.*",
         "WorkspaceMigrationBrowserTest.*",
         "AfterglowMenusTest.*",
     ]),
@@ -241,6 +234,8 @@ def build(version, mode="build"):
     elif mode == "native":
         targets = [f"chrome/browser/ui/webui_browser:{name}" for name in NATIVE_TESTS]
         run(*ninja, *targets)
+        # Browser tests have a separate launcher and skip production shutdown.
+        run(sys.executable, ROOT / "tests/macos_shutdown.py", out / "Afterglow.app")
         for name, tests in NATIVE_TESTS.items():
             # The HTTPS fixture maps test hostnames to loopback. A system
             # proxy would resolve those names outside the local test server.

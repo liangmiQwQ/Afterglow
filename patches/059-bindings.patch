@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
-index f8228e14d2d63f5c748d5322e5c9b1694789cd26..f31c2a189c7f41b4f61dd5234428f6f1d3641fca 100644
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..3c626bae3d9d6badff6210ac0f6786fe9329bd73 100644
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
 @@ -3,11 +3,12 @@
@@ -185,7 +185,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..f31c2a189c7f41b4f61dd5234428f6f1
      "//chrome/browser/ui/webui:webui_util",
      "//chrome/browser/ui/webui/searchbox",
      "//chrome/common:chrome_features",
-@@ -211,13 +280,72 @@ source_set("browser_tests") {
+@@ -211,13 +280,102 @@ source_set("browser_tests") {
      "//components/viz/common",
      "//content/public/browser",
      "//content/test:test_support",
@@ -205,16 +205,30 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..f31c2a189c7f41b4f61dd5234428f6f1
 +    ]
 +    deps += [
 +      "//chrome/browser:app_controller_mac",
++      "//chrome/browser/image_editor",
 +      "//chrome/browser/profiles",
++      "//chrome/browser/ui/qrcode_generator",
++      "//chrome/browser/ui/sharing_hub",
++      "//chrome/browser/ui/views:bubble_anchor_util_views",
++      "//chrome/browser/ui/views/file_system_access",
++      "//chrome/browser/ui/views/passwords",
++      "//chrome/browser/ui/views/qrcode_generator",
++      "//chrome/browser/ui/views/send_tab_to_self",
++      "//chrome/browser/ui/views/sharing",
++      "//chrome/browser/ui/views/sharing_hub",
++      "//chrome/browser/ui/webid",
++      "//components/autofill/content/browser",
++      "//components/autofill/core/browser",
 +      "//components/javascript_dialogs",
 +      "//components/prefs",
 +      "//components/remote_cocoa/app_shim",
 +      "//device/fido",
 +      "//device/fido:icloud_keychain_test_support",
 +      "//ui/base/clipboard:clipboard_test_support",
-+      "//ui/gfx/codec",
++      "//ui/base/interaction:test_support",
 +      "//ui/display",
 +      "//ui/events:test_support",
++      "//ui/gfx/codec",
 +    ]
 +  }
 +}
@@ -249,11 +263,27 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..f31c2a189c7f41b4f61dd5234428f6f1
 +      "//sql:test_support",
 +      "//testing/gtest",
 +      "//chrome:packed_resources",
++      "//chrome/browser/mac:unit_tests",
 +      "//chrome/browser/ui/views:unit_tests",
 +      "//chrome/test:test_support_unit",
 +      "//components/browser_apis/tab_strip/types:unit_tests",
++      "//components/os_crypt/async/browser:unit_tests",
 +    ]
 +    data_deps = [ "//chrome:chrome_framework" ]
++  }
++
++  # WorkerWatcher uses a Content test context, not a Chrome Profile.
++  test("afterglow_worker_tests") {
++    sources = [ "//components/performance_manager/worker_watcher_unittest.cc" ]
++    deps = [
++      "//base/test:test_support",
++      "//components/performance_manager",
++      "//components/performance_manager/test_support",
++      "//components/test:run_all_unittests",
++      "//content/test:test_support",
++      "//testing/gmock",
++      "//testing/gtest",
++    ]
 +  }
  }
  

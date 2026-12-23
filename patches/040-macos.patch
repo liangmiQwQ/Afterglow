@@ -390,6 +390,428 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa83
  void CreateGuestProfileIfNeeded() {
    g_browser_process->profile_manager()->CreateProfileAsync(
        ProfileManager::GetGuestProfilePath(),
+diff --git a/chrome/browser/chrome_browser_main_mac.h b/chrome/browser/chrome_browser_main_mac.h
+index 35bec6d86b33bf4be8df95f962a5398784db44fe..1bc7a9ce9bdbbf2f15dcfa8dc6a5cc578cc36c5b 100644
+--- a/chrome/browser/chrome_browser_main_mac.h
++++ b/chrome/browser/chrome_browser_main_mac.h
+@@ -7,6 +7,7 @@
+ 
+ #include <memory>
+ 
++#include "base/callback_list.h"
+ #include "chrome/browser/chrome_browser_main_posix.h"
+ #include "chrome/browser/mac/code_sign_clone_manager.h"
+ 
+@@ -49,6 +50,7 @@ class ChromeBrowserMainPartsMac : public ChromeBrowserMainPartsPosix {
+   // covered by the code signature reachable on the filesystem for dynamic and
+   // static verification.
+   code_sign_clone_manager::CodeSignCloneManager code_sign_clone_manager_;
++  base::CallbackListSubscription session_end_subscription_;
+ };
+ 
+ #endif  // CHROME_BROWSER_CHROME_BROWSER_MAIN_MAC_H_
+diff --git a/chrome/browser/chrome_browser_main_mac.mm b/chrome/browser/chrome_browser_main_mac.mm
+index 091cd3a0f3af2d856b9f94262378f689326f6c04..6ed431ae1cce498fec7e916858ed8a7f113a58b4 100644
+--- a/chrome/browser/chrome_browser_main_mac.mm
++++ b/chrome/browser/chrome_browser_main_mac.mm
+@@ -28,6 +28,8 @@
+ #include "chrome/browser/buildflags.h"
+ #import "chrome/browser/chrome_browser_application_mac.h"
+ #include "chrome/browser/first_run/first_run.h"
++#include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
+ #include "chrome/browser/mac/install_from_dmg.h"
+ #include "chrome/browser/mac/metrics.h"
+ #include "chrome/browser/ui/cocoa/main_menu_builder.h"
+@@ -75,7 +77,21 @@
+ ChromeBrowserMainPartsMac::ChromeBrowserMainPartsMac(bool is_integration_test,
+                                                      StartupData* startup_data)
+     : ChromeBrowserMainPartsPosix(is_integration_test, startup_data),
+-      code_sign_clone_manager_(GetBundlePath(), GetMainExecutableName()) {}
++      code_sign_clone_manager_(GetBundlePath(), GetMainExecutableName()) {
++  // SessionEnding saves the session and terminates without running destructors.
++  // Hand off our clone while the helper can still be launched. A normal close
++  // can be cancelled, so keep its cleanup in the manager's destructor.
++  session_end_subscription_ =
++      chrome::AddClosingAllBrowsersCallback(base::BindRepeating(
++          [](code_sign_clone_manager::CodeSignCloneManager* manager,
++             bool closing) {
++            if (closing && browser_shutdown::GetShutdownType() ==
++                               browser_shutdown::ShutdownType::kEndSession) {
++              manager->ScheduleCleanup();
++            }
++          },
++          base::Unretained(&code_sign_clone_manager_)));
++}
+ 
+ ChromeBrowserMainPartsMac::~ChromeBrowserMainPartsMac() = default;
+ 
+diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/browser/lifetime/application_lifetime_desktop.cc
+index ab271623858b911655296dbe21d530a2f515f25b..bdaf87a632ed63b883abfe9b20a032562def3255 100644
+--- a/chrome/browser/lifetime/application_lifetime_desktop.cc
++++ b/chrome/browser/lifetime/application_lifetime_desktop.cc
+@@ -68,7 +68,11 @@
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "base/logging.h"
+ #include "chrome/browser/shutdown_watchdog_mac.h"
++#include "content/public/browser/browser_child_process_host_iterator.h"
++#include "content/public/common/process_type.h"
++#include "content/public/common/result_codes.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+@@ -476,6 +480,21 @@ void SessionEnding() {
+   // after this point.
+   browser_shutdown::RecordShutdownMetrics();
+ 
++#if BUILDFLAG(IS_MAC)
++  // SessionEnding skips normal child host destruction. A GPU helper still
++  // loading its libraries cannot observe the browser's IPC disconnect yet.
++  // After the final writes, request the same non-blocking termination as
++  // the macOS child launcher, using only this browser's owned GPU process.
++  for (content::BrowserChildProcessHostIterator it(content::PROCESS_TYPE_GPU);
++       !it.Done(); ++it) {
++    const auto& gpu = it.GetProcess();
++    if (gpu.IsValid() && !gpu.is_current() &&
++        !gpu.Terminate(content::RESULT_CODE_NORMAL_EXIT, /*wait=*/false)) {
++      LOG(ERROR) << "Failed to stop GPU process on session end: " << gpu.Pid();
++    }
++  }
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+   base::win::SetShouldCrashOnProcessDetach(false);
+ #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/mac/code_sign_clone_manager.h b/chrome/browser/mac/code_sign_clone_manager.h
+index 0d9089111eccf50634386f65d4bc1ab5c31f52d1..b87f498366e43087c74214ca51fe5baac90b7269 100644
+--- a/chrome/browser/mac/code_sign_clone_manager.h
++++ b/chrome/browser/mac/code_sign_clone_manager.h
+@@ -8,6 +8,7 @@
+ #include "base/feature_list.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/synchronization/lock.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "content/public/common/main_function_params.h"
+ 
+@@ -110,21 +111,31 @@ class CodeSignCloneManager {
+   CodeSignCloneManager& operator=(const CodeSignCloneManager&) = delete;
+   ~CodeSignCloneManager();
+ 
++  // Hand off this instance's clone to the helper, which waits for the parent
++  // to exit before deleting it. Safe to call again during destruction.
++  void ScheduleCleanup();
++
+   static void SetTemporaryDirectoryPathForTesting(const base::FilePath& path);
+   static void ClearTemporaryDirectoryPathForTesting();
+   static void SetDirhelperPathForTesting(const base::FilePath& path);
+   static void ClearDirhelperPathForTesting();
+   static base::FilePath GetCloneTemporaryDirectoryForTesting();
+-  bool get_needs_cleanup_for_testing() { return needs_cleanup_; }
++  bool get_needs_cleanup_for_testing() {
++    base::AutoLock lock(cleanup_lock_);
++    return !unique_temp_dir_suffix_.empty();
++  }
+ 
+  private:
+   void Clone(const base::FilePath& src_path,
+              const base::FilePath& main_executable_name,
+              CloneCallback callback);
+ 
+-  std::string unique_temp_dir_suffix_;
+   scoped_refptr<base::SequencedTaskRunner> task_runner_;
+-  bool needs_cleanup_ = false;
++
++  // Session end may race clone creation before ThreadPool shutdown.
++  base::Lock cleanup_lock_;
++  std::string unique_temp_dir_suffix_ GUARDED_BY(cleanup_lock_);
++  bool cleanup_requested_ GUARDED_BY(cleanup_lock_) = false;
+ };
+ 
+ namespace internal {
+diff --git a/chrome/browser/mac/code_sign_clone_manager.mm b/chrome/browser/mac/code_sign_clone_manager.mm
+index 5d6d0a20253db4fc35ce3be66993c76c75984718..743ad85c704c4ea30df069ac44d564c54fd09f88 100644
+--- a/chrome/browser/mac/code_sign_clone_manager.mm
++++ b/chrome/browser/mac/code_sign_clone_manager.mm
+@@ -358,7 +358,7 @@ void DeleteUniqueTempDirRecursivelyFromHelperProcess(
+   options.fds_to_remap.emplace_back(null_fd.get(), STDERR_FILENO);
+ 
+   if (!base::LaunchProcess(code_sign_clone_cleanup_args, options).IsValid()) {
+-    DLOG(ERROR) << "base::LaunchProcess failed";
++    LOG(ERROR) << "Failed to launch the signing clone cleanup helper";
+     return;
+   }
+ }
+@@ -433,16 +433,8 @@ bool ValidateUniqueTempDirPath(const base::FilePath& unique_temp_dir_path) {
+ // therefore, we disable this feature for Chrome for Testing.
+ // See crbug.com/379125944.
+ #if !BUILDFLAG(CHROME_FOR_TESTING)
+-  // Post a background task to perform the clone. If the task has not yet
+-  // started and Chrome is shutdown, the `SKIP_ON_SHUTDOWN` behavior will drop
+-  // the task. This is okay. If Chrome is shutting down, there is no need for a
+-  // code-sign-clone. If the task does not run, `needs_cleanup_` will be `false`
+-  // which will stop `~CodeSignCloneManager` from unnecessarily launching the
+-  // cleanup helper. If the task does run, it is guaranteed to complete before
+-  // `ThreadPoolInstance::Shutdown` returns, which is run before
+-  // `~CodeSignCloneManager`. It is safe to read `needs_cleanup_` from
+-  // `~CodeSignCloneManager` without any explicit synchronization. Usage of
+-  // `base::Unretained(this)` is also safe here for the same reason.
++  // A pending clone may be skipped. A running clone completes before
++  // ThreadPool shutdown and thus before destruction of this manager.
+   task_runner_->PostTask(
+       FROM_HERE,
+       base::BindOnce(&CodeSignCloneManager::Clone, base::Unretained(this),
+@@ -451,15 +443,19 @@ bool ValidateUniqueTempDirPath(const base::FilePath& unique_temp_dir_path) {
+ }
+ 
+ CodeSignCloneManager::~CodeSignCloneManager() {
+-  if (!needs_cleanup_) {
+-    return;
+-  }
++  ScheduleCleanup();
++}
+ 
+-  // Unlinking M125 takes ~20ms on an M1 Max Mac. When this destructor is
+-  // called, Chrome is in the process of shutting down and new background tasks
+-  // can not be posted. Instead of blocking, perform the unlinking from a child
+-  // helper process.
+-  DeleteUniqueTempDirRecursivelyFromHelperProcess(unique_temp_dir_suffix_);
++void CodeSignCloneManager::ScheduleCleanup() {
++  std::string suffix;
++  {
++    base::AutoLock lock(cleanup_lock_);
++    cleanup_requested_ = true;
++    suffix.swap(unique_temp_dir_suffix_);
++  }
++  if (!suffix.empty()) {
++    DeleteUniqueTempDirRecursivelyFromHelperProcess(suffix);
++  }
+ }
+ 
+ void CodeSignCloneManager::Clone(const base::FilePath& src_path,
+@@ -488,17 +484,28 @@ bool ValidateUniqueTempDirPath(const base::FilePath& unique_temp_dir_path) {
+     return;
+   }
+ 
+-  // .tKdILk
+-  unique_temp_dir_suffix_ = unique_temp_dir_path.FinalExtension();
+-
+-  // Trim the leading "."
+-  unique_temp_dir_suffix_.erase(unique_temp_dir_suffix_.begin());
++  std::string suffix = unique_temp_dir_path.FinalExtension();
++  suffix.erase(0, 1);  // Trim the leading dot.
++  if (!ValidateUniqueDirSuffix(suffix)) {
++    LOG(ERROR) << "ValidateUniqueDirSuffix() failed";
++    base::DeletePathRecursively(unique_temp_dir_path);
++    std::move(callback).Run(base::FilePath());
++    return;
++  }
+ 
+-  // `unique_temp_dir_suffix_` will be validated later during cleanup from the
+-  // helper process. To avoid leaking clones if validation fails, make sure it
+-  // passes validation here before continuing.
+-  if (!ValidateUniqueDirSuffix(unique_temp_dir_suffix_)) {
+-    DLOG(ERROR) << "ValidateUniqueDirSuffix() failed";
++  // Publish only the validated suffix before copying. The helper waits for
++  // process exit, so it can also clean up a clone interrupted mid-copy.
++  bool shutting_down;
++  {
++    base::AutoLock lock(cleanup_lock_);
++    shutting_down = cleanup_requested_;
++    if (!shutting_down) {
++      unique_temp_dir_suffix_ = suffix;
++    }
++  }
++  if (shutting_down) {
++    base::DeletePathRecursively(unique_temp_dir_path);
++    std::move(callback).Run(base::FilePath());
+     return;
+   }
+ 
+@@ -522,18 +529,15 @@ bool ValidateUniqueTempDirPath(const base::FilePath& unique_temp_dir_path) {
+   // code signature validation errors when an update is staged on disk. This is
+   // being tracked via the Mac.AppUpgradeCodeSignatureValidationStatus metric.
+   if (!CloneApp(src_path, clone_app_path, main_executable_name)) {
++    {
++      base::AutoLock lock(cleanup_lock_);
++      unique_temp_dir_suffix_.clear();
++    }
+     base::DeletePathRecursively(unique_temp_dir_path);
+     std::move(callback).Run(base::FilePath());
+     return;
+   }
+ 
+-  // Let `~CodeSignCloneManager` know it needs to clean up. `Clone` is run from
+-  // a posted task which is guaranteed to finish once it has started. It will
+-  // block shutdown until complete. `ThreadPoolInstance::Shutdown` is run before
+-  // `~CodeSignCloneManager`. `Clone` and ` ~CodeSignCloneManager` will never
+-  // overlap, it is safe to set `needs_cleanup_` from this task.
+-  needs_cleanup_ = true;
+-
+   // TODO(https://crbug.com/343784575): Search for inactive clones and clean
+   // them up if the clone count gets too high.
+ 
+@@ -601,7 +605,10 @@ int ChromeCodeSignCloneCleanupMain(
+     }
+   }
+ 
+-  base::DeletePathRecursively(unique_temp_dir_path);
++  if (!base::DeletePathRecursively(unique_temp_dir_path)) {
++    LOG(ERROR) << "Failed to remove the temporary signing clone";
++    return 1;
++  }
+   return 0;
+ }
+ 
+diff --git a/chrome/browser/mac/code_sign_clone_manager_unittest.mm b/chrome/browser/mac/code_sign_clone_manager_unittest.mm
+index 68cdf66ff57846f307dc58f7755e08655a6313e0..9fddf617b394dd0d5ded9a1fb8ae969338b128f8 100644
+--- a/chrome/browser/mac/code_sign_clone_manager_unittest.mm
++++ b/chrome/browser/mac/code_sign_clone_manager_unittest.mm
+@@ -4,14 +4,11 @@
+ 
+ #include "chrome/browser/mac/code_sign_clone_manager.h"
+ 
+-#import <Foundation/Foundation.h>
+-
+ #include <memory>
+ #include <string>
+ #include <utility>
+ #include <vector>
+ 
+-#include "base/apple/foundation_util.h"
+ #include "base/command_line.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+@@ -26,6 +23,8 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "base/test/scoped_path_override.h"
++#include "base/test/test_file_util.h"
++#include "base/test/test_future.h"
+ #include "base/version.h"
+ #include "build/branding_buildflags.h"
+ #include "chrome/common/chrome_switches.h"
+@@ -48,13 +47,8 @@
+     base::FilePath("Contents/Frameworks/TestApp.framework/Versions/Current"),
+ });
+ 
+-base::FilePath TestAppPath() {
+-  return base::apple::NSStringToFilePath(NSTemporaryDirectory())
+-      .Append("TestApp.app");
+-}
+-
+-base::FilePath CreateTestApp() {
+-  base::FilePath test_app = TestAppPath();
++base::FilePath CreateTestApp(const base::FilePath& parent) {
++  base::FilePath test_app = parent.Append("TestApp.app");
+   EXPECT_TRUE(base::CreateDirectory(test_app));
+ 
+   for (base::FilePath file : test_files) {
+@@ -75,8 +69,9 @@
+   feature_list.InitWithFeatures(
+       {kMacAppCodeSignClone, kMacAppCodeSignCloneRenameAsBundle}, {});
+ 
+-  // Create the test app,
+-  base::FilePath test_app = CreateTestApp();
++  base::ScopedTempDir source;
++  ASSERT_TRUE(source.CreateUniqueTempDir());
++  base::FilePath test_app = CreateTestApp(source.GetPath());
+ 
+   // Prevent `CodeSignCloneManager` from running the cleanup helper process.
+   // Under test `CHILD_PROCESS_EXE` resolves to the test binary which does not
+@@ -129,12 +124,34 @@ CodeSignCloneManager clone_manager(
+   base::DeletePathRecursively(tmp_app_path.DirName());
+ }
+ 
++TEST(CodeSignCloneManagerTest, SessionEndBeforeCloneStarts) {
++  base::test::TaskEnvironment task_environment(
++      base::test::TaskEnvironment::ThreadPoolExecutionMode::QUEUED);
++  base::test::ScopedFeatureList features;
++  features.InitAndEnableFeature(kMacAppCodeSignClone);
++  base::ScopedTempDir source;
++  ASSERT_TRUE(source.CreateUniqueTempDir());
++  const auto test_app = CreateTestApp(source.GetPath());
++  base::ScopedPathOverride no_helper(content::CHILD_PROCESS_EXE);
++  base::test::TestFuture<base::FilePath> result;
++  CodeSignCloneManager manager(test_app, base::FilePath("TestApp"),
++                               result.GetSequenceBoundCallback());
++
++  manager.ScheduleCleanup();
++  task_environment.RunUntilIdle();
++  ASSERT_TRUE(result.IsReady());
++  EXPECT_TRUE(result.Get().empty());
++  EXPECT_FALSE(manager.get_needs_cleanup_for_testing());
++}
++
+ TEST(CodeSignCloneManagerTest, InvalidDirhelperPath) {
+   content::BrowserTaskEnvironment task_environment;
+   base::test::ScopedFeatureList feature_list;
+   feature_list.InitAndEnableFeature(kMacAppCodeSignClone);
+ 
+-  base::FilePath test_app = CreateTestApp();
++  base::ScopedTempDir source;
++  ASSERT_TRUE(source.CreateUniqueTempDir());
++  base::FilePath test_app = CreateTestApp(source.GetPath());
+   base::ScopedPathOverride scoped_path_override(content::CHILD_PROCESS_EXE);
+ 
+   // Set an unsupported `_dirhelper` path.
+@@ -165,7 +182,9 @@ CodeSignCloneManager clone_manager(
+   base::test::ScopedFeatureList feature_list;
+   feature_list.InitAndEnableFeature(kMacAppCodeSignClone);
+ 
+-  base::FilePath test_app = CreateTestApp();
++  base::ScopedTempDir source;
++  ASSERT_TRUE(source.CreateUniqueTempDir());
++  base::FilePath test_app = CreateTestApp(source.GetPath());
+   base::ScopedPathOverride scoped_path_override(content::CHILD_PROCESS_EXE);
+ 
+   base::RunLoop run_loop;
+@@ -253,13 +272,42 @@ CodeSignCloneManager clone_manager(
+          base::StringPrintf("--%s=%s", switches::kUniqueTempDirSuffix,
+                             test.name.c_str()),
+          "--no-wait-for-parent-exit-for-testing"});
+-    internal::ChromeCodeSignCloneCleanupMain(content::MainFunctionParams(&cli));
++    EXPECT_EQ(test.wants_delete ? 0 : 1,
++              internal::ChromeCodeSignCloneCleanupMain(
++                  content::MainFunctionParams(&cli)))
++        << test.name;
+     EXPECT_EQ(base::PathExists(test_dir), !test.wants_delete) << test.name;
+   }
+ 
+   CodeSignCloneManager::ClearTemporaryDirectoryPathForTesting();
+ }
+ 
++TEST(CodeSignCloneManagerTest, CleanupReportsRemovalFailure) {
++  base::ScopedTempDir root;
++  ASSERT_TRUE(root.CreateUniqueTempDir());
++  CodeSignCloneManager::SetTemporaryDirectoryPathForTesting(root.GetPath());
++  base::ScopedClosureRunner reset_path(base::BindOnce(
++      &CodeSignCloneManager::ClearTemporaryDirectoryPathForTesting));
++  const auto parent =
++      CodeSignCloneManager::GetCloneTemporaryDirectoryForTesting();
++  const auto clone = parent.Append("code_sign_clone.tKdILk");
++  ASSERT_TRUE(base::CreateDirectory(clone));
++  base::CommandLine cli(
++      {"/does/not/exist",
++       base::StringPrintf("--%s=tKdILk", switches::kUniqueTempDirSuffix),
++       "--no-wait-for-parent-exit-for-testing"});
++  {
++    base::FilePermissionRestorer restore(parent);
++    ASSERT_TRUE(base::MakeFileUnwritable(parent));
++    EXPECT_EQ(1, internal::ChromeCodeSignCloneCleanupMain(
++                     content::MainFunctionParams(&cli)));
++    EXPECT_TRUE(base::PathExists(clone));
++  }
++  EXPECT_EQ(0, internal::ChromeCodeSignCloneCleanupMain(
++                   content::MainFunctionParams(&cli)));
++  EXPECT_FALSE(base::PathExists(clone));
++}
++
+ TEST(CodeSignCloneManagerTest, IsFileOpenMoreThanOnceSameProcess) {
+   base::ScopedTempFile temp_file;
+   ASSERT_TRUE(temp_file.Create());
 diff --git a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm b/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
 index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf72ddc7a70 100644
 --- a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
@@ -2367,6 +2789,153 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +  [CATransaction commit];
 +}
 +@end
+diff --git a/components/os_crypt/async/browser/keychain_key_provider.h b/components/os_crypt/async/browser/keychain_key_provider.h
+index cd7671cbeb9c2467178c84d44fb46cc3748b9372..c2dda1c1bc5ceb7e999f225363cd8411c60daa83 100644
+--- a/components/os_crypt/async/browser/keychain_key_provider.h
++++ b/components/os_crypt/async/browser/keychain_key_provider.h
+@@ -36,6 +36,8 @@ class COMPONENT_EXPORT(OS_CRYPT_ASYNC) KeychainKeyProvider
+ 
+  private:
+   friend class KeychainKeyProviderCompatTest;
++  FRIEND_TEST_ALL_PREFIXES(KeychainKeyProviderShutdownTest,
++                           PendingLookupDoesNotBlockShutdown);
+   FRIEND_TEST_ALL_PREFIXES(KeychainKeyProviderTest, GetKey_Success);
+   FRIEND_TEST_ALL_PREFIXES(KeychainKeyProviderTest, GetKey_CustomTagAndSalt);
+   FRIEND_TEST_ALL_PREFIXES(KeychainKeyProviderTest, GetKey_NotFound);
+diff --git a/components/os_crypt/async/browser/keychain_key_provider.mm b/components/os_crypt/async/browser/keychain_key_provider.mm
+index 54dca77bf70e15cfb9f613930ebafdd5bdeed375..490003b0f05770fcafd3e81d103a9d3b00f5dedd 100644
+--- a/components/os_crypt/async/browser/keychain_key_provider.mm
++++ b/components/os_crypt/async/browser/keychain_key_provider.mm
+@@ -17,6 +17,7 @@
+ #include "base/functional/bind.h"
+ #include "base/task/thread_pool.h"
+ #include "base/types/expected.h"
++#include "build/build_config.h"
+ #include "components/os_crypt/async/common/algorithm.mojom.h"
+ #include "components/os_crypt/common/keychain_password_mac.h"
+ #include "components/os_crypt/common/os_crypt_switches.h"
+@@ -40,12 +41,12 @@
+ base::expected<Encryptor::Key, KeyProvider::KeyError> GetKeyTask(
+     crypto::SubtlePassKey subtle_passkey,
+     base::span<const uint8_t> pbkdf2_salt,
+-    crypto::apple::KeychainV2* keychain_for_testing) {
++    crypto::apple::KeychainV2* keychain_for_testing,
++    bool use_mock_keychain) {
+   std::unique_ptr<crypto::apple::FakeKeychainV2> scoped_fake_keychain;
+   crypto::apple::KeychainV2* keychain_to_use = keychain_for_testing;
+   if (!keychain_to_use) {
+-    if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+-            os_crypt::switches::kUseMockKeychain)) {
++    if (use_mock_keychain) {
+       scoped_fake_keychain =
+           std::make_unique<crypto::apple::FakeKeychainV2>("test-access-group");
+       keychain_to_use = scoped_fake_keychain.get();
+@@ -98,10 +99,26 @@
+   // Apple's documentation [1] recommends accessing the keychain on a worker
+   // thread. [1]
+   // https://developer.apple.com/documentation/security/secitemcopymatching%28_%3A_%3A%29#Performance-considerations
++
++  // Read process configuration on the caller's sequence. A pending system
++  // prompt can outlive the provider and UI loop. Bind a copy of the salt
++  // and use the process-lifetime KeychainV2 on the worker.
++  const bool use_mock_keychain =
++      !keychain_for_testing_ &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          os_crypt::switches::kUseMockKeychain);
++#if BUILDFLAG(IS_MAC)
++  // A running SKIP_ON_SHUTDOWN task would keep the browser alive until
++  // the user answers the prompt. No shutdown work depends on this reply.
++  constexpr auto kShutdown = base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN;
++#else
++  constexpr auto kShutdown = base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN;
++#endif
+   base::ThreadPool::PostTaskAndReplyWithResult(
+-      FROM_HERE, {base::TaskPriority::USER_BLOCKING, base::MayBlock()},
++      FROM_HERE,
++      {base::TaskPriority::USER_BLOCKING, base::MayBlock(), kShutdown},
+       base::BindOnce(&GetKeyTask, crypto::SubtlePassKey{}, pbkdf2_salt_,
+-                     keychain_for_testing_),
++                     keychain_for_testing_, use_mock_keychain),
+       base::BindOnce(std::move(callback), key_tag_));
+ }
+ 
+diff --git a/components/os_crypt/async/browser/keychain_key_provider_unittest.mm b/components/os_crypt/async/browser/keychain_key_provider_unittest.mm
+index c7cd40b1d441f385f1e44166bcf32bb9fc222ab0..48c0c093537daadb1d18f67741b88839aafa561a 100644
+--- a/components/os_crypt/async/browser/keychain_key_provider_unittest.mm
++++ b/components/os_crypt/async/browser/keychain_key_provider_unittest.mm
+@@ -7,14 +7,72 @@
+ #include <array>
+ #include <vector>
+ 
++#include "base/run_loop.h"
++#include "base/synchronization/waitable_event.h"
++#include "base/task/single_thread_task_executor.h"
++#include "base/task/thread_pool/thread_pool_instance.h"
+ #include "base/test/task_environment.h"
+ #include "base/test/test_future.h"
++#include "base/threading/thread_restrictions.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
+ #include "components/os_crypt/async/common/encryptor.h"
+ #include "crypto/apple/fake_keychain_v2.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+ namespace os_crypt_async {
+ 
++#if BUILDFLAG(IS_MAC)
++TEST(KeychainKeyProviderShutdownTest, PendingLookupDoesNotBlockShutdown) {
++  // Model a pending system prompt without accessing the user's keychain.
++  class PendingKeychain final : public crypto::apple::FakeKeychainV2 {
++   public:
++    PendingKeychain() : FakeKeychainV2("test-access-group") {}
++
++    base::expected<std::vector<uint8_t>, OSStatus> FindGenericPassword(
++        std::string_view service,
++        std::string_view account) override {
++      base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
++      started.Signal();
++      // Bound the failure case so a regression cannot hang the test launcher.
++      released_after_shutdown = release.TimedWait(base::Seconds(3));
++      return base::unexpected(errSecAuthFailed);
++    }
++
++    base::WaitableEvent started;
++    base::WaitableEvent release;
++    bool released_after_shutdown = false;
++  } keychain;
++
++  // TaskEnvironment normally flushes all running work before shutdown. Here
++  // shutdown must happen first, just as it does in BrowserMainLoop.
++  base::SingleThreadTaskExecutor executor;
++  base::ThreadPoolInstance::CreateAndStartWithDefaultParams("KeychainShutdown");
++  base::test::TestFuture<const std::string&,
++                         base::expected<Encryptor::Key, KeyProvider::KeyError>>
++      result;
++  {
++    KeychainKeyProvider provider(&keychain);
++    provider.GetKey(result.GetCallback());
++    EXPECT_TRUE(keychain.started.TimedWait(base::Seconds(5)));
++  }
++  base::ThreadPoolInstance::Get()->Shutdown();
++  keychain.release.Signal();
++  base::ThreadPoolInstance::Get()->JoinForTesting();
++  base::ThreadPoolInstance::Set(nullptr);
++  EXPECT_TRUE(keychain.released_after_shutdown);
++  // The originating sequence is still alive in this test. A late denial
++  // must remain an error and must never trigger password creation.
++  base::RunLoop().RunUntilIdle();
++  ASSERT_TRUE(result.IsReady());
++  auto& [tag, key] = result.Get();
++  EXPECT_EQ("v10", tag);
++  ASSERT_FALSE(key.has_value());
++  EXPECT_EQ(KeyProvider::KeyError::kTemporarilyUnavailable, key.error());
++  EXPECT_FALSE(keychain.called_add_generic());
++}
++#endif  // BUILDFLAG(IS_MAC)
++
+ class KeychainKeyProviderTest : public ::testing::Test {
+  protected:
+   base::test::TaskEnvironment task_environment_{
 diff --git a/components/remote_cocoa/app_shim/alert.h b/components/remote_cocoa/app_shim/alert.h
 index b82f8b7f302108180a605510b07ed87639e38380..e19b8b6c72ff954b462a7e62001810e8795c1522 100644
 --- a/components/remote_cocoa/app_shim/alert.h
@@ -2645,3 +3214,234 @@ index bf4c9024d095ec9d46fbe87e20f2d76e3beacc4f..b82e064080d475f5627e05224e059c4e
      return;
    }
    bool content_resized = SendWindowFrameChangeToHost();
+diff --git a/content/browser/browser_process_io_thread.cc b/content/browser/browser_process_io_thread.cc
+index 878eeeb79c7ef34f43f97db1fc56e1140173b44d..95d2c3b5ec6fe802f8bddbacbd26babc056b37d2 100644
+--- a/content/browser/browser_process_io_thread.cc
++++ b/content/browser/browser_process_io_thread.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/browser_process_io_thread.h"
+ 
++#include <algorithm>
++
+ #include "base/clang_profiling_buildflags.h"
+ #include "base/compiler_specific.h"
+ #include "base/debug/alias.h"
+@@ -27,12 +29,43 @@
+ #include "base/android/jni_android.h"
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++#include "base/threading/platform_thread.h"
++#include "content/public/browser/browser_child_process_host.h"
++#include "content/public/browser/child_process_data.h"
++#include "content/public/browser/child_process_termination_info.h"
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+ #include "base/win/scoped_com_initializer.h"
+ #endif
+ 
+ namespace content {
+ 
++#if BUILDFLAG(IS_MAC)
++namespace {
++
++// WaitForExitWithTimeout on a duplicate POSIX handle consumes the child's
++// exit status. Let the launcher reap it once and cache the actual status for
++// host destruction. The UI loop has stopped, so no IPC callbacks can run here.
++bool WaitForNetworkServiceExit(BrowserChildProcessHost& host,
++                               base::TimeTicks deadline) {
++  auto delay = base::Milliseconds(1);
++  while (host.GetTerminationInfo(/*known_dead=*/false).status ==
++         base::TERMINATION_STATUS_STILL_RUNNING) {
++    const auto remaining = deadline - base::TimeTicks::Now();
++    if (!remaining.is_positive()) {
++      return false;
++    }
++    base::PlatformThread::Sleep(std::min(delay, remaining));
++    delay = std::min(delay * 2, base::Milliseconds(32));
++  }
++  return true;
++}
++
++}  // namespace
++#endif  // BUILDFLAG(IS_MAC)
++
+ BrowserProcessIOThread::BrowserProcessIOThread(
+     std::unique_ptr<BrowserIOThreadDelegate> delegate)
+     : base::Thread(BrowserThreadImpl::GetThreadName(BrowserThread::IO),
+@@ -131,8 +164,18 @@ void BrowserProcessIOThread::ProcessHostCleanUp() {
+         continue;
+       base::ScopedAllowBaseSyncPrimitives scoped_allow_base_sync_primitives;
+       const base::TimeTicks start_time = base::TimeTicks::Now();
++#if BUILDFLAG(IS_MAC)
++      // The iterator and FromID refer to the same UI-thread host list.
++      auto* host =
++          BrowserChildProcessHost::FromID(it.GetData().GetChildProcessId());
++      CHECK(host);
++      const bool exited = WaitForNetworkServiceExit(
++          *host,
++          start_time + base::Seconds(kMaxSecondsToWaitForNetworkProcess));
++#else
+       const bool exited = process.WaitForExitWithTimeout(
+           base::Seconds(kMaxSecondsToWaitForNetworkProcess), nullptr);
++#endif
+       // Record time spent for the method call.
+       base::TimeDelta network_wait_time = base::TimeTicks::Now() - start_time;
+       base::UmaHistogramTimes("Shutdown.NetworkService.WaitTime",
+diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/content/browser/renderer_host/browser_compositor_view_mac.mm
+index 4ab8a9cf166665a3dee3069e237d36788c15447a..58fb70085824df248f1e618cb6318771dc39c67d 100644
+--- a/content/browser/renderer_host/browser_compositor_view_mac.mm
++++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
+@@ -101,11 +101,10 @@
+ }
+ 
+ viz::FrameSinkId BrowserCompositorMac::GetRootFrameSinkId() {
+-  if (parent_ui_layer_)
+-    return parent_ui_layer_->GetCompositor()->frame_sink_id();
+-  if (recyclable_compositor_)
+-    return recyclable_compositor_->compositor()->frame_sink_id();
+-  return viz::FrameSinkId();
++  // A window can detach its layer tree while embedded views still need to
++  // transform coordinates. There is no root frame sink during that interval.
++  auto* compositor = GetCompositor();
++  return compositor ? compositor->frame_sink_id() : viz::FrameSinkId();
+ }
+ 
+ void BrowserCompositorMac::SetBackgroundColor(SkColor background_color) {
+diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
+index 7c80852a48dea720e8dc6a4f9903202ac841d992..d38324e7d631b232b7bd8410de356f9bea29bf1b 100644
+--- a/third_party/blink/renderer/modules/webgl/BUILD.gn
++++ b/third_party/blink/renderer/modules/webgl/BUILD.gn
+@@ -203,7 +203,13 @@ blink_modules_sources("webgl") {
+     "//ui/gl",
+   ]
+   if (use_static_angle) {
+-    deps += [ "//third_party/angle:libGLESv2_thin_static" ]
++    if (is_mac && is_component_build) {
++      # Linking a second copy of ANGLE into Blink registers its Objective-C
++      # classes twice in the same process.
++      deps += [ "//ui/gl/init" ]
++    } else {
++      deps += [ "//third_party/angle:libGLESv2_thin_static" ]
++    }
+   }
+   allow_circular_includes_from = deps
+ }
+diff --git a/third_party/blink/renderer/modules/webgl/DEPS b/third_party/blink/renderer/modules/webgl/DEPS
+index b2b6e574c24713a9a294de5ac9b8b0468d133cca..8d7783d69152c290bdcd0d343787a227b85e5ab4 100644
+--- a/third_party/blink/renderer/modules/webgl/DEPS
++++ b/third_party/blink/renderer/modules/webgl/DEPS
+@@ -35,6 +35,7 @@ include_rules = [
+     "+ui/gl/gl_utils.h",
+     "+ui/gl/gl_version_info.h",
+     "+ui/gl/gpu_preference.h",
++    "+ui/gl/init/gl_initializer_angle.h",
+ ]
+ 
+ specific_include_rules = {
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
+index 50e37bfe12f8d59b769d00dbd13ef74e2855aba8..8e55c1f88f94b5355b7468c4fc0462fb430709e0 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
+@@ -59,7 +59,11 @@
+ #include "ui/gl/gl_utils.h"
+ #include "ui/gl/gl_version_info.h"
+ 
+-#if BUILDFLAG(USE_STATIC_ANGLE)
++#if BUILDFLAG(USE_STATIC_ANGLE) && BUILDFLAG(IS_MAC) && defined(COMPONENT_BUILD)
++#include "ui/gl/init/gl_initializer_angle.h"
++
++using gl::init::GetStaticANGLEGetProcAddressFunction;
++#elif BUILDFLAG(USE_STATIC_ANGLE)
+ extern "C" {
+ // The ANGLE internal eglGetProcAddress
+ EGLAPI __eglMustCastToProperFunctionPointerType EGLAPIENTRY
+@@ -4605,9 +4609,14 @@ void WebGLRenderingContextWebGPUBase::EnsureDefaultFramebuffer() {
+       ScopedBindFramebuffer bind_default_fbo(
+           driver_, supports_separate_framebuffer_targets_, GL_FRAMEBUFFER,
+           default_framebuffer_);
+-      GLFN(driver_, glFramebufferRenderbufferEXT)(
+-          GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+-          default_framebuffer_depth_stencil_renderbuffer_);
++      // The WebGL 1 driver is an ES 2 context without ANGLE's WebGL
++      // compatibility mode. Only ES 3 accepts GL_DEPTH_STENCIL_ATTACHMENT
++      // here. Attach the same packed renderbuffer to both attachment points.
++      for (GLenum attachment : {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT}) {
++        GLFN(driver_, glFramebufferRenderbufferEXT)(
++            GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER,
++            default_framebuffer_depth_stencil_renderbuffer_);
++      }
+     }
+   }
+ 
+diff --git a/ui/gl/init/BUILD.gn b/ui/gl/init/BUILD.gn
+index 8ecd6bdc7e37b45c586a0c7d14bbbaebb30a41ec..8e53599b070fa4d8d2ac059de5144f31c85d47d9 100644
+--- a/ui/gl/init/BUILD.gn
++++ b/ui/gl/init/BUILD.gn
+@@ -36,6 +36,7 @@ component("init") {
+   public_deps = [ "//ui/gl" ]
+ 
+   if (use_static_angle) {
++    public += [ "gl_initializer_angle.h" ]
+     sources += [ "gl_initializer_angle.cc" ]
+     deps += [ "//third_party/angle:libGLESv2_thin_static" ]
+   }
+diff --git a/ui/gl/init/gl_initializer_angle.cc b/ui/gl/init/gl_initializer_angle.cc
+index 5ede331531bc0d9b582fcfc8195562499c93f8e6..f48b7ef16a7f27f2a7e41a47df001127126d18d7 100644
+--- a/ui/gl/init/gl_initializer_angle.cc
++++ b/ui/gl/init/gl_initializer_angle.cc
+@@ -2,10 +2,12 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-#include "ui/gl/init/gl_initializer.h"
++#include "ui/gl/init/gl_initializer_angle.h"
+ 
+ #include <EGL/egl.h>
+ 
++#include "ui/gl/init/gl_initializer.h"
++
+ extern "C" {
+ // The ANGLE internal eglGetProcAddress
+ EGLAPI __eglMustCastToProperFunctionPointerType EGLAPIENTRY
+@@ -15,8 +17,12 @@ EGL_GetProcAddress(const char* procname);
+ namespace gl {
+ namespace init {
+ 
++GLGetProcAddressProc GetStaticANGLEGetProcAddressFunction() {
++  return &EGL_GetProcAddress;
++}
++
+ bool InitializeStaticANGLEEGL() {
+-  SetGLGetProcAddressProc(&EGL_GetProcAddress);
++  SetGLGetProcAddressProc(GetStaticANGLEGetProcAddressFunction());
+   return true;
+ }
+ 
+diff --git a/ui/gl/init/gl_initializer_angle.h b/ui/gl/init/gl_initializer_angle.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e82fac43f597f3a021ef9f8563eee126293d610
+--- /dev/null
++++ b/ui/gl/init/gl_initializer_angle.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_GL_INIT_GL_INITIALIZER_ANGLE_H_
++#define UI_GL_INIT_GL_INITIALIZER_ANGLE_H_
++
++#include "ui/gl/gl_implementation.h"
++#include "ui/gl/init/gl_init_export.h"
++
++namespace gl::init {
++
++// Returns the statically linked ANGLE entry point without initializing the
++// process-wide GL bindings. WebGL on WebGPU sets up its own driver.
++GL_INIT_EXPORT GLGetProcAddressProc GetStaticANGLEGetProcAddressFunction();
++
++}  // namespace gl::init
++
++#endif  // UI_GL_INIT_GL_INITIALIZER_ANGLE_H_

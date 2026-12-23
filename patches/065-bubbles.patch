@@ -1,3 +1,253 @@
+diff --git a/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc b/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+index 726dcae86fb13a7471c66353190991a21e1ba6fa..5dca0006519f6de340ad92509dc38305cfadf040 100644
+--- a/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
++++ b/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+@@ -1243,8 +1243,10 @@ bool ChromePaymentsAutofillClient::IsTabModalPopup() const {
+ #if !BUILDFLAG(IS_ANDROID)
+   tabs::TabInterface* const tab_interface =
+       tabs::TabInterface::MaybeGetFromContents(web_contents());
+-  return tab_interface &&
+-         tab_interface->GetBrowserWindowInterface()->IsTabModalPopup();
++  // A tab can outlive its window association during a transfer.
++  auto* browser =
++      tab_interface ? tab_interface->GetBrowserWindowInterface() : nullptr;
++  return browser && browser->IsTabModalPopup();
+ #else
+   return false;
+ #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/ui/qrcode_generator/BUILD.gn b/chrome/browser/ui/qrcode_generator/BUILD.gn
+index 742a7a13ce726817c15b3f94fa2702d1d667fde8..59ae733d7272021388728b11bf9046a1681ba913 100644
+--- a/chrome/browser/ui/qrcode_generator/BUILD.gn
++++ b/chrome/browser/ui/qrcode_generator/BUILD.gn
+@@ -22,7 +22,7 @@ source_set("impl") {
+     "//chrome/browser:browser_process",
+     "//chrome/browser/ui/actions:actions_headers",
+     "//chrome/browser/ui/browser_window",
+-    "//chrome/browser/ui/views/frame:toolbar_button_provider",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views/qrcode_generator",
+     "//chrome/common:constants",
+     "//components/prefs",
+diff --git a/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc b/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc
+index 9565c3a6411dfba7b9c070acd322a94b69384035..2efd4b0de90842dae6c4ed1191ec5e6ac731fb55 100644
+--- a/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc
++++ b/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc
+@@ -11,7 +11,7 @@
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_change_registrar.h"
+@@ -65,7 +65,7 @@ QRCodeGeneratorBubbleController* QRCodeGeneratorBubbleController::Get(
+ 
+ void QRCodeGeneratorBubbleController::ShowBubble(const GURL& url) {
+   // Ignore subsequent calls to open the dialog if it already is open.
+-  if (bubble_shown_) {
++  if (IsBubbleShown()) {
+     return;
+   }
+ 
+@@ -77,24 +77,21 @@ void QRCodeGeneratorBubbleController::ShowBubble(const GURL& url) {
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+           &GetWebContents());
+-  if (!browser || !browser->GetWindow()) {
++  if (!browser || browser->IsDeleteScheduled() || !browser->GetWindow()) {
+     return;
+   }
+ 
+-  bubble_shown_ = true;
+-  if (auto* toolbar_button_provider = ToolbarButtonProvider::From(browser)) {
+-    base::OnceClosure on_closing = GetOnBubbleClosedCallback();
+-
+-    auto anchor =
+-        toolbar_button_provider->GetBubbleAnchor(kActionQrCodeGenerator);
+-    auto bubble = std::make_unique<QRCodeGeneratorBubble>(
+-        anchor, GetWebContents().GetWeakPtr(), std::move(on_closing), url);
+-    qrcode_generator_bubble_ = bubble.get();
+-
+-    views::BubbleDialogDelegateView::CreateBubble(std::move(bubble));
+-    qrcode_generator_bubble_->Show();
++  auto anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++      browser, kActionQrCodeGenerator);
++  if (anchor.IsNull()) {
++    return;
+   }
+ 
++  auto bubble = std::make_unique<QRCodeGeneratorBubble>(
++      anchor, GetWebContents().GetWeakPtr(), GetOnBubbleClosedCallback(), url);
++  qrcode_generator_bubble_ = bubble.get();
++  views::BubbleDialogDelegateView::CreateBubble(std::move(bubble));
++
+   // Start listening for policy pref changes.
+   pref_change_registrar_ = std::make_unique<PrefChangeRegistrar>();
+   pref_change_registrar_->Init(GetPrefService());
+@@ -102,12 +99,14 @@ void QRCodeGeneratorBubbleController::ShowBubble(const GURL& url) {
+       prefs::kQRCodeGeneratorEnabled,
+       base::BindRepeating(&QRCodeGeneratorBubbleController::OnPolicyPrefChanged,
+                           weak_ptr_factory_.GetWeakPtr()));
++
++  // Showing the widget can synchronously run its close callback.
++  qrcode_generator_bubble_->Show();
+ }
+ 
+ void QRCodeGeneratorBubbleController::HideBubble() {
+   if (qrcode_generator_bubble_) {
+     qrcode_generator_bubble_->Hide();
+-    qrcode_generator_bubble_ = nullptr;
+   }
+ }
+ 
+@@ -122,7 +121,6 @@ base::OnceClosure QRCodeGeneratorBubbleController::GetOnBubbleClosedCallback() {
+ }
+ 
+ void QRCodeGeneratorBubbleController::OnBubbleClosed() {
+-  bubble_shown_ = false;
+   qrcode_generator_bubble_ = nullptr;
+ 
+   // Stop listening for policy pref changes.
+diff --git a/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h b/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h
+index d6484735a58bbb089504e6b4dcc67b122ffaeaca..4763bb67850d1afe50fca390639acbf0724275e9 100644
+--- a/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h
++++ b/chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h
+@@ -44,7 +44,7 @@ class QRCodeGeneratorBubbleController
+   // Hides the QR Code Generator bubble.
+   void HideBubble();
+ 
+-  bool IsBubbleShown() { return bubble_shown_; }
++  bool IsBubbleShown() const { return qrcode_generator_bubble_ != nullptr; }
+ 
+   // Returns nullptr if no bubble is currently shown.
+   QRCodeGeneratorBubble* qrcode_generator_bubble_view() const;
+@@ -71,9 +71,6 @@ class QRCodeGeneratorBubbleController
+   // Will be nullptr if no bubble is currently shown.
+   raw_ptr<QRCodeGeneratorBubble> qrcode_generator_bubble_ = nullptr;
+ 
+-  // True if the bubble is currently shown.
+-  bool bubble_shown_ = false;
+-
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ 
+   base::WeakPtrFactory<QRCodeGeneratorBubbleController> weak_ptr_factory_{this};
+diff --git a/chrome/browser/ui/sharing_hub/BUILD.gn b/chrome/browser/ui/sharing_hub/BUILD.gn
+index 9b74cceb757fb9fc67456da54663fbdc348d451a..81741431fc6f74956d08a50d8e8137029c090019 100644
+--- a/chrome/browser/ui/sharing_hub/BUILD.gn
++++ b/chrome/browser/ui/sharing_hub/BUILD.gn
+@@ -50,7 +50,7 @@ source_set("impl") {
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/tabs:tab_strip",
+-    "//chrome/browser/ui/views/frame:toolbar_button_provider",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views/sharing_hub",
+     "//chrome/browser/ui/views/toolbar",
+     "//ui/actions:actions_headers",
+diff --git a/chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.cc b/chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.cc
+index aa5b737f4106d8598dc185ed38f048662fd73171..273c6a6c5340636661469e59b2107be87c0f6bf4 100644
+--- a/chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.cc
++++ b/chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.cc
+@@ -39,8 +39,16 @@ void ScreenshotCapturedBubbleController::ShowBubble(
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+           &GetWebContents());
+-  sharing_hub::SharingHubWindowController::From(browser)
+-      ->ShowScreenshotCapturedBubble(&GetWebContents(), captured_image);
++  // The copy succeeded even if the tab was detached during capture. Only
++  // present the result while its source is still the active tab of a window.
++  if (!browser || browser->IsDeleteScheduled() ||
++      browser->GetTabStripModel()->GetActiveWebContents() !=
++          &GetWebContents()) {
++    return;
++  }
++  if (auto* controller = SharingHubWindowController::From(browser)) {
++    controller->ShowScreenshotCapturedBubble(&GetWebContents(), captured_image);
++  }
+ }
+ 
+ void ScreenshotCapturedBubbleController::HideBubble() {
+diff --git a/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc b/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
+index 168fa3aed79c042e21d3f3ad0cc5b6f9265b24ae..cf9375c21b9d41a300775f877934c0a1f19085b1 100644
+--- a/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
++++ b/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
+@@ -60,20 +60,29 @@ void SharingHubBubbleControllerDesktopImpl::HideBubble() {
+ 
+ void SharingHubBubbleControllerDesktopImpl::ShowBubble(
+     share::ShareAttempt attempt) {
++  // Resolve the owner before reading its theme or creating any UI. The
++  // source may have been detached while the share request was pending.
++  auto* browser = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
++      &GetWebContents());
++  if (!browser || browser->IsDeleteScheduled() ||
++      browser->GetTabStripModel()->GetActiveWebContents() !=
++          &GetWebContents()) {
++    return;
++  }
++  auto* controller = SharingHubWindowController::From(browser);
++  if (!controller) {
++    return;
++  }
++
+   ui::ImageModel preview_image = GetPreviewImage();
+   if (!preview_image.IsEmpty()) {
+     attempt.preview_image = preview_image;
+   }
+ 
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          &GetWebContents());
+-
+-  sharing_hub_bubble_view_ =
+-      sharing_hub::SharingHubWindowController::From(browser)
+-          ->ShowSharingHubBubble(attempt);
+-
+-  share::LogShareSourceDesktop(share::ShareSourceDesktop::kOmniboxSharingHub);
++  sharing_hub_bubble_view_ = controller->ShowSharingHubBubble(attempt);
++  if (sharing_hub_bubble_view_) {
++    share::LogShareSourceDesktop(share::ShareSourceDesktop::kOmniboxSharingHub);
++  }
+ }
+ 
+ SharingHubBubbleView*
+diff --git a/chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc b/chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc
+index dd8784f81c36e382eb03f2458f42b73b26ebacce..c20463e2e23633833e6c36468deab49dcd5382f0 100644
+--- a/chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc
++++ b/chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc
+@@ -11,7 +11,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h"
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
+ #include "content/public/browser/web_contents.h"
+@@ -43,7 +43,10 @@ SharingHubWindowController::~SharingHubWindowController() = default;
+ SharingHubBubbleView* SharingHubWindowController::ShowSharingHubBubble(
+     share::ShareAttempt attempt) {
+   views::BubbleAnchor anchor =
+-      ToolbarButtonProvider::From(&*browser_)->GetBubbleAnchor(std::nullopt);
++      bubble_anchor_util::GetToolbarBubbleAnchor(&*browser_, std::nullopt);
++  if (anchor.IsNull()) {
++    return nullptr;
++  }
+   auto bubble = std::make_unique<SharingHubBubbleViewImpl>(
+       anchor, attempt,
+       SharingHubBubbleController::CreateOrGetFromWebContents(
+@@ -63,7 +66,10 @@ SharingHubWindowController::ShowScreenshotCapturedBubble(
+     content::WebContents* contents,
+     const gfx::Image& image) {
+   views::BubbleAnchor anchor =
+-      ToolbarButtonProvider::From(&*browser_)->GetBubbleAnchor(std::nullopt);
++      bubble_anchor_util::GetToolbarBubbleAnchor(&*browser_, std::nullopt);
++  if (anchor.IsNull()) {
++    return nullptr;
++  }
+   auto bubble = std::make_unique<ScreenshotCapturedBubble>(
+       anchor, contents, image,
+       Profile::FromBrowserContext(contents->GetBrowserContext()));
 diff --git a/chrome/browser/ui/views/BUILD.gn b/chrome/browser/ui/views/BUILD.gn
 index 9310ab90af0366849a2a172fc45e0f96953570c8..8e00c66503ad6f35e2e465ebf1e829b38f3ee6b6 100644
 --- a/chrome/browser/ui/views/BUILD.gn
@@ -588,7 +838,7 @@ index 97995fe36d6860cf9cacb5667ad5398185afc167..801ea9363249d0b3f1a36c29f097b782
    int x_within_browser_view = browser_view->GetMirroredXInView(
        bubble_anchor_util::kNoToolbarLeftOffset);
 diff --git a/chrome/browser/ui/views/bubble_anchor_util_views.h b/chrome/browser/ui/views/bubble_anchor_util_views.h
-index 657cdf813a590fa23560eed205b46d6a657901c8..be61999694a5f2bdc5c17cda622b56d4e87591ed 100644
+index 657cdf813a590fa23560eed205b46d6a657901c8..7907f5976f455e527aba9a1255210499c1e0a96e 100644
 --- a/chrome/browser/ui/views/bubble_anchor_util_views.h
 +++ b/chrome/browser/ui/views/bubble_anchor_util_views.h
 @@ -8,6 +8,7 @@
@@ -603,8 +853,8 @@ index 657cdf813a590fa23560eed205b46d6a657901c8..be61999694a5f2bdc5c17cda622b56d4
      BrowserWindowInterface* browser,
      Anchor = Anchor::kLocationBar);
  
-+// Use the window's toolbar button if there is one. WebUI windows present
-+// password and autofill bubbles at the site control instead.
++// Prefer the window's toolbar button. WebUI windows use the site control
++// or its host view when the sidebar is hidden.
 +views::BubbleAnchor GetToolbarBubbleAnchor(
 +    BrowserWindowInterface* browser,
 +    std::optional<actions::ActionId> action_id);
@@ -686,6 +936,118 @@ index be3944ca440dae6ea46fd2e39a678a1b4233dd21..ab19d7cded2d8bad293ccc9ac354ada7
  
    set_margins(gfx::Insets());
    SetLayoutManager(std::make_unique<views::FillLayout>());
+diff --git a/chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.cc b/chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.cc
+index 324c6821f67f57341b9364c2afaae196074331aa..0351c0f1a154f4e54eb310a9953d75fa128deb6a 100644
+--- a/chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.cc
++++ b/chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.cc
+@@ -18,10 +18,10 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/file_system_access/file_system_access_ui_helpers.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/file_system_access/file_system_access_views_helpers.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_bubble_delegate_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
+@@ -426,9 +426,12 @@ FileSystemAccessUsageBubbleView* FileSystemAccessUsageBubbleView::bubble_ =
+ 
+ void FileSystemAccessUsageBubbleView::UpdateBubbleVisibilityState(
+     bool is_bubble_visible) {
++  if (!web_contents()) {
++    return;
++  }
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          bubble_->web_contents());
++          web_contents());
+   if (!browser) {
+     return;
+   }
+@@ -453,8 +456,11 @@ void FileSystemAccessUsageBubbleView::ShowBubble(
+     return;
+   }
+ 
+-  ToolbarButtonProvider* button_provider =
+-      BrowserView::GetBrowserViewForBrowser(browser)->toolbar_button_provider();
++  auto anchor =
++      bubble_anchor_util::GetToolbarBubbleAnchor(browser, std::nullopt);
++  if (anchor.IsNull()) {
++    return;
++  }
+ 
+   // Writable files or directories are generally also readable, but we don't
+   // want to display the same path twice. So filter out any writable paths from
+@@ -472,22 +478,20 @@ void FileSystemAccessUsageBubbleView::ShowBubble(
+ 
+   // TODO(crbug.com/376282751): An action ID should be created and used here
+   // when File System Access is migrated to the new page actions framework.
+-  bubble_ = new FileSystemAccessUsageBubbleView(
+-      button_provider->GetBubbleAnchor(std::nullopt), web_contents, origin,
+-      std::move(usage));
++  bubble_ = new FileSystemAccessUsageBubbleView(anchor, web_contents, origin,
++                                                std::move(usage));
+ 
+   bubble_->SetHighlightedElement(kFileSystemPageActionElementId);
+   views::BubbleDialogDelegateView::CreateBubble(bubble_);
+ 
++  bubble_->UpdateBubbleVisibilityState(/*is_bubble_visible=*/true);
+   bubble_->ShowForReason(DisplayReason::USER_GESTURE,
+                          /*allow_refocus_alert=*/true);
+-  bubble_->UpdateBubbleVisibilityState(/*is_bubble_visible=*/true);
+ }
+ 
+ // static
+ void FileSystemAccessUsageBubbleView::CloseCurrentBubble() {
+   if (bubble_) {
+-    bubble_->UpdateBubbleVisibilityState(/*is_bubble_visible=*/false);
+     bubble_->CloseBubble();
+   }
+ }
+@@ -544,14 +548,17 @@ std::u16string FileSystemAccessUsageBubbleView::GetAccessibleWindowTitle()
+     return {};
+   }
+ 
+-  auto* page_action_view =
+-      BrowserView::GetBrowserViewForBrowser(browser)
+-          ->toolbar_button_provider()
+-          ->GetPageActionViewInterface(kActionShowFileSystemAccess);
+-  if (!page_action_view) {
+-    return {};
++  if (auto* provider = ToolbarButtonProvider::From(browser)) {
++    if (auto* action =
++            provider->GetPageActionViewInterface(kActionShowFileSystemAccess)) {
++      return action->GetTooltipText();
++    }
+   }
+-  return page_action_view->GetTooltipText();
++  // Mirror the page action's read/write label on windows without that button.
++  return l10n_util::GetStringUTF16(
++      writable_paths_model_.RowCount()
++          ? IDS_FILE_SYSTEM_ACCESS_WRITE_USAGE_TOOLTIP
++          : IDS_FILE_SYSTEM_ACCESS_DIRECTORY_USAGE_TOOLTIP);
+ }
+ 
+ bool FileSystemAccessUsageBubbleView::ShouldShowCloseButton() const {
+@@ -648,10 +655,12 @@ void FileSystemAccessUsageBubbleView::WindowClosing() {
+ }
+ 
+ void FileSystemAccessUsageBubbleView::CloseBubble() {
+-  // Widget's Close() is async, but we don't want to use bubble_ after
+-  // this. Additionally web_contents() may have been destroyed.
+-  UpdateBubbleVisibilityState(/*is_bubble_visible=*/false);
+-  bubble_ = nullptr;
++  // A second close can arrive from WebContentsObserver while the widget
++  // is closing. Leave a replacement bubble and its action state intact.
++  if (bubble_ == this) {
++    UpdateBubbleVisibilityState(/*is_bubble_visible=*/false);
++    bubble_ = nullptr;
++  }
+   LocationBarBubbleDelegateView::CloseBubble();
+ }
+ 
 diff --git a/chrome/browser/ui/views/find_bar_host.cc b/chrome/browser/ui/views/find_bar_host.cc
 index bd058a133b5e32da2f9b965d32b6243458b0e703..53a4fb09ee1ec79770e60e1bcb91a04eecbd5117 100644
 --- a/chrome/browser/ui/views/find_bar_host.cc
@@ -970,7 +1332,7 @@ index 7c39cff1a24b7eb55ba5611dd06205e12b295a55..fd5d76ce3ac2a2aad40e8e1822d189b2
      message_box_view_->SetPromptField(default_prompt_text);
    }
 diff --git a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
-index eaa797c6a1f61441a763c06ab20ca9136fa64a39..80a5b26ba562bb204f10125884a1de2a72758e39 100644
+index eaa797c6a1f61441a763c06ab20ca9136fa64a39..0aa1bd39240fb89cf21f8307b0981955503c402b 100644
 --- a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 +++ b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 @@ -63,13 +63,11 @@ void PasswordBubbleViewBase::ShowBubble(content::WebContents* web_contents,
@@ -990,7 +1352,7 @@ index eaa797c6a1f61441a763c06ab20ca9136fa64a39..80a5b26ba562bb204f10125884a1de2a
  
    PasswordBubbleViewBase* bubble = CreateBubble(web_contents, anchor, reason);
    CHECK(bubble, base::NotFatalUntil::M162);
-@@ -246,7 +244,26 @@ PasswordBubbleViewBase::PasswordBubbleViewBase(
+@@ -246,7 +244,28 @@ PasswordBubbleViewBase::PasswordBubbleViewBase(
    if (tabs::TabInterface* const tab =
            tabs::TabInterface::MaybeGetFromContents(web_contents)) {
      browser_ = tab->GetBrowserWindowInterface();
@@ -1006,11 +1368,13 @@ index eaa797c6a1f61441a763c06ab20ca9136fa64a39..80a5b26ba562bb204f10125884a1de2a
 +  if (!sidebar_anchor_ || !anchor_widget()) {
 +    return anchor;
 +  }
-+  // The tracked icon can move after the bubble has been created. Do not
-+  // follow a partially clipped icon out of the window.
++  // WebUI can still report the old icon position during a native resize.
++  // The bubble opens below the icon, so check its lower edge even when
++  // the whole icon fits inside the window. A client-view anchor also
++  // needs the top-controls fallback.
 +  const gfx::Rect bounds = anchor_widget()->GetWindowBoundsInScreen();
 +  if (anchor.IsEmpty() || !bounds.Contains(anchor) ||
-+      anchor.height() >= bounds.height() / 2) {
++      anchor.bottom() >= bounds.CenterPoint().y()) {
 +    return gfx::Rect(bounds.x() + 36, bounds.y() + 16, 1, 1);
    }
 +  return anchor;
@@ -1049,6 +1413,510 @@ index 4a3d9746005e64a49138af819aaeac56efa77254..ee2f850348c4087013bfa92309e90985
        profile_(raw_ref<Profile>::from_ptr(browser->GetProfile())),
        close_bubble_helper_(this, browser->GetTabStripModel()) {
    SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+diff --git a/chrome/browser/ui/views/qrcode_generator/BUILD.gn b/chrome/browser/ui/views/qrcode_generator/BUILD.gn
+index 37f64f073b9eea76f8f7d594accb83a82f6db5c8..baa11a583e52d2ece80b02ee68b5c35d85eb3261 100644
+--- a/chrome/browser/ui/views/qrcode_generator/BUILD.gn
++++ b/chrome/browser/ui/views/qrcode_generator/BUILD.gn
+@@ -28,6 +28,7 @@ source_set("qrcode_generator") {
+     "//chrome/browser/ui/views:layout_provider",
+     "//components/qr_code_generator",
+     "//components/sharing_message",
++    "//components/tabs:public",
+     "//components/url_formatter",
+     "//ui/base/clipboard",
+     "//ui/gfx",
+diff --git a/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.cc b/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.cc
+index fa281b385e9e975efc036cfec8a050b22161258d..d239e1805a6a43b8be66d06975aa4a0f393fcffd 100644
+--- a/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.cc
++++ b/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h"
+ 
+ #include "base/containers/span.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/strings/strcat.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -18,6 +19,7 @@
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/qr_code_generator/bitmap_generator.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/public/browser/download_manager.h"
+ #include "content/public/browser/download_request_utils.h"
+@@ -75,12 +77,19 @@ QRCodeGeneratorBubble::QRCodeGeneratorBubble(
+     base::WeakPtr<content::WebContents> web_contents,
+     base::OnceClosure on_closing,
+     const GURL& url)
+-    : LocationBarBubbleDelegateView(anchor, nullptr),
++    : LocationBarBubbleDelegateView(anchor, web_contents.get()),
+       url_(url),
+       on_closing_(std::move(on_closing)),
+       web_contents_(web_contents) {
+   CHECK(on_closing_, base::NotFatalUntil::M162);
+ 
++  if (auto* tab =
++          tabs::TabInterface::MaybeGetFromContents(web_contents.get())) {
++    tab_detaching_ = tab->RegisterWillDetach(
++        base::IgnoreArgs<tabs::TabInterface*, tabs::TabInterface::DetachReason>(
++            base::BindRepeating(&QRCodeGeneratorBubble::Hide,
++                                base::Unretained(this))));
++  }
+   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+   SetTitle(IDS_BROWSER_SHARING_QR_CODE_DIALOG_TITLE);
+ 
+@@ -97,27 +106,28 @@ void QRCodeGeneratorBubble::Show() {
+   textfield_url_->SetText(base::UTF8ToUTF16(url_.possibly_invalid_spec()));
+   textfield_url_->SelectAll(false);
+   UpdateQRContent();
+-  ShowForReason(USER_GESTURE);
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
+-  if (browser) {
+-    qrcode_action_item_ =
+-        actions::ActionManager::Get()
+-            .FindAction(kActionQrCodeGenerator,
+-                        BrowserActions::From(browser)->root_action_item())
+-            ->GetAsWeakPtr();
+-    qrcode_action_item_.get()->SetIsShowingBubble(true);
++  // Keep the action state with the source window even if focus changed.
++  auto* browser = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
++      web_contents_.get());
++  if (auto* actions = browser ? BrowserActions::From(browser) : nullptr) {
++    if (auto* item = actions::ActionManager::Get().FindAction(
++            kActionQrCodeGenerator, actions->root_action_item())) {
++      qrcode_action_item_ = item->GetAsWeakPtr();
++      item->SetIsShowingBubble(true);
++    }
+   }
++  ShowForReason(USER_GESTURE);
+ }
+ 
+ void QRCodeGeneratorBubble::Hide() {
+   if (on_closing_) {
+     std::move(on_closing_).Run();
+   }
+-  CloseBubble();
+-  if (qrcode_action_item_.get()) {
+-    qrcode_action_item_.get()->SetIsShowingBubble(false);
++  if (qrcode_action_item_) {
++    qrcode_action_item_->SetIsShowingBubble(false);
++    qrcode_action_item_.reset();
+   }
++  CloseBubble();
+ }
+ 
+ void QRCodeGeneratorBubble::UpdateQRContent() {
+@@ -407,11 +417,9 @@ void QRCodeGeneratorBubble::DownloadButtonPressed() {
+ 
+   CHECK(web_contents_);
+ 
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          web_contents_.get());
+   content::DownloadManager* download_manager =
+-      browser->GetProfile()->GetDownloadManager();
++      Profile::FromBrowserContext(web_contents_->GetBrowserContext())
++          ->GetDownloadManager();
+   net::NetworkTrafficAnnotationTag traffic_annotation =
+       net::DefineNetworkTrafficAnnotation("qr_code_save", R"(
+       semantics {
+diff --git a/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h b/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h
+index a3778f991a86e1716d617639092ddb1490113376..76bc7c4d5f11f58c15b100a1562a1fb1b3e3ee58 100644
+--- a/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h
++++ b/chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h
+@@ -8,6 +8,7 @@
+ #include <memory>
+ #include <optional>
+ 
++#include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_bubble_delegate_view.h"
+ #include "components/qr_code_generator/bitmap_generator.h"
+@@ -124,6 +125,7 @@ class QRCodeGeneratorBubble : public LocationBarBubbleDelegateView,
+ 
+   base::OnceClosure on_closing_;
+   base::WeakPtr<content::WebContents> web_contents_;
++  base::CallbackListSubscription tab_detaching_;
+ };
+ 
+ }  // namespace qrcode_generator
+diff --git a/chrome/browser/ui/views/send_tab_to_self/BUILD.gn b/chrome/browser/ui/views/send_tab_to_self/BUILD.gn
+index 038d01ef4ed028aa80af2ee509fd2abe1591f9f2..27d4e5fcc0c1afd5f9251cac8b60824aefd942bf 100644
+--- a/chrome/browser/ui/views/send_tab_to_self/BUILD.gn
++++ b/chrome/browser/ui/views/send_tab_to_self/BUILD.gn
+@@ -46,7 +46,7 @@ source_set("send_tab_to_self") {
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/send_tab_to_self",
+     "//chrome/browser/ui/views:layout_provider",
+-    "//chrome/browser/ui/views/frame:toolbar_button_provider",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views/toolbar",
+     "//components/signin/public/base",
+     "//components/signin/public/base:signin_buildflags",
+diff --git a/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.cc b/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.cc
+index 7f63d3f893017ce07f46377b194af2942a2c1d9a..6b0192654c105791a0d24a2a900561b81bd528f1 100644
+--- a/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.cc
++++ b/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.cc
+@@ -22,7 +22,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_util.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_bubble_delegate_view.h"
+ #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_device_picker_bubble_view.h"
+ #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_no_target_device_bubble_view.h"
+@@ -109,6 +109,11 @@ void SendTabToSelfBubbleController::ShowBubbleImpl(
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+           &GetWebContents());
+ 
++  auto* window = browser ? BrowserWindow::FromBrowser(browser) : nullptr;
++  if (!window || browser->IsDeleteScheduled()) {
++    return;
++  }
++
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   if (ShouldShowNoTargetDeviceQrBubble(reason, browser)) {
+     // Note: `entry_point_` should always be populated here, since it's set in
+@@ -125,49 +130,56 @@ void SendTabToSelfBubbleController::ShowBubbleImpl(
+   }
+ #endif
+ 
+-  base::WeakPtr<BrowserWindowInterface> browser_weak_ptr;
++  auto owner = browser->GetWeakPtr();
+   views::BubbleAnchor anchor;
+-  if (browser) {
+-    browser_weak_ptr = browser->GetWeakPtr();
+-    if (ShouldAnchorBubbleToAvatarPill(reason)) {
+-      anchor = AvatarToolbarButtonInterface::GetBubbleAnchor(*browser);
+-    } else if (PinnedToolbarActions* pinned_toolbar_actions =
+-                   BrowserWindow::FromBrowser(browser)
+-                       ->GetPinnedToolbarActions()) {
+-      // Show the toolbar action button.
+-      pinned_toolbar_actions->ShowActionEphemerallyInToolbar(
+-          kActionSendTabToSelf, true);
+-      pinned_toolbar_actions->GetBubbleAnchorAsync(
+-          kActionSendTabToSelf,
+-          base::BindOnce(&SendTabToSelfBubbleController::ShowBubbleWithAnchor,
+-                         weak_ptr_factory_.GetWeakPtr(), reason,
+-                         browser_weak_ptr));
+-      return;
+-    } else {
+-      anchor = ToolbarButtonProvider::From(browser)->GetBubbleAnchor(
+-          kActionSendTabToSelf);
+-    }
++  if (ShouldAnchorBubbleToAvatarPill(reason)) {
++    anchor = AvatarToolbarButtonInterface::GetBubbleAnchor(*browser);
++  } else if (auto* pinned = window->GetPinnedToolbarActions()) {
++    // Pair the temporary button with its original window even if the lookup
++    // is cancelled or the tab changes windows before the bubble closes.
++    pinned->ShowActionEphemerallyInToolbar(kActionSendTabToSelf, true);
++    base::ScopedClosureRunner cleanup(base::BindOnce(
++        [](base::WeakPtr<BrowserWindowInterface> owner) {
++          if (auto* window =
++                  owner ? BrowserWindow::FromBrowser(owner.get()) : nullptr) {
++            if (auto* actions = window->GetPinnedToolbarActions()) {
++              actions->ShowActionEphemerallyInToolbar(kActionSendTabToSelf,
++                                                      false);
++            }
++          }
++        },
++        owner));
++    pinned->GetBubbleAnchorAsync(
++        kActionSendTabToSelf,
++        base::BindOnce(&SendTabToSelfBubbleController::ShowBubbleWithAnchor,
++                       weak_ptr_factory_.GetWeakPtr(), reason, owner,
++                       std::move(cleanup)));
++    return;
+   }
+ 
+-  ShowBubbleWithAnchor(reason, browser_weak_ptr, std::move(anchor));
++  ShowBubbleWithAnchor(reason, owner, base::ScopedClosureRunner(),
++                       std::move(anchor));
+ }
+ 
+ void SendTabToSelfBubbleController::ShowBubbleWithAnchor(
+     EntryPointDisplayReason reason,
+     base::WeakPtr<BrowserWindowInterface> browser,
++    base::ScopedClosureRunner hide_pinned_action,
+     BubbleAnchorResult anchor) {
+-  if (!anchor.has_value()) {
+-    if (!browser) {
+-      return;
+-    }
+-    // PinnedToolbarActions failed to find an anchor. Try ToolbarButtonProvider
+-    // as it has fallback anchor logic.
+-    auto new_anchor = ToolbarButtonProvider::From(browser.get())
+-                          ->GetBubbleAnchor(kActionSendTabToSelf);
+-    if (new_anchor.IsNull()) {
++  // A pinned button lookup may finish after the tab moved or closed.
++  if (!browser || browser->IsDeleteScheduled() ||
++      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
++          &GetWebContents()) != browser.get()) {
++    return;
++  }
++  const bool anchored_to_avatar = ShouldAnchorBubbleToAvatarPill(reason) &&
++                                  anchor.has_value() && !anchor->IsNull();
++  if (!anchor.has_value() || anchor->IsNull()) {
++    anchor = bubble_anchor_util::GetToolbarBubbleAnchor(browser.get(),
++                                                        kActionSendTabToSelf);
++    if (anchor->IsNull()) {
+       return;
+     }
+-    anchor = new_anchor;
+   }
+ 
+   size_t device_count = 0;
+@@ -205,27 +217,20 @@ void SendTabToSelfBubbleController::ShowBubbleWithAnchor(
+   views::Widget* widget =
+       views::BubbleDialogDelegateView::CreateBubble(std::move(bubble_view));
+   widget_observation_.Observe(widget);
+-  is_bubble_anchored_to_avatar_pill_ =
+-      browser && ShouldAnchorBubbleToAvatarPill(reason);
+-  if (!is_bubble_anchored_to_avatar_pill_) {
++  hide_pinned_action_ = std::move(hide_pinned_action);
++  if (!anchored_to_avatar) {
+     send_tab_to_self_bubble_view_->SetHighlightedElement(
+         kPinnedToolbarActionSendTabToSelfElementId);
+   }
+-  // This is always triggered due to a user gesture, c.f. method
+-  // documentation.
+-  send_tab_to_self_bubble_view_->ShowForReason(
+-      LocationBarBubbleDelegateView::USER_GESTURE);
+-
+-  if (browser) {
+-    send_tab_to_self_action_item_ = actions::ActionManager::Get().FindAction(
+-        kActionSendTabToSelf,
+-        BrowserActions::From(browser.get())->root_action_item());
+-    // The toolbar might not have this action button (e.g. non-normal browser
+-    // windows).
+-    if (send_tab_to_self_action_item_) {
+-      send_tab_to_self_action_item_->SetIsShowingBubble(true);
++  if (auto* actions = BrowserActions::From(browser.get())) {
++    if (auto* item = actions::ActionManager::Get().FindAction(
++            kActionSendTabToSelf, actions->root_action_item())) {
++      send_tab_to_self_action_item_ = item->GetAsWeakPtr();
++      item->SetIsShowingBubble(true);
+     }
+   }
++  send_tab_to_self_bubble_view_->ShowForReason(
++      LocationBarBubbleDelegateView::USER_GESTURE);
+ }
+ 
+ bool SendTabToSelfBubbleController::IsBubbleShown() const {
+@@ -292,27 +297,9 @@ void SendTabToSelfBubbleController::OnWidgetDestroying(views::Widget* widget) {
+   entry_point_ = std::nullopt;
+   if (send_tab_to_self_action_item_) {
+     send_tab_to_self_action_item_->SetIsShowingBubble(false);
+-    send_tab_to_self_action_item_ = nullptr;
+-  }
+-  if (is_bubble_anchored_to_avatar_pill_) {
+-    is_bubble_anchored_to_avatar_pill_ = false;
+-    return;
+-  }
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          &GetWebContents());
+-  if (browser) {
+-    // Runs while the widget is being destroyed, which happens as the window
+-    // goes away.
+-    BrowserWindow* const browser_window = BrowserWindow::FromBrowser(browser);
+-    if (PinnedToolbarActions* pinned_toolbar_actions =
+-            browser_window ? browser_window->GetPinnedToolbarActions()
+-                           : nullptr) {
+-      // Hide the toolbar action button.
+-      pinned_toolbar_actions->ShowActionEphemerallyInToolbar(
+-          kActionSendTabToSelf, false);
+-    }
++    send_tab_to_self_action_item_.reset();
+   }
++  hide_pinned_action_.RunAndReset();
+ }
+ 
+ bool SendTabToSelfBubbleController::ShouldShowNoTargetDeviceQrBubble(
+diff --git a/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h b/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h
+index d4b63bae2fe5075e74212f3454ee2c53974a5a37..cc5a6e62ef7f0b3d1f80437b838f8414ea08e6fa 100644
+--- a/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h
++++ b/chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h
+@@ -9,7 +9,9 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
+ #include "components/send_tab_to_self/entry_point_display_reason.h"
+@@ -103,6 +105,7 @@ class SendTabToSelfBubbleController
+   // the anchor is ready.
+   void ShowBubbleWithAnchor(EntryPointDisplayReason reason,
+                             base::WeakPtr<BrowserWindowInterface> browser,
++                            base::ScopedClosureRunner hide_pinned_action,
+                             BubbleAnchorResult anchor);
+ 
+   // content::WebContentsObserver:
+@@ -122,14 +125,14 @@ class SendTabToSelfBubbleController
+   // Weak reference. Will be nullptr if no bubble is currently shown.
+   raw_ptr<LocationBarBubbleDelegateView> send_tab_to_self_bubble_view_ =
+       nullptr;
+-  // True if the currently shown bubble is anchored to the avatar pill.
+-  bool is_bubble_anchored_to_avatar_pill_ = false;
+   // True if the cross-device sign-in QR code bubble is currently shown.
+   bool is_qr_bubble_showing_ = false;
+ 
+   std::optional<ShareEntryPoint> entry_point_;
+ 
+-  raw_ptr<actions::ActionItem> send_tab_to_self_action_item_ = nullptr;
++  // The tab can leave the original window before its widget closes.
++  base::ScopedClosureRunner hide_pinned_action_;
++  base::WeakPtr<actions::ActionItem> send_tab_to_self_action_item_;
+ 
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+       widget_observation_{this};
+diff --git a/chrome/browser/ui/views/sharing/BUILD.gn b/chrome/browser/ui/views/sharing/BUILD.gn
+index 1c107cc7e9221f28d296827e3ffb7b65c367d845..b1a8ab1bc38212627aa861b814d846ab4a3ec0cb 100644
+--- a/chrome/browser/ui/views/sharing/BUILD.gn
++++ b/chrome/browser/ui/views/sharing/BUILD.gn
+@@ -39,7 +39,7 @@ source_set("impl") {
+     "//chrome/browser/ui/views:layout_provider",
+     "//chrome/browser/ui/views/accessibility",
+     "//chrome/browser/ui/views/controls",
+-    "//chrome/browser/ui/views/frame:toolbar_button_provider",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//components/sharing_message",
+     "//components/sync/protocol",
+     "//components/sync_device_info",
+diff --git a/chrome/browser/ui/views/sharing/sharing_dialog_view.cc b/chrome/browser/ui/views/sharing/sharing_dialog_view.cc
+index a12edf30124754c684b08680f7022e28eef9bd0d..b174f5eacf3de8819d8ae3a74ee7c9dd0eee2f1e 100644
+--- a/chrome/browser/ui/views/sharing/sharing_dialog_view.cc
++++ b/chrome/browser/ui/views/sharing/sharing_dialog_view.cc
+@@ -14,7 +14,6 @@
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/controls/hover_button.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "components/sharing_message/sharing_app.h"
+ #include "components/sharing_message/sharing_metrics.h"
+ #include "components/sync/protocol/sync_enums.pb.h"
+diff --git a/chrome/browser/ui/views/sharing/sharing_window_controller.cc b/chrome/browser/ui/views/sharing/sharing_window_controller.cc
+index bb2c4ee3872291a68acf09258798501ac2df8118..32173b94d6dedd6d6a198632a57235f1ed92f19c 100644
+--- a/chrome/browser/ui/views/sharing/sharing_window_controller.cc
++++ b/chrome/browser/ui/views/sharing/sharing_window_controller.cc
+@@ -7,7 +7,7 @@
+ #include <utility>
+ 
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/sharing/sharing_dialog_view.h"
+ 
+ DEFINE_USER_DATA(SharingWindowController);
+@@ -29,7 +29,10 @@ SharingDialog* SharingWindowController::ShowSharingDialog(
+     content::WebContents* contents,
+     SharingDialogData data) {
+   views::BubbleAnchor anchor =
+-      ToolbarButtonProvider::From(&*browser_)->GetBubbleAnchor(std::nullopt);
++      bubble_anchor_util::GetToolbarBubbleAnchor(&*browser_, std::nullopt);
++  if (anchor.IsNull()) {
++    return nullptr;
++  }
+   auto dialog_view = std::make_unique<SharingDialogView>(
+       std::move(anchor), contents, std::move(data));
+   auto* dialog_view_ptr = dialog_view.get();
+diff --git a/chrome/browser/ui/views/sharing_hub/BUILD.gn b/chrome/browser/ui/views/sharing_hub/BUILD.gn
+index f6fe4ca5007feff7f5c41356debcb2ea5233359a..2ebe0ed7d1737709b32dbf95b8405a8b46d20afa 100644
+--- a/chrome/browser/ui/views/sharing_hub/BUILD.gn
++++ b/chrome/browser/ui/views/sharing_hub/BUILD.gn
+@@ -42,6 +42,7 @@ source_set("impl") {
+     "//chrome/browser/ui/sharing_hub",
+     "//chrome/browser/ui/views:layout_provider",
+     "//components/omnibox/browser:vector_icons",
++    "//components/tabs:public",
+     "//components/url_formatter",
+     "//ui/strings:ui_strings",
+   ]
+diff --git a/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc b/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc
+index 901c8da49147708bcaf0649b74159a5b96ec51ea..f20cee526215b0e808a03fc08553f850de646b6f 100644
+--- a/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc
++++ b/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc
+@@ -12,6 +12,7 @@
+ #include "base/feature_list.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/strings/strcat.h"
+ #include "base/task/thread_pool.h"
+@@ -19,14 +20,13 @@
+ #include "chrome/browser/image_editor/image_editor_component_info.h"
+ #include "chrome/browser/image_editor/screenshot_flow.h"
+ #include "chrome/browser/profiles/profile.h"
+-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/download_manager.h"
+ #include "content/public/browser/download_request_utils.h"
+ #include "content/public/browser/web_contents.h"
+@@ -61,10 +61,16 @@ ScreenshotCapturedBubble::ScreenshotCapturedBubble(
+     content::WebContents* web_contents,
+     const gfx::Image& image,
+     Profile* profile)
+-    : LocationBarBubbleDelegateView(anchor, nullptr),
++    : LocationBarBubbleDelegateView(anchor, web_contents),
+       image_(image),
+       web_contents_(web_contents->GetWeakPtr()),
+       profile_(profile) {
++  if (auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents)) {
++    tab_detaching_ = tab->RegisterWillDetach(
++        base::IgnoreArgs<tabs::TabInterface*, tabs::TabInterface::DetachReason>(
++            base::BindRepeating(&ScreenshotCapturedBubble::CloseBubble,
++                                base::Unretained(this))));
++  }
+   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+   SetTitle(IDS_BROWSER_SHARING_SCREENSHOT_POST_CAPTURE_TITLE);
+ }
+@@ -186,11 +192,7 @@ void ScreenshotCapturedBubble::DownloadButtonPressed() {
+     return;
+   }
+ 
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          web_contents_.get());
+-  content::DownloadManager* download_manager =
+-      browser->GetProfile()->GetDownloadManager();
++  content::DownloadManager* download_manager = profile_->GetDownloadManager();
+   // TODO(crbug.com/40753957): Update the annotation's |setting| and
+   // |chrome_policy| fields once the Sharing Hub is landed.
+   net::NetworkTrafficAnnotationTag traffic_annotation =
+diff --git a/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h b/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h
+index 6f6579e9838f6ac33cd26e71b10cdabe3a99acb6..cf593c0e59d894718844555ee42b7bc5ce557ecc 100644
+--- a/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h
++++ b/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h
+@@ -7,6 +7,7 @@
+ 
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/files/file_path.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -67,6 +68,7 @@ class ScreenshotCapturedBubble : public LocationBarBubbleDelegateView {
+   const gfx::Image image_;
+ 
+   base::WeakPtr<content::WebContents> web_contents_;
++  base::CallbackListSubscription tab_detaching_;
+ 
+   raw_ptr<Profile> profile_;
+ 
 diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
 index 424636e5c013cc3ae90385e53add0621d31ffce6..c755a000d7cb1bedde50dcaf0b22ced11ae6afe0 100644
 --- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
@@ -1111,6 +1979,29 @@ index 427ded25ec4543b07d552b8b5e04b7e84d6fa700..3af678f7c21ad6ea7b4ecdc96aa738ab
      return nullptr;
    }
  
+diff --git a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
+index 9f2b21032c048d8deb3413b1eb1ef22a87aaa4b0..ec49d579e633eede692c6c61ebeab0569103d622 100644
+--- a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
++++ b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
+@@ -1366,8 +1366,16 @@ FedCmAccountSelectionView::GetURLLoaderFactory() {
+ }
+ 
+ views::View* FedCmAccountSelectionView::GetAnchorView() {
+-  return BrowserElementsViews::From(tab_->GetBrowserWindowInterface())
+-      ->RetrieveView(kActiveContentsWebViewRetrievalId);
++  auto* elements =
++      BrowserElementsViews::From(tab_->GetBrowserWindowInterface());
++  if (auto* view = elements->RetrieveView(kActiveContentsWebViewRetrievalId)) {
++    return view;
++  }
++
++  // WebUI embeds tabs without a per-tab WebView. Anchor to the host window
++  // for parenting. The bubble still positions itself using the tab's bounds.
++  auto* widget = elements->GetPrimaryWindowWidget();
++  return widget ? widget->GetClientContentsView() : nullptr;
+ }
+ 
+ AccountSelectionViewBase* FedCmAccountSelectionView::CreateDialogView(
 diff --git a/chrome/browser/ui/webauthn/sheet_models.cc b/chrome/browser/ui/webauthn/sheet_models.cc
 index f1fe13b92776e28f8cd68f09aba02e1be1a1142a..7f41deae3b2778faacb41ac0479de2de92b5fde1 100644
 --- a/chrome/browser/ui/webauthn/sheet_models.cc
@@ -1157,3 +2048,40 @@ index f1fe13b92776e28f8cd68f09aba02e1be1a1142a..7f41deae3b2778faacb41ac0479de2de
    return u"";
  }
  
+diff --git a/chrome/browser/ui/webid/identity_dialog_controller.cc b/chrome/browser/ui/webid/identity_dialog_controller.cc
+index d9c83dc3b20d0b77c60755bc24733f90f890de60..27eeba3caee6e1aa5be552256663400cb1fb4478 100644
+--- a/chrome/browser/ui/webid/identity_dialog_controller.cc
++++ b/chrome/browser/ui/webid/identity_dialog_controller.cc
+@@ -805,19 +805,25 @@ void IdentityDialogController::SetActingTaskIdForTesting(
+ }
+ 
+ bool IdentityDialogController::TrySetAccountView() {
++#if !BUILDFLAG(IS_ANDROID)
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(rp_web_contents_);
++  // An IdP response can arrive between removal and insertion. Even a
++  // previously created account view needs a current, non-DevTools window.
++  if (tab) {
++    auto* browser = tab->GetBrowserWindowInterface();
++    if (!browser || browser->IsDeleteScheduled() ||
++        browser->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++      return false;
++    }
++  }
++#endif
+   if (account_view_) {
+     return true;
+   }
+ #if BUILDFLAG(IS_ANDROID)
+   account_view_ = AccountSelectionView::Create(this);
+ #else
+-  tabs::TabInterface* tab =
+-      tabs::TabInterface::MaybeGetFromContents(rp_web_contents_);
+-  // FedCM is supported in general web content, but not in chrome UI. Of the
+-  // BrowserWindow types, devtools show Chrome UI and the rest show general web
+-  // content.
+-  if (!tab || tab->GetBrowserWindowInterface()->GetType() ==
+-                  BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++  if (!tab) {
+     return false;
+   }
+   account_view_ = std::make_unique<webid::FedCmAccountSelectionView>(this, tab);

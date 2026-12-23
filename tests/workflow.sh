@@ -31,6 +31,15 @@ git init -q "$tmp/upstream"
 mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
 cp -R justfile scripts args.gn "$tmp/app/"
 cd "$tmp/app"
+mkdir tests
+cat > tests/macos_shutdown.py <<'PYTHON'
+import sys
+from pathlib import Path
+
+app = Path(sys.argv[1])
+assert app == Path.cwd() / "out/Local/Afterglow.app"
+app.with_suffix(".shutdown-tested").touch()
+PYTHON
 export PATH="$PWD/depot_tools:$PATH"
 echo 1.0.0.0 > chromium_version.txt
 cat > depot_tools/gclient <<'SH'
@@ -72,8 +81,8 @@ cat > depot_tools/autoninja <<'SH'
 #!/bin/sh
 case "$*" in
     "-C out/Local chrome"|"-C out/Local -j 10 chrome") ;;
-    "-C out/Local chrome/browser/ui/webui_browser:afterglow_unit_tests chrome/browser/ui/webui_browser:afterglow_browser_tests")
-        for name in afterglow_unit_tests afterglow_browser_tests; do
+    "-C out/Local chrome/browser/ui/webui_browser:afterglow_unit_tests chrome/browser/ui/webui_browser:afterglow_worker_tests chrome/browser/ui/webui_browser:afterglow_browser_tests")
+        for name in afterglow_unit_tests afterglow_worker_tests afterglow_browser_tests; do
             cat > "out/Local/$name" <<'TEST'
 #!/bin/sh
 set -eu
@@ -81,7 +90,8 @@ test "$2" = --test-launcher-jobs=1
 test "$3" = --test-launcher-retry-limit=0
 test "$4" = --headless
 case "$1" in
-    --gtest_filter=*BubbleAnchorUtil*TabsStripServiceMojoTraitsTest.*) test "$#" = 4 ;;
+    --gtest_filter=*BubbleAnchorUtil*TabsStripServiceMojoTraitsTest.*KeychainKeyProvider*CodeSignCloneManagerTest.*) test "$#" = 4 ;;
+    '--gtest_filter=WorkerWatcherTest.*') test "$#" = 4 ;;
     --gtest_filter=WebUIBrowserTest.*WebUIBrowserSurfaceEmbedPixelTest.*WorkspaceMigrationBrowserTest.*AfterglowMenusTest.*)
         test "$5" = --no-proxy-server
         test "$6" = '--screen-info={3024x1964 devicePixelRatio=2}'
@@ -110,7 +120,9 @@ src=chromium/src
 test -f "$src/out/Local/Afterglow.app"
 AFTERGLOW_JOBS=10 just build
 just native
+test -f "$src/out/Local/Afterglow.shutdown-tested"
 test -f "$src/out/Local/afterglow_unit_tests.ran"
+test -f "$src/out/Local/afterglow_worker_tests.ran"
 test -f "$src/out/Local/afterglow_browser_tests.ran"
 mkdir -p "$src/chrome/app" "$src/chrome/browser/ui/webui_browser"
 echo branded > "$src/chrome/app/brand.cc"
@@ -122,11 +134,28 @@ echo quoted > "$src/chrome/browser/ui/webui_browser/quoted\".cc"
 cat > "$tmp/features" <<'FEATURES'
 009-strings chrome/app/chromium_strings.grd
 015-settings chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+040-macos chrome/browser/chrome_browser_main_mac.h
+040-macos chrome/browser/chrome_browser_main_mac.mm
+040-macos chrome/browser/lifetime/application_lifetime_desktop.cc
+040-macos chrome/browser/mac/code_sign_clone_manager.h
+040-macos chrome/browser/mac/code_sign_clone_manager.mm
+040-macos chrome/browser/mac/code_sign_clone_manager_unittest.mm
+040-macos components/os_crypt/async/browser/keychain_key_provider.h
+040-macos components/os_crypt/async/browser/keychain_key_provider.mm
+040-macos components/os_crypt/async/browser/keychain_key_provider_unittest.mm
+040-macos content/browser/browser_process_io_thread.cc
+040-macos third_party/blink/renderer/modules/webgl/BUILD.gn
+040-macos third_party/blink/renderer/modules/webgl/DEPS
+040-macos third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
+040-macos ui/gl/init/BUILD.gn
+040-macos ui/gl/init/gl_initializer_angle.cc
+040-macos ui/gl/init/gl_initializer_angle.h
 040-macos chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 040-macos components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
 040-macos components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
 040-macos components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
 040-macos components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+040-macos content/browser/renderer_host/browser_compositor_view_mac.mm
 040-macos chrome/browser/ui/webui_browser/workspace_material_mac.h
 040-macos chrome/browser/ui/webui_browser/workspace_material_mac.mm
 051-workspace-database chrome/browser/ui/webui_browser/workspace_database.cc
@@ -146,11 +175,17 @@ cat > "$tmp/features" <<'FEATURES'
 057-menus chrome/browser/ui/webui_browser/workspace_menus_mac.mm
 058-restoration chrome/browser/ui/webui_browser/workspace_restore.cc
 058-restoration chrome/browser/ui/webui_browser/workspace_session.h
+058-restoration components/performance_manager/worker_watcher.cc
+058-restoration components/performance_manager/worker_watcher_unittest.cc
 059-bindings chrome/browser/ui/webui_browser/browser.mojom
 060-browser chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 063-downloads chrome/browser/resources/downloads/manager.css
+065-bubbles chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+065-bubbles chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc
+065-bubbles chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc
 065-bubbles chrome/browser/ui/views/bubble_anchor_util_views.cc
 065-bubbles chrome/browser/ui/views/passwords/password_bubble_view_base.cc
+065-bubbles chrome/browser/ui/webid/identity_dialog_controller.cc
 070-focus content/browser/renderer_host/render_frame_host_impl.cc
 070-focus content/browser/web_contents/web_contents_impl.cc
 FEATURES

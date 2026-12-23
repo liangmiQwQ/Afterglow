@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5b67760b3 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0effa7ab816fb5abef8b3cc8fa60d901ba53d54d 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,68 +2,129 @@
+@@ -2,68 +2,148 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -168,9 +168,25 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 +#include "chrome/browser/ui/webui_browser/workspace_service.h"
 +#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/image_editor/screenshot_flow.h"
++#include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
++#include "chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.h"
++#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
++#include "chrome/browser/ui/sharing_hub/sharing_hub_window_controller.h"
++#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
++#include "chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.h"
 +#include "chrome/browser/ui/views/passwords/biometric_authentication_for_filling_bubble_view.h"
++#include "chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h"
++#include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_promo_bubble_view.h"
++#include "chrome/browser/ui/views/sharing/sharing_dialog_view.h"
++#include "chrome/browser/ui/views/sharing/sharing_window_controller.h"
++#include "chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h"
++#include "chrome/browser/ui/views/sharing_hub/sharing_hub_bubble_view_impl.h"
++#include "chrome/browser/ui/webid/identity_dialog_controller.h"
 +#include "chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h"
++#include "components/autofill/content/browser/content_autofill_client.h"
++#include "components/autofill/core/browser/payments/payments_autofill_client.h"
 +#endif
  #include "chrome/common/chrome_features.h"
 +#include "chrome/common/chrome_paths.h"
@@ -228,14 +244,28 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +#include "device/fido/mac/scoped_icloud_keychain_test_environment.h"
 +#include "ui/base/clipboard/test/clipboard_test_util.h"
 +#include "ui/base/clipboard/test/test_clipboard.h"
++#include "ui/base/interaction/element_test_util.h"
++#include "ui/compositor/compositor.h"
 +#include "ui/gfx/codec/png_codec.h"
++#include "ui/views/widget/widget_delegate.h"
 +#include "ui/views/window/client_view.h"
 +#endif
 +
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/test/base/scoped_channel_override.h"
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
-@@ -89,6 +150,26 @@ class WebUIBrowserTest : public InProcessBrowserTest {
+@@ -85,10 +165,37 @@ class WebUIBrowserTest : public InProcessBrowserTest {
+     InProcessBrowserTest::SetUpOnMainThread();
+   }
+ 
++  void OpenTransferTab() {
++    ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++        browser(), embedded_https_test_server().GetURL("/title2.html"),
++        ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++  }
++
+  private:
    base::test::ScopedFeatureList scoped_feature_list_;
  };
  
@@ -262,7 +292,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
  class FakeBookmarkBarPage : public bookmark_bar::mojom::Page {
   public:
    mojo::PendingRemote<bookmark_bar::mojom::Page> BindAndGetRemote() {
-@@ -185,6 +266,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -185,6 +292,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
    ASSERT_TRUE(web_contents);
    EXPECT_TRUE(content::WaitForLoadStop(web_contents));
  
@@ -275,7 +305,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,6 +286,2760 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +312,3122 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -1932,6 +1962,103 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +  )JS"));
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, DetachedWindowCoordinates) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return page->GetSurfaceEmbedConnector() || page->GetOuterWebContents();
++  }));
++  content::WaitForHitTestData(page->GetPrimaryMainFrame());
++  auto* view = page->GetRenderWidgetHostView();
++  ASSERT_TRUE(view);
++  auto* compositor = window->widget()->GetCompositor();
++  ASSERT_TRUE(compositor);
++  auto* root = compositor->root_layer();
++  ASSERT_TRUE(root);
++
++  // Autofill can request field coordinates after the window detaches its
++  // layer tree but before the embedded page goes away.
++  const gfx::PointF field(10, 20);
++  const auto attached = view->TransformPointToRootCoordSpaceF(field);
++  compositor->SetRootLayer(nullptr);
++  const auto detached = view->TransformPointToRootCoordSpaceF(field);
++  compositor->SetRootLayer(root);
++  EXPECT_EQ(field, detached);
++  EXPECT_EQ(attached, view->TransformPointToRootCoordSpaceF(field));
++}
++
++// A passive FedCM request used to abort when the embedded tab had no native
++// WebView to parent the account chooser. Only the identity provider is fake.
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, FedCmAccountChooser) {
++  using Interceptor = content::URLLoaderInterceptor;
++  Interceptor provider(
++      base::BindLambdaForTesting([](Interceptor::RequestParams* params) {
++        const auto& url = params->url_request.url;
++        if (url.host() != "idp.test") {
++          return false;
++        }
++        std::string body;
++        if (url.path() == "/.well-known/web-identity") {
++          body = R"({"provider_urls":["https://idp.test/config"]})";
++        } else if (url.path() == "/config") {
++          body = R"({"accounts_endpoint":"/accounts","login_url":"/login",
++                     "id_assertion_endpoint":"/assertion"})";
++        } else if (url.path() == "/accounts") {
++          body = R"({"accounts":[{"id":"1","name":"Alex",
++                     "email":"alex@idp.test","approved_clients":["test"]}]})";
++        } else {
++          return false;
++        }
++        Interceptor::WriteResponse(
++            "HTTP/1.1 200 OK\nContent-Type: application/json\n\n", body,
++            params->client.get());
++        return true;
++      }));
++
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return page->GetVisibility() == content::Visibility::VISIBLE &&
++           !page->GetViewBounds().IsEmpty();
++  }));
++  ASSERT_TRUE(content::ExecJs(page, R"JS(
++    window.request = new AbortController();
++    window.result = navigator.credentials.get({
++      mediation: "required",
++      identity: {providers: [{configURL: "https://idp.test/config",
++                              clientId: "test"}]},
++      signal: request.signal
++    }).catch(error => error.name);
++    true;
++  )JS"));
++
++  auto visible_chooser = [&]() -> views::Widget* {
++    for (views::Widget* widget :
++         views::Widget::GetAllOwnedWidgets(window->widget()->GetNativeView())) {
++      auto* delegate = widget->widget_delegate();
++      if (widget->IsVisible() && delegate &&
++          delegate->GetAccessibleWindowTitle().contains(u"idp.test")) {
++        return widget;
++      }
++    }
++    return nullptr;
++  };
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return visible_chooser() != nullptr; }));
++  const auto bounds = visible_chooser()->GetWindowBoundsInScreen();
++  EXPECT_FALSE(bounds.IsEmpty());
++  EXPECT_TRUE(page->GetViewBounds().Contains(bounds))
++      << page->GetViewBounds().ToString() << " vs " << bounds.ToString();
++  EXPECT_EQ("AbortError", content::EvalJs(page, "request.abort(); result"));
++  EXPECT_TRUE(base::test::RunUntil([&] { return !visible_chooser(); }));
++}
++
 +// Drive the browser's real WebAuthn path from a secure loopback tab. Only
 +// the Apple provider is simulated. The provider cancels after dispatch.
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ApplePasskeyRequest) {
@@ -2668,6 +2795,223 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +}
 +
 +#if BUILDFLAG(IS_MAC)
++// The WebUI shell has no native toolbar. A dialog must be a visible child
++// of the window that owns the tab, and closing it must release the widget.
++template <typename T>
++void CheckSidebarBubble(BrowserWindowInterface* browser) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  ASSERT_TRUE(window);
++  for (views::Widget* widget :
++       views::Widget::GetAllOwnedWidgets(window->widget()->GetNativeView())) {
++    if (views::AsViewClass<T>(widget->GetClientContentsView())) {
++      EXPECT_TRUE(widget->IsVisible());
++      EXPECT_FALSE(widget->GetWindowBoundsInScreen().IsEmpty());
++      auto weak_widget = widget->GetWeakPtr();
++      widget->Close();
++      EXPECT_TRUE(base::test::RunUntil([&] { return !weak_widget; }));
++      return;
++    }
++  }
++  FAIL() << "No owned " << T::MetaData()->type_name();
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSharingHub) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  chrome::SharingHub(browser());
++  CheckSidebarBubble<sharing_hub::SharingHubBubbleViewImpl>(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarScreenshotResult) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* controller = sharing_hub::SharingHubWindowController::From(browser());
++  ASSERT_TRUE(controller);
++  SkBitmap image;
++  image.allocN32Pixels(32, 32);
++  image.eraseColor(SK_ColorBLUE);
++  controller->ShowScreenshotCapturedBubble(
++      browser()->tab_strip_model()->GetActiveWebContents(),
++      gfx::Image::CreateFrom1xBitmap(image));
++  CheckSidebarBubble<sharing_hub::ScreenshotCapturedBubble>(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSharingError) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* controller = SharingWindowController::From(browser());
++  ASSERT_TRUE(controller);
++  SharingDialogData data;
++  data.prefix = SharingFeatureName::kSmsRemoteFetcher;
++  data.title = u"Sharing";
++  data.error_text = u"Device unavailable";
++  base::test::TestFuture<void> closed;
++  data.close_callback = base::IgnoreArgs<SharingDialog*>(closed.GetCallback());
++  controller->ShowSharingDialog(
++      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data));
++  ASSERT_NO_FATAL_FAILURE(CheckSidebarBubble<SharingDialogView>(browser()));
++  EXPECT_TRUE(closed.IsReady());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarQRCodeReopens) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  for (int i = 0; i < 2; ++i) {
++    ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_QRCODE_GENERATOR));
++    ASSERT_NO_FATAL_FAILURE(
++        CheckSidebarBubble<qrcode_generator::QRCodeGeneratorBubble>(browser()));
++  }
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSendTab) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_SEND_TAB_TO_SELF));
++  CheckSidebarBubble<send_tab_to_self::SendTabToSelfSignInPromoBubbleView>(
++      browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SharingHubDuringTabTransfer) {
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* model = browser()->GetTabStripModel();
++  auto* page = model->GetActiveWebContents();
++  auto* controller =
++      sharing_hub::SharingHubBubbleController::CreateOrGetFromWebContents(page);
++  share::ShareAttempt attempt(page);
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  controller->ShowBubble(attempt);
++  EXPECT_FALSE(controller->sharing_hub_bubble_view());
++  model->AppendTab(std::move(tab), true);
++  controller->ShowBubble(attempt);
++  CheckSidebarBubble<sharing_hub::SharingHubBubbleViewImpl>(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, FedCmDuringTabTransfer) {
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* model = browser()->GetTabStripModel();
++  IdentityDialogController controller(model->GetActiveWebContents());
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  EXPECT_FALSE(controller.ShowErrorDialog(
++      content::RelyingPartyData(u"rp.test", u""), "idp.test",
++      blink::mojom::RpContext::kSignIn, blink::mojom::RpMode::kPassive,
++      content::IdentityProviderMetadata(), std::nullopt, base::DoNothing(),
++      base::DoNothing()));
++  model->AppendTab(std::move(tab), true);
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, AutofillDuringTabTransfer) {
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* model = browser()->GetTabStripModel();
++  auto* client = autofill::ContentAutofillClient::FromWebContents(
++      model->GetActiveWebContents());
++  ASSERT_TRUE(client);
++  auto* payments = client->GetPaymentsAutofillClient();
++  ASSERT_TRUE(payments);
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  EXPECT_FALSE(payments->IsTabModalPopup());
++  model->AppendTab(std::move(tab), true);
++  EXPECT_FALSE(payments->IsTabModalPopup());
++}
++
++// An image can finish processing while the source tab is between windows.
++// Preserve the successful copy without opening a dialog on another page.
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ScreenshotDuringTabTransfer) {
++  auto* clipboard = ui::TestClipboard::CreateForCurrentThread();
++  base::ScopedClosureRunner cleanup(
++      base::BindOnce(&ui::Clipboard::DestroyClipboardForCurrentThread));
++  auto* model = browser()->GetTabStripModel();
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* controller = sharing_hub::ScreenshotCapturedBubbleController::Get(
++      model->GetActiveWebContents());
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  SkBitmap image;
++  image.allocN32Pixels(32, 32);
++  image.eraseColor(SK_ColorBLUE);
++  controller->ShowBubble({gfx::Image::CreateFrom1xBitmap(image),
++                          gfx::Rect(32, 32),
++                          image_editor::ScreenshotCaptureResultCode::SUCCESS});
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  for (views::Widget* widget :
++       views::Widget::GetAllOwnedWidgets(window->widget()->GetNativeView())) {
++    EXPECT_FALSE(views::AsViewClass<sharing_hub::ScreenshotCapturedBubble>(
++        widget->GetClientContentsView()));
++  }
++  model->AppendTab(std::move(tab), true);
++  auto copied = gfx::PNGCodec::Decode(ui::clipboard_test_util::ReadPng(
++      clipboard, ui::ClipboardBuffer::kCopyPaste, nullptr));
++  ASSERT_EQ(32, copied.width());
++  EXPECT_EQ(SK_ColorBLUE, copied.getColor(0, 0));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, FileAccessCloseThenHide) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  FileSystemAccessUsageBubbleView::Usage usage;
++  usage.writable_files.emplace_back(FILE_PATH_LITERAL("/test/report.txt"));
++  FileSystemAccessUsageBubbleView::ShowBubble(
++      page, page->GetPrimaryMainFrame()->GetLastCommittedOrigin(),
++      std::move(usage));
++  auto* bubble = FileSystemAccessUsageBubbleView::GetBubble();
++  ASSERT_TRUE(bubble);
++  auto widget = bubble->GetWidget()->GetWeakPtr();
++  FileSystemAccessUsageBubbleView::CloseCurrentBubble();
++  ASSERT_TRUE(widget);
++  EXPECT_FALSE(FileSystemAccessUsageBubbleView::GetBubble());
++  // Visibility can change before the widget finishes closing.
++  bubble->OnVisibilityChanged(content::Visibility::HIDDEN);
++  EXPECT_TRUE(base::test::RunUntil([&] { return !widget; }));
++  EXPECT_FALSE(FileSystemAccessUsageBubbleView::GetBubble());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ScreenshotBubbleDuringTabTransfer) {
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* model = browser()->GetTabStripModel();
++  auto* controller = sharing_hub::SharingHubWindowController::From(browser());
++  ASSERT_TRUE(controller);
++  SkBitmap image;
++  image.allocN32Pixels(32, 32);
++  image.eraseColor(SK_ColorBLUE);
++  auto* bubble = controller->ShowScreenshotCapturedBubble(
++      model->GetActiveWebContents(), gfx::Image::CreateFrom1xBitmap(image));
++  ASSERT_TRUE(bubble);
++  auto widget = bubble->GetWidget()->GetWeakPtr();
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  EXPECT_TRUE(!widget || widget->IsClosed());
++  model->AppendTab(std::move(tab), true);
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, QRCodeDuringTabTransfer) {
++  auto* model = browser()->GetTabStripModel();
++  ASSERT_NO_FATAL_FAILURE(OpenTransferTab());
++  auto* controller = qrcode_generator::QRCodeGeneratorBubbleController::Get(
++      model->GetActiveWebContents());
++  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_QRCODE_GENERATOR));
++  ASSERT_TRUE(controller->qrcode_generator_bubble_view());
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  EXPECT_FALSE(controller->IsBubbleShown());
++  model->AppendTab(std::move(tab), true);
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarFileAccessUsage) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  FileSystemAccessUsageBubbleView::Usage usage;
++  usage.readable_files.emplace_back(FILE_PATH_LITERAL("/test/report.txt"));
++  FileSystemAccessUsageBubbleView::ShowBubble(
++      page, page->GetPrimaryMainFrame()->GetLastCommittedOrigin(),
++      std::move(usage));
++  ASSERT_TRUE(FileSystemAccessUsageBubbleView::GetBubble());
++  EXPECT_FALSE(FileSystemAccessUsageBubbleView::GetBubble()
++                   ->GetWidget()
++                   ->widget_delegate()
++                   ->GetAccessibleWindowTitle()
++                   .empty());
++  CheckSidebarBubble<FileSystemAccessUsageBubbleView>(browser());
++  EXPECT_FALSE(FileSystemAccessUsageBubbleView::GetBubble());
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarPasswordPrompt) {
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
 +  ASSERT_TRUE(window);
@@ -2679,8 +3023,11 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
 +  // Exercise the real screen-lock offer without submitting a password or
 +  // modifying authentication preferences.
-+  auto check_prompt = [&] {
++  auto check_prompt = [&](ui::TrackedElement* reported_icon = nullptr) {
 +    auto config = bubble_anchor_util::GetPageInfoAnchorConfiguration(browser());
++    if (reported_icon) {
++      config.anchor = views::BubbleAnchor(reported_icon);
++    }
 +    ASSERT_FALSE(config.anchor.IsNull());
 +    auto* prompt = new BiometricAuthenticationForFillingBubbleView(
 +        page, config.anchor, browser()->GetProfile()->GetPrefs(),
@@ -2690,8 +3037,11 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +    ASSERT_TRUE(base::test::RunUntil([&] { return widget->IsVisible(); }));
 +    const auto bounds = window->widget()->GetWindowBoundsInScreen();
 +    const auto bubble = widget->GetWindowBoundsInScreen();
-+    SCOPED_TRACE(testing::Message() << "window " << bounds.ToString()
-+                                    << ", prompt " << bubble.ToString());
++    const auto anchor =
++        widget->widget_delegate()->AsBubbleDialogDelegate()->GetAnchorRect();
++    SCOPED_TRACE(testing::Message()
++                 << "window " << bounds.ToString() << ", anchor "
++                 << anchor.ToString() << ", prompt " << bubble.ToString());
 +    EXPECT_GE(bubble.x(), bounds.x());
 +    EXPECT_LE(bubble.right(), bounds.right());
 +    EXPECT_LT(bubble.y(), bounds.CenterPoint().y());
@@ -2706,9 +3056,24 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +    return config.anchor.GetIfElement() != nullptr;
 +  }));
 +  check_prompt();
++  ui::ElementContext icon_context;
++  {
++    auto icon = bubble_anchor_util::GetPageInfoAnchorConfiguration(browser());
++    ASSERT_TRUE(icon.anchor.GetIfElement());
++    icon_context = icon.anchor.GetIfElement()->context();
++  }
++  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kResizingLocationIcon);
++  ui::test::TestElement stale_icon(kResizingLocationIcon, icon_context);
++  stale_icon.SetNativeView(window->widget()->GetNativeView());
 +  // Native bounds can change before WebUI reports its new icon position.
 +  window->widget()->SetBounds(gfx::Rect(148, 94, 900, 640));
 +  check_prompt();
++  // Reproduce the observed in-window rect independently of IPC timing. Its
++  // lower edge is six pixels below the midpoint of the resized window.
++  stale_icon.SetScreenBounds(gfx::Rect(208, 392, 28, 28));
++  stale_icon.Show();
++  check_prompt(&stale_icon);
++  stale_icon.Hide();
 +  window->GetWebUIBrowserUI()->page()->Shortcut("cmd+s");
 +  ASSERT_TRUE(WaitForWorkspaceSelector(shell, ".undocked:not(.overlay)"));
 +  ASSERT_TRUE(content::EvalJs(shell, R"JS(
@@ -2932,6 +3297,21 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +    addEventListener('resize', recordViewport);
 +    addEventListener('focus', recordViewport);
 +  )JS"));
++  // A final sidebar update may be in flight on the source window's guest
++  // pipe when the tab moves. Only the new window can control the moved tab.
++  auto* source = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  mojo::Remote<webui_browser::mojom::PageHandler> handler;
++  WebUIBrowserPageHandler::CreateForRenderFrameHost(
++      *source->web_ui()->GetWebContents()->GetPrimaryMainFrame(),
++      handler.BindNewPipeAndPassReceiver(), source);
++  mojo::Remote<webui_browser::mojom::GuestHandler> previous_guest;
++  base::test::TestFuture<std::optional<base::UnguessableToken>> guest_id;
++  handler->GetGuestIdForTabId(
++      tabs_api::NodeId::FromTabHandle(model->GetActiveTab()->GetHandle()),
++      previous_guest.BindNewPipeAndPassReceiver(),
++      guest_id.GetCallback<const std::optional<base::UnguessableToken>&>());
++  ASSERT_TRUE(guest_id.Get());
++
 +  const int source_count = model->count();
 +  const int target_count = target_model->count();
 +  chrome::MoveTabsToExistingWindow(browser(), target, {model->active_index()});
@@ -2944,6 +3324,12 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
 +           moving->GetVisibility() == content::Visibility::VISIBLE &&
 +           moving->ContainsOrIsFocusedWebContents();
 +  }));
++  ASSERT_FALSE(moving->IsAudioMuted());
++  previous_guest->SetMuted(true);
++  previous_guest->SetPresented(false);
++  previous_guest.FlushForTesting();
++  EXPECT_FALSE(moving->IsAudioMuted());
++  EXPECT_EQ(content::Visibility::VISIBLE, moving->GetVisibility());
 +  EXPECT_EQ(false, content::EvalJs(moving, "window.emptyViewport"));
 +  EXPECT_EQ("unfinished",
 +            content::EvalJs(moving, "document.activeElement.value"));
@@ -3036,7 +3422,107 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
  // Verify DevTools targets enumeration for browser UI and tabs.
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, EnumerateDevToolsTargets) {
    auto* window = WebUIBrowserWindow::FromBrowser(browser());
-@@ -606,6 +3447,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+   ASSERT_TRUE(window);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
+ 
+   content::WebContents* web_contents =
+       browser()->tab_strip_model()->GetActiveWebContents();
+@@ -389,21 +3614,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+       browser()->tab_strip_model()->GetActiveWebContents();
+   ASSERT_TRUE(tab_contents);
+ 
+-  // Wait for the connector to be attached to the tab before expecting visual
+-  // output.
+-  EXPECT_TRUE(base::test::RunUntil(
+-      [&]() { return tab_contents->GetSurfaceEmbedConnector() != nullptr; }));
+-
++  // The empty workspace has no embedded surface until the first navigation.
+   GURL url = embedded_https_test_server().GetURL("a.com",
+                                                  "/surface_embed/red_box.html");
+-  EXPECT_TRUE(content::NavigateToURL(tab_contents, url));
++  ASSERT_TRUE(content::NavigateToURL(tab_contents, url));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return tab_contents->GetSurfaceEmbedConnector() &&
++           !tab_contents->GetViewBounds().IsEmpty();
++  }));
+ 
+   // Attempt to capture pixels from the WebContents until we get the expected
+   // output color. The test will timeout if that doesn't happen.
+   EXPECT_TRUE(base::test::RunUntil([&]() {
+     bool found_expected_color = false;
+     base::RunLoop run_loop;
+-    gfx::Rect capture_rect(200, 200, 5, 5);
++    // The sidebar covers the original sample at x=200.
++    gfx::Rect capture_rect(ui_web_contents->GetViewBounds().width() / 2, 200, 5,
++                           5);
+     ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
+         capture_rect, capture_rect.size(), base::TimeDelta(),
+         base::BindLambdaForTesting(
+@@ -429,15 +3656,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+ #endif
+ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+                        MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
++  content::ScopedAccessibilityModeOverride mode(ui::kAXModeComplete);
+   auto* window = WebUIBrowserWindow::FromBrowser(browser());
+   ASSERT_TRUE(window);
+ 
+-  content::WebContents* ui_web_contents =
+-      WebUIBrowserWindow::FromBrowser(browser())
+-          ->GetWebUIBrowserUI()
+-          ->web_ui()
+-          ->GetWebContents();
+-  EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* first = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(first);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return first->GetSurfaceEmbedConnector() &&
++           first->GetVisibility() == content::Visibility::VISIBLE;
++  }));
+ 
+   // Initial tab is active. Let's open a second tab.
+   GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
+@@ -450,6 +3680,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+   ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
+ 
+   // Close the active tab at index 1.
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return first->GetVisibility() == content::Visibility::HIDDEN; }));
+   browser()->tab_strip_model()->CloseWebContentsAt(
+       1, TabCloseTypes::CLOSE_USER_GESTURE);
+ 
+@@ -457,15 +3689,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+   ASSERT_EQ(1, browser()->tab_strip_model()->count());
+   ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
+ 
+-  // Verify via EvalJs that the content-region's active Webview is defined
+-  // and is STILL contained in the content-region's shadow DOM.
+-  auto is_webview_valid = EvalJs(
+-      ui_web_contents,
+-      "const app = document.querySelector('webui-browser-app');"
+-      "const contentRegion = app.shadowRoot.querySelector('content-region');"
+-      "const active = contentRegion.activeWebview;"
+-      "!!active && contentRegion.shadowRoot.contains(active);");
+-  EXPECT_TRUE(is_webview_valid.ExtractBool());
++  // The original document should still be visible in this window's surface.
++  ASSERT_EQ(first, browser()->tab_strip_model()->GetActiveWebContents());
++  auto* shell = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* connector = first->GetSurfaceEmbedConnector();
++    return connector &&
++           connector->GetParentAXTreeID() ==
++               shell->GetPrimaryMainFrame()->GetAXTreeID() &&
++           first->GetVisibility() == content::Visibility::VISIBLE &&
++           !first->GetViewBounds().IsEmpty();
++  }));
++  EXPECT_EQ("This page has no title.",
++            EvalJs(first, "document.body.innerText"));
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
+@@ -606,6 +3842,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -3054,7 +3540,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..71ec8225e923d41fdce6dda2dfa6b7c5
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +3486,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +3881,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
@@ -3493,3 +3979,69 @@ index 52bf0fa5043e3476248b1d7b5ea74af4a8f868ad..eb741d85912ff89a550555c9371a3966
  
    if (!new_page_node) {
      return;
+diff --git a/components/performance_manager/worker_watcher.cc b/components/performance_manager/worker_watcher.cc
+index 9bfdd5a709dbf0dec70cee8b12ffa399276c3454..e08515937bcf374defe9ff787fec70a6ff8096d3 100644
+--- a/components/performance_manager/worker_watcher.cc
++++ b/components/performance_manager/worker_watcher.cc
+@@ -366,15 +366,15 @@ void WorkerWatcher::OnVersionStoppedRunning(int64_t version_id) {
+   auto it = service_worker_nodes_.find(version_id);
+   CHECK(it != service_worker_nodes_.end());
+ 
+-  auto service_worker_node = std::move(it->second);
+-
+-  // First, disconnect all current clients of this service worker.
+-  DisconnectAllServiceWorkerClients(service_worker_node.get(), version_id);
++  // Keep the node registered while disconnecting clients. Cleanup for a
++  // worker client that already exited uses the registry to identify its
++  // service worker.
++  DisconnectAllServiceWorkerClients(it->second.get(), version_id);
+ 
+ #if DCHECK_IS_ON()
+-  DCHECK(!detached_frame_count_per_worker_.contains(service_worker_node.get()));
++  DCHECK(!detached_frame_count_per_worker_.contains(it->second.get()));
+ #endif  // DCHECK_IS_ON()
+-  PerformanceManagerImpl::DeleteNode(std::move(service_worker_node));
++  PerformanceManagerImpl::DeleteNode(std::move(it->second));
+ 
+   service_worker_nodes_.erase(it);
+   size_t erased = std::erase_if(
+diff --git a/components/performance_manager/worker_watcher_unittest.cc b/components/performance_manager/worker_watcher_unittest.cc
+index 552c0d538ffa9ee9b7e75901c4a705b1cbd978d1..2ba21145156e59ff2a0091c65891e7c6f6ddaacf 100644
+--- a/components/performance_manager/worker_watcher_unittest.cc
++++ b/components/performance_manager/worker_watcher_unittest.cc
+@@ -851,6 +851,35 @@ TEST_F(WorkerWatcherTest, SharedWorkerDiesAsServiceWorkerClient) {
+   EXPECT_FALSE(service_worker_node);
+ }
+ 
++TEST_F(WorkerWatcherTest, ServiceWorkerStopsBeforeDeadSharedClientIsRemoved) {
++  SetContents(CreateTestWebContents());
++  content::NavigationSimulator::NavigateAndCommitFromBrowser(
++      web_contents(), GURL("https://www.foo.com/"));
++  auto process_node = GetProcessNode(process());
++  ASSERT_TRUE(process_node);
++
++  auto* service = service_worker_factory();
++  const int64_t version = service->CreateServiceWorker();
++  auto worker =
++      GetWorkerNode(service->StartServiceWorker(version, process_node.get()));
++  ASSERT_TRUE(worker);
++  const auto token =
++      shared_worker_factory()->CreateSharedWorker(process_node.get());
++  auto client = GetWorkerNode(token);
++  ASSERT_TRUE(client);
++  const std::string uuid = service->AddClient(version, client.get());
++  ASSERT_TRUE(IsWorkerClient(worker, client));
++
++  // The client's removal notification can arrive after both workers stop.
++  shared_worker_factory()->DestroySharedWorker(token);
++  EXPECT_FALSE(client);
++  EXPECT_TRUE(worker->GetClientWorkers().empty());
++  service->StopServiceWorker(version);
++  EXPECT_FALSE(worker);
++  service->RemoveClient(version, uuid);
++  service->DestroyServiceWorker(version);
++}
++
+ TEST_F(WorkerWatcherTest, OneSharedWorkerTwoClients) {
+   SetContents(CreateTestWebContents());
+   content::NavigationSimulator::NavigateAndCommitFromBrowser(
