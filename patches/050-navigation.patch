@@ -177,7 +177,7 @@ index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..2b3b7a5d0081608e76a6fd96e26112b1
        "//components/headless/console_message_logger",
        "//components/javascript_dialogs",
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index f36f7bd32829c68f1f10b84377b22f1412c0367e..6e0b0df1d399316f939743bb7a634df420d9a9fc 100644
+index f36f7bd32829c68f1f10b84377b22f1412c0367e..d5e3cead49e50fb54ba985c0ba59d601ba3d68e0 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 @@ -6,6 +6,7 @@
@@ -214,22 +214,7 @@ index f36f7bd32829c68f1f10b84377b22f1412c0367e..6e0b0df1d399316f939743bb7a634df4
    const bool is_popup =
        source && blocked_content::ConsiderForPopupBlocking(
                      popup_delegate->nav_params()->disposition);
-@@ -648,6 +661,14 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
-       "navigation", "BrowserWebContentsDelegate::OpenURLFromTab_Result",
-       "navigated_or_inserted_contents", navigated_or_inserted_contents);
- 
-+  if (little && navigated_or_inserted_contents) {
-+    auto* tab = tabs::TabInterface::MaybeGetFromContents(
-+        navigated_or_inserted_contents);
-+    if (tab) {
-+      webui_browser::ConfigureLittleWindow(&*browser_,
-+                                           tab->GetBrowserWindowInterface());
-+    }
-+  }
-   if (is_already_split && popup_delegate->nav_params()->disposition ==
-                               ui::mojom::WindowOpenDisposition::kNewSplitView) {
-     // If the source was already split and the disposition was not normalized,
-@@ -810,6 +831,27 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+@@ -810,6 +823,27 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
      }
    }
  
@@ -257,7 +242,7 @@ index f36f7bd32829c68f1f10b84377b22f1412c0367e..6e0b0df1d399316f939743bb7a634df4
    return chrome::AddWebContents(&*browser_, source, std::move(new_contents),
                                  target_url, disposition, window_features,
                                  window_action, user_gesture);
-@@ -868,6 +910,9 @@ void BrowserWebContentsDelegate::SetContentsBounds(content::WebContents* source,
+@@ -868,6 +902,9 @@ void BrowserWebContentsDelegate::SetContentsBounds(content::WebContents* source,
  
  void BrowserWebContentsDelegate::UpdateTargetURL(content::WebContents* source,
                                                   const GURL& url) {
@@ -267,7 +252,7 @@ index f36f7bd32829c68f1f10b84377b22f1412c0367e..6e0b0df1d399316f939743bb7a634df4
    std::vector<StatusBubble*> status_bubbles =
        browser_ui_controller_->GetStatusBubbles();
    for (StatusBubble* status_bubble : status_bubbles) {
-@@ -942,6 +987,9 @@ void BrowserWebContentsDelegate::BeforeUnloadFired(
+@@ -942,6 +979,9 @@ void BrowserWebContentsDelegate::BeforeUnloadFired(
      content::WebContents* web_contents,
      bool proceed,
      bool* proceed_to_fire_unload) {
@@ -290,7 +275,7 @@ index 29e1385322f7f62545fdc9a5fa6805c6925cba90..bdaeaca89336570833ddb40efcaa10aa
      ]
    }
 diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
-index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..087d3483dd211dbbd7e0561b1628aaf2197030d7 100644
+index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..3c3667d73ed8f24e882a7917d5bece655e5d9621 100644
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
 @@ -12,6 +12,7 @@
@@ -309,7 +294,18 @@ index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..087d3483dd211dbbd7e0561b1628aaf2
  #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
  #include "chrome/browser/web_applications/web_app_helpers.h"
  #include "chrome/browser/web_applications/web_app_tab_helper.h"
-@@ -606,7 +608,11 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+@@ -466,6 +468,10 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
+       return {CreateBrowserWindow(std::move(browser_params)), -1};
+     }
+     case ui::mojom::WindowOpenDisposition::kNewWindow:
++      if (auto* little = webui_browser::CreateLittleForClick(
++              params.source_contents, params.url, profile)) {
++        return {little, -1};
++      }
+       // Make a new normal browser window.
+       return {CreateNormalBrowserForNavigation(profile, params.user_gesture,
+                                                should_trigger_session_restore),
+@@ -606,7 +612,11 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
    }
  #endif
  
@@ -322,7 +318,7 @@ index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..087d3483dd211dbbd7e0561b1628aaf2
  }
  
  }  // namespace
-@@ -1003,6 +1009,8 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+@@ -1003,6 +1013,8 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
  
    base::WeakPtr<content::NavigationHandle> navigation_handle;
  
@@ -331,7 +327,7 @@ index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..087d3483dd211dbbd7e0561b1628aaf2
    std::unique_ptr<tabs::TabModel> tab_to_insert;
    if (params->contents_to_insert) {
      tab_to_insert =
-@@ -1141,6 +1149,13 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+@@ -1141,6 +1153,13 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
            group = params->browser->GetTabStripModel()->GetFocusedGroup();
          }
        }
@@ -384,10 +380,10 @@ index 63f8105d1cc2c467eacea9bc54e83f61f0d31922..d2bbc4977ee44c07395fb6b64cd0f72c
  
    return event;
 diff --git a/chrome/browser/ui/webui_browser/webui_browser.cc b/chrome/browser/ui/webui_browser/webui_browser.cc
-index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14ef990bdf 100644
+index 5ccde5e7192c8d7070f102010056223270d7db2d..277bc712ca08c25b00abb70f7253bb30d02e6be9 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser.cc
-@@ -4,15 +4,576 @@
+@@ -4,15 +4,802 @@
  
  #include "chrome/browser/ui/webui_browser/webui_browser.h"
  
@@ -403,12 +399,19 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +#include "base/task/sequenced_task_runner.h"
 +#include "base/time/time.h"
 +#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
 +#include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++#include "chrome/browser/ui/webui_browser/workspace_service.h"
  #include "chrome/common/chrome_features.h"
 +#include "components/browser_apis/tab_strip/tab_strip_api_data_model.mojom.h"
 +#include "components/browser_apis/tab_strip/types/node_id.h"
@@ -521,14 +524,17 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +struct InitialViewport final : base::SupportsUserData::Data {
 +  GURL url;
 +  gfx::Size size;
++  bool little = false;
 +};
 +
 +base::ScopedClosureRunner PrepareViewport(content::WebContents* source,
 +                                          const GURL& url,
-+                                          const gfx::Size& size) {
++                                          const gfx::Size& size,
++                                          bool little = false) {
 +  auto data = std::make_unique<InitialViewport>();
 +  data->url = url;
 +  data->size = size;
++  data->little = little;
 +  source->SetUserData(kInitialViewport, std::move(data));
 +  return base::ScopedClosureRunner(base::BindOnce(
 +      [](base::WeakPtr<content::WebContents> contents) {
@@ -539,13 +545,25 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +      source->GetWeakPtr()));
 +}
 +
++constexpr gfx::Size kLittleSize(1185, 832);
++
 +gfx::Rect LittleBounds(WebUIBrowserWindow* owner) {
-+  auto bounds = owner->GetBounds();
++  auto* screen = display::Screen::Get();
++  auto bounds = screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
++                    .work_area();
++  if (owner && owner->IsVisible() && !owner->IsMinimized() &&
++      owner->IsOnCurrentWorkspace() &&
++      bounds.Contains(owner->GetBounds().CenterPoint())) {
++    auto anchor = owner->GetBounds();
++    anchor.AdjustToFit(bounds);
++    bounds = anchor;
++  }
 +  const int margin = std::min(20, bounds.height() / 16);
 +  bounds.Inset(margin);
 +  const int right = bounds.right();
-+  bounds.set_width(std::min(1185, bounds.width()));
-+  bounds.set_height(std::min(832, bounds.height()));
++  auto size = bounds.size();
++  size.SetToMin(kLittleSize);
++  bounds.set_size(size);
 +  bounds.set_x(right - bounds.width());
 +  return bounds;
 +}
@@ -553,6 +571,46 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +gfx::Size LittleViewport(const gfx::Rect& bounds) {
 +  // The Little window has a 47 DIP title bar (see .little #stage).
 +  return gfx::Size(bounds.width(), std::max(1, bounds.height() - 47));
++}
++
++// Configure the native window before either tab insertion or Show() can
++// activate the application. A Little window never starts or restores a session.
++WebUIBrowserWindow* CreateLittleWindow(Profile* profile,
++                                       BrowserWindowInterface* parent,
++                                       bool input_only) {
++  if (profile->ShutdownStarted() ||
++      GetBrowserWindowCreationStatusForProfile(*profile) !=
++          BrowserWindowInterface::CreationStatus::kOk) {
++    return nullptr;
++  }
++  auto* owner = parent ? WebUIBrowserWindow::FromBrowser(parent) : nullptr;
++  auto bounds = LittleBounds(owner);
++  if (input_only) {
++    const int right = bounds.right();
++    bounds.set_width(std::min(490, bounds.width()));
++    bounds.set_height(std::min(329, bounds.height()));
++    bounds.set_x(right - bounds.width());
++  }
++  BrowserWindowCreateParams params(profile, /*user_gesture=*/true);
++  params.should_trigger_session_restore = false;
++  params.omit_from_session_restore = true;
++  params.initial_bounds = bounds;
++  params.initial_show_state = ui::mojom::WindowShowState::kNormal;
++  auto* browser = CreateBrowserWindow(std::move(params));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  if (!window) {
++    browser->GetWindow()->Close();
++    return nullptr;
++  }
++  window->SetLittleParent(parent ? parent->GetWeakPtr() : nullptr);
++#if BUILDFLAG(IS_MAC)
++  auto* widget = window->widget();
++  widget->SetZOrderLevel(ui::ZOrderLevel::kFloatingWindow);
++  widget->SetActivationIndependence(true);
++  widget->SetCanAppearInExistingFullscreenSpaces(true);
++#endif
++  window->SetBounds(bounds);
++  return window;
 +}
 +
 +std::optional<tabs_api::NodeId> OpenPendingPeek(
@@ -703,24 +761,101 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +  }
 +}
 +
-+bool OpenExternalLink(BrowserWindowInterface* browser, const GURL& url) {
-+  if (!browser || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
-+      url.has_username() || url.has_password()) {
++namespace {
++
++using OpenLittleCallback = base::OnceCallback<void(BrowserWindowInterface*)>;
++
++void RouteExternalLink(const GURL& url,
++                       OpenLittleCallback open_little,
++                       WebUIBrowserUI* controller) {
++  if (!controller || !controller->page() || !controller->browser()) {
++    return;
++  }
++  controller->page()->ExternalLink(
++      url, base::BindOnce(
++               [](base::WeakPtr<BrowserWindowInterface> browser,
++                  OpenLittleCallback open_little, bool little) {
++                 if (little) {
++                   std::move(open_little).Run(browser.get());
++                 } else if (browser && !browser->IsDeleteScheduled()) {
++                   browser->GetWindow()->Show();
++                 }
++               },
++               controller->browser()->GetWeakPtr(), std::move(open_little)));
++}
++
++// With no workspace renderer, match the saved rules in the same order as
++// routeFor() so deciding to use Little never requires restoring the workspace.
++bool RoutesToLittle(const mojom::WorkspaceLayout& layout, const GURL& url) {
++  const auto value = base::ToLowerASCII(url.spec());
++  for (const auto& rule : layout.routes) {
++    const auto pattern = base::ToLowerASCII(
++        base::TrimWhitespaceASCII(rule->pattern, base::TRIM_ALL));
++    if (pattern.empty()) {
++      continue;
++    }
++    if ((rule->operation == "Contains" && value.contains(pattern)) ||
++        (rule->operation == "Starts With" && value.starts_with(pattern)) ||
++        (rule->operation == "Ends With" && value.ends_with(pattern)) ||
++        (rule->operation == "Is" && value == pattern)) {
++      return rule->destination == "little";
++    }
++  }
++  return layout.fallback == "little";
++}
++
++void RouteWithoutWorkspace(std::unique_ptr<ScopedProfileKeepAlive> keep_alive,
++                           const GURL& url,
++                           OpenLittleCallback open_little,
++                           mojom::WorkspaceLoadPtr saved) {
++  auto* profile = keep_alive->profile();
++  if (!profile || profile->ShutdownStarted()) {
++    return;
++  }
++  auto* browser = FindLittleParent(profile);
++  if (!browser && saved->contents && saved->contents->layout &&
++      RoutesToLittle(*saved->contents->layout, url)) {
++    std::move(open_little).Run(nullptr);
++    return;
++  }
++  if (!browser) {
++    browser = chrome::OpenEmptyWindow(profile,
++                                      /*should_trigger_session_restore=*/false);
++  }
++  if (auto* window =
++          browser ? WebUIBrowserWindow::FromBrowser(browser) : nullptr) {
++    window->WhenWorkspaceReady(
++        base::BindOnce(&RouteExternalLink, url, std::move(open_little)));
++  }
++}
++
++}  // namespace
++
++bool OpenExternalLink(Profile* profile,
++                      const GURL& url,
++                      OpenLittleCallback open_little) {
++  if (!IsWebUIBrowserEnabled() || !url.is_valid() ||
++      !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) {
 +    return false;
 +  }
-+  auto* window = WebUIBrowserWindow::FromBrowser(browser);
-+  if (window && window->little_parent()) {
-+    window = WebUIBrowserWindow::FromBrowser(window->little_parent());
++  if (auto* browser = FindLittleParent(profile)) {
++    auto* window = WebUIBrowserWindow::FromBrowser(browser);
++    window->WhenWorkspaceReady(
++        base::BindOnce(&RouteExternalLink, url, std::move(open_little)));
++    return true;
 +  }
-+  if (!window || !window->IsVisible()) {
++  auto* service = afterglow::WorkspaceService::Get(profile);
++  if (!service) {
 +    return false;
 +  }
-+  auto* controller = window->GetWebUIBrowserUI();
-+  if (!controller || !controller->page()) {
++  auto keep_alive = ScopedProfileKeepAlive::TryAcquire(
++      profile, ProfileKeepAliveOrigin::kBrowserWindow);
++  if (!keep_alive) {
 +    return false;
 +  }
-+  window->Activate();
-+  controller->page()->ExternalLink(url);
++  service->Load("", std::nullopt, /*temporary=*/true,
++                base::BindOnce(&RouteWithoutWorkspace, std::move(keep_alive),
++                               url, std::move(open_little)));
 +  return true;
 +}
 +
@@ -827,7 +962,7 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +          params.url.EffectiveIntPort()) {
 +    viewport.set_height(std::max(1, viewport.height() - bar));
 +  }
-+  return PrepareViewport(source, params.url, viewport);
++  return PrepareViewport(source, params.url, viewport, /*little=*/true);
 +}
 +
 +void ApplyInitialViewport(content::WebContents* source,
@@ -845,27 +980,114 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +  }
 +}
 +
-+void ConfigureLittleWindow(BrowserWindowInterface* parent,
-+                           BrowserWindowInterface* child,
-+                           bool input_only) {
-+  auto* owner = WebUIBrowserWindow::FromBrowser(parent);
-+  auto* little = child ? WebUIBrowserWindow::FromBrowser(child) : nullptr;
-+  if (!owner || !little || owner == little ||
-+      parent->GetProfile() != child->GetProfile() || little->workspace_id()) {
++BrowserWindowInterface* CreateLittleForClick(content::WebContents* source,
++                                             const GURL& url,
++                                             Profile* profile) {
++  if (!source || source->GetBrowserContext() != profile) {
++    return nullptr;
++  }
++  const auto* data = static_cast<const InitialViewport*>(
++      source->GetUserData(kInitialViewport));
++  if (!data || !data->little || data->url != url) {
++    return nullptr;
++  }
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
++  auto* parent = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  auto* window = parent
++                     ? CreateLittleWindow(profile, parent, /*input_only=*/false)
++                     : nullptr;
++  return window ? window->browser() : nullptr;
++}
++
++BrowserWindowInterface* FindLittleParent(Profile* profile) {
++  BrowserWindowInterface* parent = nullptr;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* candidate) {
++        if (candidate->GetProfile() == profile &&
++            !candidate->IsDeleteScheduled() &&
++            candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
++          auto* window = WebUIBrowserWindow::FromBrowser(candidate);
++          if (window) {
++            parent = window->is_little() ? window->little_parent() : candidate;
++            if (parent && !parent->IsDeleteScheduled()) {
++              return false;
++            }
++            parent = nullptr;
++          }
++        }
++        return true;
++      });
++  return parent;
++}
++
++void OpenLittleWindow(Profile* profile,
++                      BrowserWindowInterface* parent,
++                      const GURL* url) {
++  if (!profile || !IsWebUIBrowserEnabled() ||
++      (url && (!url->is_valid() || !url->SchemeIsHTTPOrHTTPS()))) {
 +    return;
 +  }
-+  little->SetLittleParent(parent->GetWeakPtr());
-+  auto bounds = LittleBounds(owner);
-+  if (input_only) {
-+    const int right = bounds.right();
-+    bounds.set_width(std::min(490, bounds.width()));
-+    bounds.set_height(std::min(329, bounds.height()));
-+    bounds.set_x(right - bounds.width());
++  if (parent) {
++    auto* owner = WebUIBrowserWindow::FromBrowser(parent);
++    if (!owner || parent->GetProfile() != profile) {
++      return;
++    }
++    if (owner->is_little()) {
++      parent = owner->little_parent();
++    }
 +  }
-+  little->SetBounds(bounds);
-+  // A modified link is already sized. A new blank window has no source tab.
-+  if (auto* tab = child->GetTabStripModel()->GetActiveWebContents();
-+      tab && tab->GetSize().width() != bounds.width()) {
++  if (!parent || parent->IsDeleteScheduled()) {
++    parent = FindLittleParent(profile);
++  }
++  // Reuse the live document only within the same profile and workspace.
++  if (url) {
++    WebUIBrowserWindow* existing = nullptr;
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* candidate) {
++          if (candidate->GetProfile() != profile ||
++              candidate->IsDeleteScheduled()) {
++            return true;
++          }
++          auto* window = WebUIBrowserWindow::FromBrowser(candidate);
++          if (!window || !window->is_little() ||
++              window->little_parent() != parent) {
++            return true;
++          }
++          auto* tab = candidate->GetTabStripModel()->GetActiveWebContents();
++          if (tab && tab->GetVisibleURL() == *url) {
++            existing = window;
++            return false;
++          }
++          return true;
++        });
++    if (existing) {
++      existing->Show();
++      return;
++    }
++  }
++  auto* window = CreateLittleWindow(profile, parent, /*input_only=*/!url);
++  if (!window) {
++    return;
++  }
++  {
++    auto size = window->UseInitialViewport(LittleViewport(window->GetBounds()));
++    chrome::AddTabAt(window->browser(), url ? *url : GURL(), -1, true);
++  }
++  window->Show();
++}
++
++void ExpandLittleWindow(WebUIBrowserWindow* window) {
++  // Keep a moved input on its own display, even if the workspace has gone.
++  const auto current = window->GetBounds();
++  const auto area =
++      display::Screen::Get()->GetDisplayMatching(current).work_area();
++  gfx::Rect bounds(
++      gfx::Point(current.right() - kLittleSize.width(), current.y()),
++      kLittleSize);
++  bounds.AdjustToFit(area);
++  window->SetBounds(bounds);
++  if (auto* tab =
++          window->browser()->GetTabStripModel()->GetActiveWebContents()) {
 +    tab->Resize(gfx::Rect(LittleViewport(bounds)));
 +  }
 +}
@@ -964,7 +1186,7 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
  
  bool IsWebUIBrowserEnabled() {
    return base::FeatureList::IsEnabled(features::kWebium);
-@@ -34,3 +595,17 @@ bool IsBrowserUIWebContents(content::WebContents* web_contents) {
+@@ -34,3 +821,17 @@ bool IsBrowserUIWebContents(content::WebContents* web_contents) {
  }
  
  }  // namespace webui_browser
@@ -983,21 +1205,26 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..a1b417a24c6e93781d07cea655602c14
 +  webui_browser::NotifyCloseCancelled(tab->GetContents());
 +}
 diff --git a/chrome/browser/ui/webui_browser/webui_browser.h b/chrome/browser/ui/webui_browser/webui_browser.h
-index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..fcdd0e79947c0e5418685e804a21e5355e3f0d96 100644
+index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..e642fbc2fe2c897da7c07e0087399ab598837c2c 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser.h
-@@ -5,13 +5,65 @@
+@@ -5,13 +5,78 @@
  #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
  #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
  
++#include "base/functional/callback_forward.h"
++
 +#ifdef __OBJC__
 +@class NSMenu;
 +#endif
 +
 +class BrowserWindowInterface;
 +class GURL;
++class Profile;
++class WebUIBrowserWindow;
 +
 +namespace base {
++class FilePath;
 +class ScopedClosureRunner;
 +}
 +
@@ -1016,12 +1243,15 @@ index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..fcdd0e79947c0e5418685e804a21e535
 +#ifdef __OBJC__
 +void InstallWorkspaceMenus(NSMenu* menu);
 +void AddWorkspaceDockActions(NSMenu* menu);
++void ForgetLittleShortcut(const base::FilePath& path);
 +#endif
 +
  bool IsWebUIBrowserEnabled();
 +bool IsEmptyCanvas(BrowserWindowInterface* browser);
 +bool HandleMenuCommand(BrowserWindowInterface* browser, int command);
-+bool OpenExternalLink(BrowserWindowInterface* browser, const GURL& url);
++bool OpenExternalLink(Profile* profile,
++                      const GURL& url,
++                      base::OnceCallback<void(BrowserWindowInterface*)> open_little);
 +void ShowDestination(content::WebContents* contents, const GURL& url);
 +void NotifyCloseCancelled(content::WebContents* contents);
 +void MaybePeek(content::NavigationThrottleRegistry& registry);
@@ -1037,9 +1267,14 @@ index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..fcdd0e79947c0e5418685e804a21e535
 +void ApplyInitialViewport(content::WebContents* source,
 +                          const GURL& url,
 +                          content::WebContents* destination);
-+void ConfigureLittleWindow(BrowserWindowInterface* parent,
-+                           BrowserWindowInterface* child,
-+                           bool input_only = false);
++BrowserWindowInterface* FindLittleParent(Profile* profile);
++void OpenLittleWindow(Profile* profile,
++                      BrowserWindowInterface* parent = nullptr,
++                      const GURL* url = nullptr);
++BrowserWindowInterface* CreateLittleForClick(content::WebContents* source,
++                                             const GURL& url,
++                                             Profile* profile);
++void ExpandLittleWindow(WebUIBrowserWindow* window);
 +void SetPeekEnabled(content::WebContents* contents, bool enabled);
 +base::ScopedClosureRunner PrepareLinkPreview(content::WebContents* source,
 +                                             content::WebContents* destination,

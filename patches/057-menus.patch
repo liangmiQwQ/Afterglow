@@ -528,10 +528,10 @@ index 0000000000000000000000000000000000000000..c4bd88db17daa88822a69cbaeea5e264
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221c9afb99a
+index 0000000000000000000000000000000000000000..bfe519eee1a4bba3564b81a36940c6019deb9b59
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac.mm
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,658 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -544,6 +544,7 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +#include "base/strings/sys_string_conversions.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "chrome/app/chrome_command_ids.h"
++#import "chrome/browser/app_controller_mac.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/webui_browser/extension_actions.h"
@@ -712,6 +713,9 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +}
 +
 +- (BOOL)validateMenuItem:(NSMenuItem*)item {
++  if ([item.representedObject isEqualToString:@"cmd+alt+n"]) {
++    return YES;
++  }
 +  AfterglowWindowCommands* active = [self active];
 +  if (!active) {
 +    return NO;
@@ -737,9 +741,6 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +  }
 +  if ([chord isEqualToString:@"cmd+shift+d"]) {
 +    item.title = state.toolbar ? @"Hide Toolbar" : @"Show Toolbar";
-+    return !state.little;
-+  }
-+  if ([chord isEqualToString:@"cmd+alt+n"]) {
 +    return !state.little;
 +  }
 +  if ([chord isEqualToString:@"cmd+shift+t"]) {
@@ -912,10 +913,23 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +
 +- (void)invoke:(NSMenuItem*)item {
 +  AfterglowWindowCommands* active = [self active];
++  NSString* chord = item.representedObject;
++  if ([chord isEqualToString:@"cmd+alt+n"]) {
++    if (active) {
++      auto* browser = active->controller->browser();
++      webui_browser::OpenLittleWindow(browser->GetProfile(), browser);
++    } else {
++      app_controller_mac::RunInLastProfileSafely(
++          base::BindOnce([](Profile* profile) {
++            webui_browser::OpenLittleWindow(profile);
++          }),
++          app_controller_mac::kIgnoreOnFailure);
++    }
++    return;
++  }
 +  if (!active) {
 +    return;
 +  }
-+  NSString* chord = item.representedObject;
 +  auto* browser = active->controller->browser();
 +  if ([chord isEqualToString:@"blank-window"]) {
 +    active->controller->browser_window()->OpenBlankWindow();
@@ -926,9 +940,16 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +      NSWindow* window = active->controller->browser_window()
 +                             ->GetNativeWindow()
 +                             .GetNativeNSWindow();
-+      window.level = window.level == NSFloatingWindowLevel
-+                         ? NSNormalWindowLevel
-+                         : NSFloatingWindowLevel;
++      const bool floating = window.level != NSFloatingWindowLevel;
++      auto* shell = active->controller->browser_window();
++      if (shell->is_little()) {
++        shell->widget()->SetZOrderLevel(floating
++                                            ? ui::ZOrderLevel::kFloatingWindow
++                                            : ui::ZOrderLevel::kNormal);
++        shell->widget()->SetActivationIndependence(floating);
++      } else {
++        window.level = floating ? NSFloatingWindowLevel : NSNormalWindowLevel;
++      }
 +    }
 +    return;
 +  }
@@ -1138,11 +1159,11 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +}
 +
 +void AddWorkspaceDockActions(NSMenu* menu) {
++  [menu addItem:Command(@"New Little Afterglow Window", @"cmd+alt+n")];
 +  AfterglowWindowCommands* active = [g_menus active];
 +  if (!active || active->state->little) {
 +    return;
 +  }
-+  [menu addItem:Command(@"New Little Afterglow Window", @"cmd+alt+n")];
 +  [menu addItem:NSMenuItem.separatorItem];
 +  [menu addItem:Command(@"New Tab…", @"cmd+t")];
 +  if (!active->state->incognito) {
@@ -1171,10 +1192,10 @@ index 0000000000000000000000000000000000000000..77b934ecd0c0ec8281ac8473fa244221
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b432d9b904c06cacd86e8a0f868f14de7f1b848
+index 0000000000000000000000000000000000000000..de6531dac7d9ded91a7a146872308c5623d7777f
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,1893 @@
+@@ -0,0 +1,2009 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1214,6 +1235,7 @@ index 0000000000000000000000000000000000000000..3b432d9b904c06cacd86e8a0f868f14d
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
 +#include "mojo/public/cpp/bindings/remote.h"
++#include "net/base/apple/url_conversions.h"
 +#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 +#include "ui/display/screen.h"
 +#include "ui/events/test/cocoa_test_event_utils.h"
@@ -1291,6 +1313,16 @@ index 0000000000000000000000000000000000000000..3b432d9b904c06cacd86e8a0f868f14d
 ++ (NSInteger)windowNumberAtPoint:(NSPoint)point
 +     belowWindowWithWindowNumber:(NSInteger)number {
 +  return 0;
++}
++@end
++
++@interface AfterglowOtherDesktop : NSObject
++- (BOOL)isOnActiveSpace;
++@end
++
++@implementation AfterglowOtherDesktop
++- (BOOL)isOnActiveSpace {
++  return NO;
 +}
 +@end
 +
@@ -1488,6 +1520,111 @@ index 0000000000000000000000000000000000000000..3b432d9b904c06cacd86e8a0f868f14d
 +  handler->AlignmentHaptic();
 +  handler.FlushForTesting();
 +  EXPECT_EQ(1, g_haptic_count);
++
++  // The opt-in belongs to the profile, even after its main window closes.
++  ASSERT_TRUE(toggle(true));
++  CloseBrowserSynchronously(browser());
++  ASSERT_TRUE(listener.listening);
++  ui_test_utils::BrowserCreatedObserver created;
++  listener.Press();
++  auto* standalone = created.Wait();
++  ASSERT_TRUE(standalone);
++  auto* little = WebUIBrowserWindow::FromBrowser(standalone);
++  ASSERT_TRUE(little && little->is_little());
++  EXPECT_FALSE(little->little_parent());
++  base::test::TestFuture<WebUIBrowserUI*> ready;
++  little->WhenWorkspaceReady(ready.GetCallback());
++  auto* shell = ready.Get();
++  ASSERT_TRUE(shell);
++  EXPECT_EQ(true, content::EvalJs(
++                      shell->web_ui()->GetWebContents(),
++                      "!!document.querySelector('.little-input #query')"));
++  SetBrowser(standalone);
++}
++
++// An app opening a link from another Space used to restore or raise a
++// regular browser before the workspace could choose Little.
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkAcrossDesktops) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
++  NSWindow* main = owner->GetNativeWindow().GetNativeNSWindow();
++  [main orderOut:nil];
++  ASSERT_FALSE(main.visible);
++  const auto url = embedded_test_server()->GetURL("/title1.html");
++  auto open = [&] {
++    [NSApp.delegate application:NSApp openURLs:@[ net::NSURLWithGURL(url) ]];
++  };
++  ui_test_utils::BrowserCreatedObserver created;
++  {
++    base::apple::ScopedObjCClassSwizzler desktop(NSWindow.class,
++                                                 AfterglowOtherDesktop.class,
++                                                 @selector(isOnActiveSpace));
++    ASSERT_FALSE(owner->IsOnCurrentWorkspace());
++    open();
++  }
++  auto* child = created.Wait();
++  ASSERT_TRUE(child);
++  auto* little = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(little && little->is_little());
++  EXPECT_EQ(browser(), little->little_parent());
++  auto* native =
++      (NativeWidgetMacNSWindow*)little->GetNativeWindow().GetNativeNSWindow();
++  EXPECT_TRUE(native.activationIndependence);
++  EXPECT_TRUE(native.collectionBehavior &
++              NSWindowCollectionBehaviorFullScreenAuxiliary);
++  EXPECT_FALSE(main.visible);
++  auto* page = child->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(page && content::WaitForLoadStop(page));
++  EXPECT_EQ(url, page->GetLastCommittedURL());
++  ASSERT_TRUE(content::ExecJs(page, "window.lookup = 42"));
++  [native orderOut:nil];
++  open();
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.visible; }));
++  EXPECT_EQ(42, content::EvalJs(page, "window.lookup"));
++  EXPECT_FALSE(main.visible);
++}
++
++// With no open windows, only an explicit Open in Space should bring back
++// the workspace and move the original page into it.
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkWithoutWorkspace) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  set_exit_when_last_browser_closes(false);
++  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return owner->is_primary_workspace(); }));
++  CloseBrowserSynchronously(browser());
++
++  const auto url = embedded_test_server()->GetURL("/title1.html");
++  ui_test_utils::BrowserCreatedObserver created;
++  [NSApp.delegate application:NSApp openURLs:@[ net::NSURLWithGURL(url) ]];
++  auto* child = created.Wait();
++  ASSERT_TRUE(child);
++  auto* little = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(little && little->is_little());
++  EXPECT_FALSE(little->little_parent());
++  auto* page = child->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(page && content::WaitForLoadStop(page));
++  EXPECT_EQ(url, page->GetLastCommittedURL());
++  base::test::TestFuture<WebUIBrowserUI*> ready;
++  little->WhenWorkspaceReady(ready.GetCallback());
++  auto* shell = ready.Get();
++  ASSERT_TRUE(shell && shell->page());
++  ASSERT_EQ(
++      true,
++      content::EvalJs(
++          shell->web_ui()->GetWebContents(),
++          "!!document.querySelector('.little-destination button:enabled')"));
++  ui_test_utils::BrowserCreatedObserver promoted;
++  shell->page()->Shortcut("cmd+o");
++  auto* target = promoted.Wait();
++  ASSERT_TRUE(target);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return target->GetTabStripModel()->GetActiveWebContents() == page;
++  }));
++  EXPECT_FALSE(WebUIBrowserWindow::FromBrowser(target)->is_little());
++  SetBrowser(target);
 +}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, DragToDesktop) {

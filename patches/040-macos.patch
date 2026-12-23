@@ -1,8 +1,38 @@
+diff --git a/chrome/browser/app_controller_mac.h b/chrome/browser/app_controller_mac.h
+index 62f68487c9a3ebca32c4100ceceec7f74e90c586..115154a0b682b6428d9bd31b138e5e298b2b2abd 100644
+--- a/chrome/browser/app_controller_mac.h
++++ b/chrome/browser/app_controller_mac.h
+@@ -179,6 +179,9 @@ namespace app_controller_mac {
+ // different models of application lifetime.
+ bool IsOpeningNewWindow();
+ 
++// Wait for the launch Apple event before opening a default browser window.
++bool DeferStartupWindow(Profile* profile, bool restore_profile);
++
+ // Create a guest profile if one is needed. Afterwards, even if the profile
+ // already existed, notify the AppController of the profile in use.
+ void CreateGuestProfileIfNeeded();
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc7c348e7f 100644
+index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a1de5d7fe579b3e47adb84468ce9fa8342c1a5b9 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -110,6 +110,8 @@
+@@ -16,6 +16,7 @@
+ #include "base/apple/foundation_util.h"
+ #include "base/apple/scoped_cftyperef.h"
+ #include "base/auto_reset.h"
++#include "base/callback_list.h"
+ #include "base/check_is_test.h"
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+@@ -34,6 +35,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/threading/scoped_blocking_call.h"
+ #include "base/threading/thread_restrictions.h"
+@@ -110,6 +112,8 @@
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
@@ -11,7 +41,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
  #include "chrome/browser/web_applications/web_app_helpers.h"
  #include "chrome/common/channel_info.h"
  #include "chrome/common/chrome_features.h"
-@@ -337,6 +339,20 @@ void ConfigureNSAppForKioskMode() {
+@@ -337,6 +341,20 @@ void ConfigureNSAppForKioskMode() {
        NSApplicationPresentationFullScreen;
  }
  
@@ -21,7 +51,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
 +  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
 +      [result](BrowserWindowInterface* browser) {
 +        auto* window = WebUIBrowserWindow::FromBrowser(browser);
-+        if (window && window->little_parent()) {
++        if (window && window->is_little()) {
 +          [result addObject:window->GetNativeWindow().GetNativeNSWindow()];
 +        }
 +        return true;
@@ -32,17 +62,145 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
  // Returns the list of windows for all browser windows (excluding apps).
  NSSet<NSWindow*>* GetBrowserWindows() {
    NSMutableSet<NSWindow*>* result = [NSMutableSet set];
-@@ -920,6 +936,9 @@ - (void)mainMenuCreated {
+@@ -437,6 +455,15 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
+ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+                                          Profile* profile);
+ 
++bool IsSingleWebLink(const StartupTabs& tabs) {
++  if (tabs.size() != 1 || tabs.front().is_untrusted_launch) {
++    return false;
++  }
++  const GURL& url = tabs.front().url;
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
++         !url.has_password();
++}
++
+ void OpenStartupTabsInBrowser(StartupTabs tabs) {
+   StartupTabs regular_tabs;
+   std::vector<base::FilePath> shortcuts;
+@@ -634,6 +661,7 @@ void OnProfileWasRemoved(const base::FilePath& profile_path,
+                            const std::u16string& profile_name) override {
+     // When a profile is deleted we need to notify the AppController,
+     // so it can correctly update its pointer to the last used profile.
++    webui_browser::ForgetLittleShortcut(profile_path);
+     [app_controller_ profileWasRemoved:profile_path forIncognito:false];
+   }
+ 
+@@ -716,6 +744,8 @@ @implementation AppController {
+   // Launch Services) before we've launched the browser, we queue them up in
+   // |_startupTabs| so that they can go in the first browser window/tab.
+   StartupTabs _startupTabs;
++  std::unique_ptr<ScopedProfileKeepAlive> _startupProfile;
++  bool _restoreStartupProfile;
+   BOOL _startupComplete;
+ 
+   // Outlets for testing close tab/window menu items.
+@@ -785,6 +815,11 @@ @implementation AppController {
+   // WeakPtr self-nulls on browser destruction.
+   base::WeakPtr<BrowserWindowInterface> _lastActiveBrowser;
+ 
++  NSRunningApplication* __strong _previousApplication;
++  base::TimeTicks _lastAppSwitch;
++  base::TimeTicks _lastUnhide;
++  base::OnceClosureList _pendingLittleWindows;
++
+   // The controller that manages the "Confirm Quit" HUD. This is lazily
+   // initialized on the first keyboard-initiated quit attempt and cleared when
+   // the panel is dismissed or the quit is canceled.
+@@ -920,6 +955,14 @@ - (void)mainMenuCreated {
  
    // Initialize the Profile menu.
    [self initProfileMenu];
 +  if (webui_browser::IsWebUIBrowserEnabled()) {
 +    webui_browser::InstallWorkspaceMenus(NSApp.mainMenu);
++    [NSWorkspace.sharedWorkspace.notificationCenter
++        addObserver:self
++           selector:@selector(otherApplicationDeactivated:)
++               name:NSWorkspaceDidDeactivateApplicationNotification
++             object:nil];
 +  }
  }
  
  - (void)unregisterEventHandlers {
-@@ -1585,6 +1604,9 @@ - (BOOL)canOpenNewBrowser {
+@@ -1249,6 +1292,17 @@ - (void)setUpdateCheckInterval {
+ #endif
+ }
+ 
++- (BOOL)deferStartupWindow:(Profile*)profile restore:(bool)restore {
++  if (_startupComplete || _startupProfile ||
++      !webui_browser::IsWebUIBrowserEnabled()) {
++    return NO;
++  }
++  _startupProfile = ScopedProfileKeepAlive::TryAcquire(
++      profile, ProfileKeepAliveOrigin::kBrowserWindow);
++  _restoreStartupProfile = restore;
++  return !!_startupProfile;
++}
++
+ - (void)openStartupUrls {
+   CHECK(_startupComplete);
+   [self openStartupTabsReplacingNTP:std::move(_startupTabs)];
+@@ -1256,10 +1310,6 @@ - (void)openStartupUrls {
+ }
+ 
+ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
+-  if (tabs.empty()) {
+-    return;
+-  }
+-
+   if (!_startupComplete) {
+     for (auto& tab : tabs) {
+       _startupTabs.push_back(std::move(tab));
+@@ -1267,7 +1317,24 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
+     return;
+   }
+ 
+-  OpenStartupTabsInBrowser(std::move(tabs));
++  auto startup = std::move(_startupProfile);
++  if (startup && startup->profile() && !IsSingleWebLink(tabs)) {
++    // A Dock launch still gets Chromium's normal startup and session restore.
++    auto* profile = startup->profile();
++    StartupBrowserCreator::Profiles last_opened;
++    if (_restoreStartupProfile) {
++      last_opened.push_back(profile);
++    }
++    StartupBrowserCreator().LaunchBrowserForLastProfiles(
++        *base::CommandLine::ForCurrentProcess(), base::FilePath(),
++        chrome::startup::IsProcessStartup::kYes,
++        chrome::startup::IsFirstRun::kNo,
++        {profile, StartupProfileMode::kBrowserWindow}, last_opened,
++        /*restore_tabbed_browser=*/true);
++  }
++  if (!tabs.empty()) {
++    OpenStartupTabsInBrowser(std::move(tabs));
++  }
+ }
+ 
+ - (void)resetKeepAliveWhileHidden {
+@@ -1342,7 +1409,21 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+     _lastActiveBrowser = browser->GetWeakPtr();
+   }
+   [self updateHandoffManager:activeWebContents];
+-  [self openStartupUrls];
++  // A non-default launch can deliver its URL just after this notification.
++  // Let that event consume the pending launch. Fall back for other events
++  // that don't supply URLs, without delaying a normal Dock launch.
++  if (_startupProfile && _startupTabs.empty() &&
++      [notify.userInfo[NSApplicationLaunchIsDefaultLaunchKey] isEqual:@NO]) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE, base::BindOnce(^{
++          if (self->_startupProfile) {
++            [self openStartupUrls];
++          }
++        }),
++        base::Milliseconds(250));
++  } else {
++    [self openStartupUrls];
++  }
+ 
+   PrefService* localState = g_browser_process->local_state();
+   if (localState) {
+@@ -1585,6 +1666,9 @@ - (BOOL)canOpenNewBrowser {
  // browser).
  - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
    SEL action = [item action];
@@ -52,7 +210,85 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
    BOOL enable = NO;
    // Whether the profile is loaded and opening a new browser window is allowed.
    BOOL canOpenNewBrowser = [self canOpenNewBrowser];
-@@ -2104,7 +2126,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+@@ -2060,7 +2144,77 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
+   return ProfileManager::MaybeForceOffTheRecordMode(profile);
+ }
+ 
++// Launch Services can activate and unhide the browser before delivering a
++// URL. Remember the app that just yielded the foreground to Afterglow.
++- (void)otherApplicationDeactivated:(NSNotification*)notification {
++  NSRunningApplication* previous =
++      notification.userInfo[NSWorkspaceApplicationKey];
++  auto* current = NSRunningApplication.currentApplication;
++  if (![previous isEqual:current] &&
++      [NSWorkspace.sharedWorkspace.frontmostApplication isEqual:current]) {
++    _previousApplication = previous;
++    _lastAppSwitch = base::TimeTicks::Now();
++  }
++}
++
++- (void)applicationWillUnhide:(NSNotification*)notification {
++  _lastUnhide = base::TimeTicks::Now();
++}
++
++- (void)applicationDidResignActive:(NSNotification*)notification {
++  _previousApplication = nil;
++  _pendingLittleWindows.Notify();
++}
++
++- (void)openExternalLittle:(const GURL&)url
++                   profile:(Profile*)profile
++                    parent:(BrowserWindowInterface*)parent {
++  // Restore focus only for the switch that accompanied this URL. A later
++  // click or a background open must not take focus away from another app.
++  const auto now = base::TimeTicks::Now();
++  const auto recent = base::Milliseconds(500);
++  NSRunningApplication* previous = _previousApplication;
++  if (!NSApp.active || !previous || previous.terminated ||
++      now - _lastAppSwitch > recent ||
++      ![NSWorkspace.sharedWorkspace.frontmostApplication
++          isEqual:NSRunningApplication.currentApplication]) {
++    webui_browser::OpenLittleWindow(profile, parent, &url);
++    return;
++  }
++  _previousApplication = nil;
++  auto keep_alive = ScopedProfileKeepAlive::TryAcquire(
++      profile, ProfileKeepAliveOrigin::kBrowserWindow);
++  if (!keep_alive) {
++    return;
++  }
++  // If Little becomes key before resigning, AppKit takes keyboard focus
++  // right back from it. Wait for deactivation, with a fallback if denied.
++  _pendingLittleWindows.AddUnsafe(base::BindOnce(
++      [](std::unique_ptr<ScopedProfileKeepAlive> keep_alive,
++         base::WeakPtr<BrowserWindowInterface> parent, GURL url) {
++        webui_browser::OpenLittleWindow(keep_alive->profile(), parent.get(),
++                                        &url);
++      },
++      std::move(keep_alive), parent ? parent->GetWeakPtr() : nullptr, url));
++  if (now - _lastUnhide <= recent) {
++    [NSApp hide:nil];
++  } else {
++    [previous activateWithOptions:0];
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, base::BindOnce(^{
++        self->_pendingLittleWindows.Notify();
++      }),
++      base::Milliseconds(250));
++}
++
+ - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
++  // Only a foreground Get URL event can be paired with the app switch.
++  if (urls.count != 1 ||
++      NSAppleEventManager.sharedAppleEventManager.currentAppleEvent.eventID !=
++          kAEGetURL) {
++    _previousApplication = nil;
++  }
+   StartupTabs startupTabs;
+   for (NSURL* url in urls) {
+     // Handle the google-chrome:// scheme (and chromium://).
+@@ -2104,7 +2258,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
    }
    // Re-use an existing browser, or create a new one.
    if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
@@ -63,7 +299,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
    } else {
      chrome::OpenOptionsWindow(profile);
    }
-@@ -2144,6 +2168,16 @@ - (void)commandFromDock:(id)sender {
+@@ -2144,6 +2300,16 @@ - (void)commandFromDock:(id)sender {
    [self commandDispatch:sender];
  }
  
@@ -80,7 +316,17 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
  - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
    NSMenu* dockMenu = [[NSMenu alloc] initWithTitle:@""];
  
-@@ -2197,6 +2231,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+@@ -2170,6 +2336,9 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+   // profile picker is shown at startup, these buttons won't be added until the
+   // user picks a profile.
+   if (!profile) {
++    if (webui_browser::IsWebUIBrowserEnabled()) {
++      webui_browser::AddWorkspaceDockActions(dockMenu);
++    }
+     return dockMenu;
+   }
+ 
+@@ -2197,6 +2366,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
      [dockMenu addItem:item];
    }
  
@@ -107,20 +353,43 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..5a4ded98907f022b1e573188545279bc
    return dockMenu;
  }
  
-@@ -2657,6 +2711,13 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
-   // window, not in PWA/app windows which cannot accept new tabs.
-   BrowserWindowInterface* browser =
-       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-+  // Single, ordinary web links can use the open workspace's route preferences.
-+  // Keep Chromium's launch handling for custom protocols, batches and startup.
-+  if (tabs.size() == 1 && !tabs.front().is_untrusted_launch &&
-+      !profile->IsOffTheRecord() &&
-+      webui_browser::OpenExternalLink(browser, tabs.front().url)) {
+@@ -2653,6 +2842,24 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+     profile = ProfileManager::MaybeForceOffTheRecordMode(
+         profile->GetOriginalProfile());
+   }
++  // FindTabbedBrowser only searches the current macOS Space. Resolve a
++  // single web link before Chromium decides to create a regular window.
++  if (IsSingleWebLink(tabs) && !profile->IsOffTheRecord() &&
++      webui_browser::OpenExternalLink(
++          profile, tabs.front().url,
++          base::BindOnce(
++              [](base::WeakPtr<Profile> profile, GURL url,
++                 BrowserWindowInterface* parent) {
++                if (profile) {
++                  [AppController.sharedController
++                      openExternalLittle:url
++                                 profile:profile.get()
++                                  parent:parent];
++                }
++              },
++              profile->GetWeakPtr(), tabs.front().url))) {
 +    return;
 +  }
-   int startupIndex = TabStripModel::kNoTab;
-   content::WebContents* startupContent = nullptr;
-   if (browser && browser->GetTabStripModel()->count() == 1) {
+   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
+   // window, not in PWA/app windows which cannot accept new tabs.
+   BrowserWindowInterface* browser =
+@@ -2736,6 +2943,11 @@ bool IsOpeningNewWindow() {
+   return g_is_opening_new_window;
+ }
+ 
++bool DeferStartupWindow(Profile* profile, bool restore_profile) {
++  return [AppController.sharedController deferStartupWindow:profile
++                                                   restore:restore_profile];
++}
++
+ void CreateGuestProfileIfNeeded() {
+   g_browser_process->profile_manager()->CreateProfileAsync(
+       ProfileManager::GetGuestProfilePath(),
 diff --git a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm b/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
 index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf72ddc7a70 100644
 --- a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
@@ -165,11 +434,48 @@ index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf7
    }
  
    alert_bridge_->Show(
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096c769e48b 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -126,6 +126,7 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "chrome/browser/app_controller_mac.h"
+ #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
+ #endif
+ 
+@@ -1470,6 +1471,24 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++  // Launch Services delivers URLs separately from the command line. Defer
++  // only an ordinary single-profile launch, never an explicit restore.
++  if (process_startup == chrome::startup::IsProcessStartup::kYes &&
++      is_first_run == chrome::startup::IsFirstRun::kNo &&
++      can_use_profile && privacy_safe_profile->IsRegularProfile() &&
++      command_line.GetArgs().empty() && first_run_tabs_.empty() &&
++      !headless::IsHeadlessMode() && !WasRestarted() &&
++      !ShouldRestoreLastSession(command_line) &&
++      (last_opened_profiles.empty() ||
++       (last_opened_profiles.size() == 1 &&
++        last_opened_profiles.front() == privacy_safe_profile)) &&
++      app_controller_mac::DeferStartupWindow(privacy_safe_profile,
++                                             !last_opened_profiles.empty())) {
++    return true;
++  }
++#endif
++
+   LaunchBrowserForLastProfiles(command_line, cur_dir, process_startup,
+                                is_first_run, profile_info, last_opened_profiles,
+                                /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a29e8d16b 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..f634b807c37c86f729e5dd37be19db266d5eee58 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -5,29 +5,73 @@
+@@ -5,29 +5,75 @@
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
  
  #import <AppKit/AppKit.h>
@@ -191,6 +497,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +#include "base/task/bind_post_task.h"
  #include "build/build_config.h"
  #include "chrome/app/chrome_command_ids.h"
++#import "chrome/browser/app_controller_mac.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
  #include "chrome/browser/apps/app_shim/app_shim_host_mac.h"
  #include "chrome/browser/apps/app_shim/app_shim_manager_mac.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -243,7 +551,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
  AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
    auto* const shim_manager = apps::AppShimManager::Get();
    CHECK(browser);
-@@ -37,6 +81,96 @@
+@@ -37,6 +83,105 @@
    return shim_manager->GetHostForRemoteCocoaBrowser(browser);
  }
  
@@ -263,7 +571,14 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +    return *instance;
 +  }
 +
-+  bool Add(WebUIBrowserUI* ui) {
++  // A closed last window can unload the profile. Keep just its path until
++  // the user disables the shortcut or quits the application.
++  bool SetEnabled(const base::FilePath& path, bool enabled) {
++    if (!enabled) {
++      std::erase(profiles_, path);
++      UnregisterIfUnused();
++      return true;
++    }
 +    auto* listener = LittleListener();
 +    if (!listener || listener->IsShortcutHandlingSuspended()) {
 +      return false;
@@ -272,19 +587,19 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +      return false;
 +    }
 +    registered_ = true;
-+    owners_.push_back(ui->GetWeakPtr());
++    if (!std::ranges::contains(profiles_, path)) {
++      profiles_.push_back(path);
++    }
 +    return true;
 +  }
 +
-+  void Remove(base::WeakPtr<WebUIBrowserUI> ui) {
-+    std::erase_if(owners_, [&](const auto& owner) {
-+      return !owner || owner.get() == ui.get();
-+    });
++  void Reset() {
++    profiles_.clear();
 +    UnregisterIfUnused();
 +  }
 +
 +  void UnregisterIfUnused() {
-+    if (owners_.empty() && registered_) {
++    if (profiles_.empty() && registered_) {
 +      auto* listener = LittleListener();
 +      if (listener && listener->IsShortcutHandlingSuspended()) {
 +        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -300,28 +615,30 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +  }
 +
 +  void OnKeyPressed(const ui::Accelerator& key) override {
++    if (profiles_.empty() || browser_shutdown::IsTryingToQuit() ||
++        browser_shutdown::HasShutdownStarted()) {
++      return;
++    }
++    auto path = profiles_.back();
 +    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
 +        [&](BrowserWindowInterface* browser) {
-+          auto* window = WebUIBrowserWindow::FromBrowser(browser);
-+          if (!window || window->little_parent() || !window->workspace_id() ||
-+              browser->IsDeleteScheduled() ||
-+              browser->GetProfile()->IsOffTheRecord() ||
-+              !std::ranges::any_of(owners_, [&](const auto& owner) {
-+                return owner && owner->browser() &&
-+                       owner->browser()->GetProfile() == browser->GetProfile();
-+              })) {
++          auto* profile = browser->GetProfile();
++          if (browser->IsDeleteScheduled() || profile->IsOffTheRecord() ||
++              !std::ranges::contains(profiles_, profile->GetPath()) ||
++              !WebUIBrowserWindow::FromBrowser(browser)) {
 +            return true;
 +          }
-+          auto* ui = window->GetWebUIBrowserUI();
-+          if (!ui || !ui->page()) {
-+            return true;
-+          }
-+          if (!g_test_little_listener) {
-+            [NSApp activate];
-+          }
-+          ui->page()->Shortcut("cmd+alt+n");
++          path = profile->GetPath();
 +          return false;
 +        });
++    app_controller_mac::RunInProfileSafely(
++        path, base::BindOnce([](Profile* profile) {
++          if (profile && !profile->IsOffTheRecord() &&
++              std::ranges::contains(Get().profiles_, profile->GetPath())) {
++            webui_browser::OpenLittleWindow(profile);
++          }
++        }),
++        app_controller_mac::kIgnoreOnFailure);
 +  }
 +
 +  void ExecuteCommand(const std::string&, const std::string&) override {}
@@ -329,7 +646,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 + private:
 +  const ui::Accelerator key_{ui::VKEY_N, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN};
 +  bool registered_ = false;
-+  std::vector<base::WeakPtr<WebUIBrowserUI>> owners_;
++  std::vector<base::FilePath> profiles_;
 +};
 +
 +bool RecordingExtensionShortcut() {
@@ -340,7 +657,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +188,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +199,1272 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -390,8 +707,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +  return [name stringByAppendingString:key];
 +}
 +
-+}  // namespace
-+
+ }  // namespace
+ 
 +// A previously registered action must not launch while its replacement
 +// shortcut is being entered in chrome://extensions/shortcuts.
 +@interface AfterglowCommandDispatcherDelegate : ChromeCommandDispatcherDelegate
@@ -640,7 +957,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +                                         const std::vector<std::string>& links,
 +                                         ShareLinksCallback callback) {
 +  auto* window = GetBrowserWindow();
-+  if (!window || window->little_parent() ||
++  if (!window || window->is_little() ||
 +      window->browser()->GetProfile()->IsOffTheRecord() || links.empty() ||
 +      links.size() > 200 || title.size() > 512 ||
 +      title.find_first_of("\r\n") != std::string::npos) {
@@ -689,13 +1006,19 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +             performanceTime:NSHapticFeedbackPerformanceTimeNow];
 +}
 +
++void webui_browser::ForgetLittleShortcut(const base::FilePath& path) {
++  LittleShortcut::Get().SetEnabled(path, false);
++}
++
 +base::ScopedClosureRunner
 +WebUIBrowserPageHandler::OverrideLittleListenerForTesting(
 +    ui::GlobalAcceleratorListener* listener) {
 +  CHECK(!g_test_little_listener);
 +  g_test_little_listener = listener;
-+  return base::ScopedClosureRunner(
-+      base::BindOnce([] { g_test_little_listener = nullptr; }));
++  return base::ScopedClosureRunner(base::BindOnce([] {
++    LittleShortcut::Get().Reset();
++    g_test_little_listener = nullptr;
++  }));
 +}
 +
 +void WebUIBrowserPageHandler::ListenForLittle(
@@ -703,24 +1026,14 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +    ListenForLittleCallback callback) {
 +  auto* window = GetBrowserWindow();
 +  if (!window || !window->workspace_id() || !window->workspace_id()->empty() ||
-+      window->little_parent() ||
++      window->is_little() ||
 +      window->browser()->GetProfile()->IsOffTheRecord() ||
 +      RecordingExtensionShortcut()) {
 +    std::move(callback).Run(false);
 +    return;
 +  }
-+  if (!enabled) {
-+    remove_global_shortcut_.RunAndReset();
-+  } else if (!remove_global_shortcut_) {
-+    auto& shortcuts = LittleShortcut::Get();
-+    if (!shortcuts.Add(controller_.get())) {
-+      std::move(callback).Run(false);
-+      return;
-+    }
-+    remove_global_shortcut_.ReplaceClosure(base::BindOnce(
-+        &LittleShortcut::Remove, base::Unretained(&shortcuts), controller_));
-+  }
-+  std::move(callback).Run(true);
++  std::move(callback).Run(LittleShortcut::Get().SetEnabled(
++      window->browser()->GetProfile()->GetPath(), enabled));
 +}
 +
 +void WebUIBrowserPageHandler::CanPasteWebURL(CanPasteWebURLCallback callback) {
@@ -881,7 +1194,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +
 +WebUIBrowserUI* WorkspacePeer(WebUIBrowserWindow* source,
 +                              const std::optional<std::string>& destination) {
-+  if (!source || source->little_parent() || !source->workspace_id() ||
++  if (!source || source->is_little() || !source->workspace_id() ||
 +      source->browser()->GetProfile()->IsOffTheRecord()) {
 +    return nullptr;
 +  }
@@ -893,7 +1206,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +          return true;
 +        }
 +        auto* other = WebUIBrowserWindow::FromBrowser(browser);
-+        if (other && other != source && !other->little_parent() &&
++        if (other && other != source && !other->is_little() &&
 +            other->workspace_id() &&
 +            (!destination || other->workspace_id() == destination)) {
 +          match = other->GetWebUIBrowserUI();
@@ -905,15 +1218,15 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +      });
 +  return match && match->page() ? match : nullptr;
 +}
- }  // namespace
- 
++}  // namespace
++
 +void WebUIBrowserPageHandler::ClaimTab(const std::string& id,
 +                                       const std::string& family,
 +                                       ClaimTabCallback callback) {
 +  auto* target = GetBrowserWindow();
 +  if (!target || !target->workspace_id() || family.empty() ||
 +      target->browser()->GetProfile()->IsOffTheRecord() ||
-+      target->little_parent()) {
++      target->is_little()) {
 +    std::move(callback).Run(false);
 +    return;
 +  }
@@ -923,7 +1236,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +      [&](BrowserWindowInterface* candidate) {
 +        auto* other = WebUIBrowserWindow::FromBrowser(candidate);
 +        if (other && other != target && other->workspace_id() &&
-+            !other->little_parent() && !candidate->IsDeleteScheduled() &&
++            !other->is_little() && !candidate->IsDeleteScheduled() &&
 +            candidate->GetProfile() == target->browser()->GetProfile()) {
 +          if (auto* ui = other->GetWebUIBrowserUI(); ui && ui->page()) {
 +            peers.push_back(ui->GetWeakPtr());
@@ -985,9 +1298,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +  if (!source || !hit || !ui->page() || source == destination || tabs.empty() ||
 +      source->GetProfile() != destination->GetProfile() ||
 +      destination->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-+      target->little_parent() || hit.attachedSheet ||
-+      source->IsDeleteScheduled() || destination->IsDeleteScheduled() ||
-+      (NSEvent.pressedMouseButtons & 1)) {
++      target->is_little() || hit.attachedSheet || source->IsDeleteScheduled() ||
++      destination->IsDeleteScheduled() || (NSEvent.pressedMouseButtons & 1)) {
 +    std::move(callback).Run(false, {});
 +    return;
 +  }
@@ -1295,7 +1607,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
 +              hit && hit != target
 +                  ? WebUIBrowserWindow::FromNativeWindow(gfx::NativeWindow(hit))
 +                  : nullptr;
-+          if (browser && !browser->little_parent() && !hit.attachedSheet &&
++          if (browser && !browser->is_little() && !hit.attachedSheet &&
 +              controller->browser() &&
 +              browser->browser()->GetProfile() ==
 +                  controller->browser()->GetProfile()) {
@@ -1618,7 +1930,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1482,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1488,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -1642,7 +1954,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1518,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1524,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -1651,7 +1963,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1537,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1543,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -1662,7 +1974,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
          return false;
        }
  
-@@ -148,6 +1566,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1572,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -1695,7 +2007,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..14cc382740d248e9baa9e61c8b40521a
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1622,17 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1628,17 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;

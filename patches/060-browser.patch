@@ -148,7 +148,7 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf114128148b682 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..555a585fa71d95a45cec4215f80debd35b960542 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 @@ -4,13 +4,48 @@
@@ -293,7 +293,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
 +  void SetLinkGestures(bool shift_peek,
 +                       bool little_links,
 +                       int32_t little_bar) override {
-+    if (!web_contents_ || window_->little_parent()) {
++    if (!web_contents_ || window_->is_little()) {
 +      return;
 +    }
 +    // Peek stays within the same profile. A Little window can hand pages to
@@ -307,7 +307,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
 +  }
 +
 +  void SetBoost(const std::string& origin, const std::string& style) override {
-+    if (!web_contents_ || window_->little_parent() ||
++    if (!web_contents_ || window_->is_little() ||
 +        window_->browser()->GetProfile()->IsOffTheRecord() ||
 +        style.size() > 32768 || origin.size() > 4096 ||
 +        style.find_first_of("@\\\"'/") != std::string::npos ||
@@ -852,7 +852,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
      return;
    }
  
-@@ -219,6 +765,615 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +765,612 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1008,53 +1008,16 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
 +}
 +
 +void WebUIBrowserPageHandler::OpenLittleWindow(const std::optional<GURL>& url) {
-+  auto* parent = GetBrowser();
-+  if (!parent) {
-+    return;
-+  }
-+  // Reopening a link should bring back its page, including in-page state.
-+  // Only consider Little windows belonging to this workspace.
-+  if (url && url->SchemeIsHTTPOrHTTPS()) {
-+    WebUIBrowserWindow* existing = nullptr;
-+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-+        [&](BrowserWindowInterface* candidate) {
-+          auto* window = WebUIBrowserWindow::FromBrowser(candidate);
-+          if (!window || window->little_parent() != parent) {
-+            return true;
-+          }
-+          auto* tab = candidate->GetTabStripModel()->GetActiveWebContents();
-+          if (tab && tab->GetVisibleURL() == *url) {
-+            existing = window;
-+            return false;
-+          }
-+          return true;
-+        });
-+    if (existing) {
-+      existing->Show();
-+      return;
-+    }
-+  }
-+  auto* child = chrome::OpenEmptyWindow(parent->GetProfile(), false);
-+  if (!child) {
-+    return;
-+  }
-+  webui_browser::ConfigureLittleWindow(parent, child, !url);
-+  if (WebUIBrowserWindow::FromBrowser(child)) {
-+    if (url && url->is_valid() && url->SchemeIsHTTPOrHTTPS()) {
-+      auto* tab = child->GetTabStripModel()->GetActiveWebContents();
-+      if (tab) {
-+        content::NavigationController::LoadURLParams params(*url);
-+        tab->GetController().LoadURLWithParams(params);
-+      }
-+    }
++  if (auto* browser = GetBrowser()) {
++    webui_browser::OpenLittleWindow(browser->GetProfile(), browser,
++                                    url ? &*url : nullptr);
 +  }
 +}
 +
 +void WebUIBrowserPageHandler::ExpandLittleWindow(
 +    ExpandLittleWindowCallback callback) {
-+  auto* window = GetBrowserWindow();
-+  if (window && window->little_parent()) {
-+    webui_browser::ConfigureLittleWindow(window->little_parent(), GetBrowser());
++  if (auto* window = GetBrowserWindow(); window && window->is_little()) {
++    webui_browser::ExpandLittleWindow(window);
 +  }
 +  std::move(callback).Run();
 +}
@@ -1220,22 +1183,25 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
 +  std::move(callback).Run(true);
 +}
 +
-+void WebUIBrowserPageHandler::PromoteLittleWindow(
-+    const std::string& destination) {
-+  auto* window = GetBrowserWindow();
-+  auto* parent = window ? window->little_parent() : nullptr;
-+  if (!parent || !parent->GetWindow() || !window->browser() ||
-+      webui_browser::IsEmptyCanvas(window->browser())) {
++namespace {
++
++void MoveLittleTab(base::WeakPtr<WebUIBrowserUI> source,
++                   tabs::TabHandle tab,
++                   std::string destination,
++                   WebUIBrowserUI* target) {
++  auto* window = source ? source->browser_window() : nullptr;
++  auto* parent = target ? target->browser() : nullptr;
++  if (!window || !parent || !target->page() || parent->IsDeleteScheduled() ||
++      window->browser()->IsDeleteScheduled() ||
++      window->browser()->GetProfile() != parent->GetProfile()) {
 +    return;
 +  }
 +  auto* model = window->browser()->GetTabStripModel();
-+  auto* target = WebUIBrowserWindow::FromBrowser(parent);
-+  auto* ui = target ? target->GetWebUIBrowserUI() : nullptr;
-+  if (ui && ui->page()) {
-+    ui->page()->PromotedTab(
-+        tabs_api::NodeId::FromTabHandle(model->GetActiveTab()->GetHandle()),
-+        destination);
++  if (!model->GetActiveTab() || model->GetActiveTab()->GetHandle() != tab) {
++    return;
 +  }
++  target->page()->PromotedTab(tabs_api::NodeId::FromTabHandle(tab),
++                              destination);
 +  // A move preserves the renderer, navigation entries and document state.
 +  const bool close_canvas =
 +      model->count() == 2 &&
@@ -1243,8 +1209,39 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
 +          GURL(chrome::kChromeUINewTabURL);
 +  chrome::MoveTabsToExistingWindow(window->browser(), parent,
 +                                   {model->active_index()});
-+  if (close_canvas && controller_) {
-+    window->Close();
++  if (close_canvas && source && source->browser_window()) {
++    source->browser_window()->Close();
++  }
++}
++
++}  // namespace
++
++void WebUIBrowserPageHandler::PromoteLittleWindow(
++    const std::string& destination) {
++  auto* window = GetBrowserWindow();
++  if (!window || !window->is_little() ||
++      webui_browser::IsEmptyCanvas(window->browser())) {
++    return;
++  }
++  auto* tab = window->browser()->GetTabStripModel()->GetActiveTab();
++  if (!tab) {
++    return;
++  }
++  auto move = base::BindOnce(&MoveLittleTab, controller_, tab->GetHandle(),
++                             destination);
++  auto* profile = window->browser()->GetProfile();
++  auto* parent = window->little_parent();
++  if (!parent || parent->IsDeleteScheduled()) {
++    parent = webui_browser::FindLittleParent(profile);
++  }
++  // Only an explicit Open in Space should recreate a closed workspace.
++  if (!parent) {
++    parent = chrome::OpenEmptyWindow(profile,
++                                     /*should_trigger_session_restore=*/false);
++  }
++  if (auto* target =
++          parent ? WebUIBrowserWindow::FromBrowser(parent) : nullptr) {
++    target->WhenWorkspaceReady(std::move(move));
 +  }
 +}
 +
@@ -1468,7 +1465,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1400,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1397,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -1479,7 +1476,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +1449,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +1446,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -1490,7 +1487,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +1463,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +1460,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -1537,7 +1534,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..05d129ccf4c087a3659535a35cf11412
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +1525,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +1522,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),

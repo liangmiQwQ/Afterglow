@@ -38,7 +38,9 @@ SERIES = {
     ),
     "030-interface": (b"chrome/browser/resources/webui_browser/",),
     "040-macos": (
+        b"chrome/browser/app_controller_mac.h",
         b"chrome/browser/app_controller_mac.mm",
+        b"chrome/browser/ui/startup/startup_browser_creator.cc",
         b"chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm",
         b"components/remote_cocoa/app_shim/alert.h",
         b"components/remote_cocoa/app_shim/alert.mm",

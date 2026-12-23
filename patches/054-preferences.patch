@@ -385,7 +385,7 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e859169116345fc0
+index 0000000000000000000000000000000000000000..b35ab6eb1607c6c79bca4220f3c20b79ee25a593
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 @@ -0,0 +1,544 @@
@@ -562,7 +562,7 @@ index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e8591691
 +            !candidate->IsDeleteScheduled() &&
 +            candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
 +          auto* other = WebUIBrowserWindow::FromBrowser(candidate);
-+          if (other && !other->little_parent() &&
++          if (other && !other->is_little() &&
 +              (!design || other->is_primary_workspace())) {
 +            window = other;
 +            return false;
@@ -574,7 +574,7 @@ index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e8591691
 +    // A newly launched profile can still be waiting for its first WebUI.
 +    window = WebUIBrowserWindow::FromBrowser(browser);
 +  }
-+  if (!window || window->little_parent()) {
++  if (!window || window->is_little()) {
 +    std::move(reply).Run(false);
 +    return;
 +  }
@@ -632,7 +632,7 @@ index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e8591691
 +    return;
 +  }
 +  if (auto* window = WebUIBrowserWindow::FromBrowser(browser);
-+      window && !window->workspace_id() && !window->little_parent()) {
++      window && !window->workspace_id() && !window->is_little()) {
 +    window->SetWorkspaceId(id);
 +#if BUILDFLAG(IS_MAC)
 +    webui_browser::RestoreWindowMaterial(window, id);
@@ -707,7 +707,7 @@ index 0000000000000000000000000000000000000000..eadd870f145e164c380f51f6e8591691
 +    GetWorkspaceWindowCallback callback) {
 +  auto* window = GetBrowserWindow();
 +  auto* browser = window ? window->browser() : nullptr;
-+  const bool little = window && window->little_parent();
++  const bool little = window && window->is_little();
 +  std::optional<bool> system_dark;
 +#if BUILDFLAG(IS_MAC)
 +  system_dark = webui_browser::SystemUsesDarkAppearance();

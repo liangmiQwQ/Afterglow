@@ -1344,8 +1344,7 @@ callbackRouter.onPaintAsActiveChanged.addListener((active: boolean) => {
   }
   lastUse = Date.now()
 })
-async function route(url: string, peek?: PeekRequest) {
-  const destination = routeFor(state, url, peek ? 'peek' : state.fallback)
+async function route(url: string, destination: string, peek?: PeekRequest) {
   if (destination === 'peek') {
     await session.open(url, 'peek', peek)
     return
@@ -1360,7 +1359,13 @@ async function route(url: string, peek?: PeekRequest) {
   }
   await session.open(url)
 }
-callbackRouter.externalLink.addListener((url: string) => route(url))
+callbackRouter.externalLink.addListener((url: string) => {
+  const destination = routeFor(state, url)
+  if (destination !== 'little') {
+    void route(url, destination)
+  }
+  return { little: destination === 'little' }
+})
 callbackRouter.setFocusToLocationBar.addListener((user: boolean) => {
   if (user) {
     command.show('edit')
@@ -1380,7 +1385,9 @@ callbackRouter.mediaChanged.addListener((id, controllable, playing, pip, inPip) 
 callbackRouter.tabMuteChanged.addListener((id, muted) => session.muteChanged(id, muted))
 callbackRouter.peekLink.addListener((url, x, y, request, explicit) => {
   stage.peekOrigin = { x, y }
-  return explicit ? session.open(url, 'peek', request) : route(url, request)
+  return explicit
+    ? session.open(url, 'peek', request)
+    : route(url, routeFor(state, url, 'peek'), request)
 })
 callbackRouter.promotedTab.addListener((id: string, destination: string) =>
   session.receive(id, destination)
