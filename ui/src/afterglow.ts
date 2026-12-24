@@ -50,7 +50,14 @@ const { handler, callbackRouter } = browserProxyFactory.getInstance()
 let systemDark = false
 
 const workspaceFrame = frameTask(draw)
-const commandFrame = frameTask(drawCommand)
+const commandFrame = frameTask(() => {
+  // Keep the command bar's place in the frame queue when a full redraw takes over.
+  if (workspaceFrame.pending) {
+    workspaceFrame.flush()
+  } else {
+    drawCommand()
+  }
+})
 const switcherFrame = frameTask(drawSwitcher)
 const commandArea = document.createElement('div')
 const switcherArea = document.createElement('div')
@@ -95,7 +102,6 @@ function refresh() {
     panels.preferences.refresh()
   }
   command.invalidateResults()
-  commandFrame.cancel()
   switcherFrame.cancel()
   materialFrame.cancel()
   workspaceFrame.request()
