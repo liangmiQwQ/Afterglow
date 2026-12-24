@@ -1,0 +1,7 @@
+# Link changed components independently and keep Chromium's DCHECKs.
+is_debug = false
+is_official_build = false
+is_component_build = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0

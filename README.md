@@ -25,9 +25,19 @@ If your agent has the Afterglow skills installed, you can call them directly.
 - **Upgrade** — Use `$afterglow-upgrade` to update Chromium to the latest stable release for macOS and test your build.
 - **Monitor** — Use `$afterglow-monitor` to choose when to check for updates, whether to upgrade automatically and whether to publish releases.
 
-### Packaging
+### Commands
 
-Run `just dmg /path/to/Afterglow.app` with a signed, standalone bundle. The component build in `out/Local` still depends on libraries outside the app. The recipe writes `release/Afterglow.dmg` and its SHA-256 checksum. Pass a second argument to choose a different output path.
+| Command | Purpose |
+| --- | --- |
+| `just` | List available commands. |
+| `just setup` | Fetch the pinned Chromium version, apply Afterglow patches and sync dependencies. |
+| `just build` | Build the development app incrementally in `chromium/src/out/Local`. |
+| `just release` | Build the standalone app with PGO and ThinLTO in `chromium/src/out/Release`. |
+| `just ui` | Build the interface, check Chromium bindings and run UI tests. |
+| `just native` | Build and run native browser regression tests. |
+| `just dmg <app> [output]` | Package a signed standalone app as a DMG with a SHA-256 checksum. |
+| `just save` | Export local Chromium changes to `patches/`. |
+| `just upgrade [version]` | Upgrade Chromium to the latest stable macOS release or a specified version. |
 
 ## Limitations
 

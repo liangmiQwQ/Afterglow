@@ -1,12 +1,15 @@
 diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chrome_browser_field_trials.cc
-index ff5499119889fbb1642d339ebace07c73f894c21..d34b69d36992ad783dba2e76a30fd6d6c98efd68 100644
+index ff5499119889fbb1642d339ebace07c73f894c21..b4b583bad272df8885367d8fab6062b8f556c7ca 100644
 --- a/chrome/browser/chrome_browser_field_trials.cc
 +++ b/chrome/browser/chrome_browser_field_trials.cc
-@@ -137,6 +137,12 @@ void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
+@@ -137,6 +137,15 @@ void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
      base::FeatureList* feature_list) {
    variations::FeatureOverrides feature_overrides(*feature_list);
  
 +#if BUILDFLAG(IS_MAC)
++  // Prioritize input independently of Chromium's 60 Hz throttling trial.
++  feature_overrides.EnableFeature(blink::features::kUrgentMainFrameForInput);
++
 +  // Keep Chromium's site eligibility, content settings and return-to-tab logic.
 +  feature_overrides.EnableFeature(
 +      blink::features::kBrowserInitiatedAutomaticPictureInPicture);
@@ -162,15 +165,3 @@ index cae451ce504ce80fa895773478bbb26752f7b790..77ce585d2ab3819dd411795a9410c10c
  // When enable, the reload button will be replaced with the a WebView, and
  // chrome://webui-toolbar.top-chrome will be loaded as the content.
  // crbug.com/444358999
-diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variations/fieldtrial_testing_config.json
-index 2f1a6844b949dcda12df364404e4ce28df792602..472cb1e7db8e54a5e7f3d9013345151d33c34d9d 100644
---- a/testing/variations/fieldtrial_testing_config.json
-+++ b/testing/variations/fieldtrial_testing_config.json
-@@ -19123,7 +19123,6 @@
-                 {
-                     "name": "Enabled",
-                     "enable_features": [
--                        "ThrottleMainFrameTo60Hz",
-                         "UrgentMainFrameForInput"
-                     ]
-                 }
