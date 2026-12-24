@@ -39,6 +39,7 @@ import { space } from './workspace.js'
 const noiseTicks = 20
 const noiseStep = 100 / noiseTicks
 const degreesPerTick = 360 / noiseTicks
+const pixelsPerTick = 12
 
 function opacityPosition(opacity: number) {
   return (opacity - minGlassOpacity) / (100 - minGlassOpacity)
@@ -50,6 +51,7 @@ export class Panels {
   private symbols?: SymbolPicker
   private scrollDistance = 0
   private lastScroll = 0
+  private pendingTicks = 0
   private palettePage = 0
   private profiles: WorkspaceDestination[] = []
   private destination?: WorkspaceDestination
@@ -470,16 +472,31 @@ export class Panels {
     })
   }
 
-  private tick(count = 1) {
-    if (this.session.state.haptics) {
-      const { handler } = browserProxyFactory.getInstance()
-      for (let i = 0; i < count; i++) {
-        handler.alignmentHaptic()
-      }
+  private tickNoise(count: number) {
+    if (!count || !this.session.state.haptics) {
+      return
     }
+    // Closely spaced trackpad samples can cross several stops at once.
+    // Separate the pulses and limit the backlog to one turn of the dial.
+    const playing = this.pendingTicks > 0
+    this.pendingTicks = Math.min(noiseTicks, this.pendingTicks + count)
+    if (playing) {
+      return
+    }
+    const { handler } = browserProxyFactory.getInstance()
+    handler.alignmentHaptic()
+    const timer = globalThis.setInterval(() => {
+      this.pendingTicks--
+      if (!this.pendingTicks || !this.themeOpen || !this.session.state.haptics) {
+        globalThis.clearInterval(timer)
+        this.pendingTicks = 0
+        return
+      }
+      handler.alignmentHaptic()
+    }, 25)
   }
 
-  private setNoise(dial: HTMLElement, value: number, dragging = false) {
+  private setNoise(dial: HTMLElement, value: number, continuous = false) {
     const level = clamp(Math.round(value / noiseStep), 0, noiseTicks)
     const crossed = Math.abs(level - Math.round(this.theme.noise / noiseStep))
     if (this.theme.noise === level * noiseStep) {
@@ -489,7 +506,7 @@ export class Panels {
     dial.style.setProperty('--level', String(level))
     dial.querySelector('input')!.valueAsNumber = this.theme.noise
     paintNoise(this.theme, this.session.incognito)
-    this.tick(dragging ? crossed : Math.min(1, crossed))
+    this.tickNoise(continuous ? crossed : Math.min(1, crossed))
     if (!document.documentElement.classList.contains('adjusting')) {
       this.session.changed()
     }
@@ -531,10 +548,12 @@ export class Panels {
       this.scrollDistance = 0
     }
     this.lastScroll = e.timeStamp
-    this.scrollDistance += e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta : delta * 12
-    if (Math.abs(this.scrollDistance) >= 12) {
-      this.setNoise(e.currentTarget as HTMLElement, this.theme.noise + Math.sign(delta) * noiseStep)
-      this.scrollDistance %= 12
+    this.scrollDistance +=
+      e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta : Math.sign(delta) * pixelsPerTick
+    const steps = Math.trunc(this.scrollDistance / pixelsPerTick)
+    if (steps) {
+      this.scrollDistance %= pixelsPerTick
+      this.setNoise(e.currentTarget as HTMLElement, this.theme.noise + steps * noiseStep, true)
     }
   }
 

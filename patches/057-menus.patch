@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..66e0aaa2535d6ce72cfb0603e96b926d1e77a2ed
+index 0000000000000000000000000000000000000000..a0813aebe1188b6d6d01b8b627e13f997beec4e2
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2063 @@
+@@ -0,0 +1,2073 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2011,14 +2011,24 @@ index 0000000000000000000000000000000000000000..66e0aaa2535d6ce72cfb0603e96b926d
 +      send('pointermove', 360);
 +      send('pointerup', 378);
 +      if (slider.valueAsNumber !== 100) return false;
-+      dial.dispatchEvent(new WheelEvent('wheel', {deltaY: 12, bubbles: true}));
++      const scroll = deltaY =>
++          dial.dispatchEvent(new WheelEvent('wheel', {deltaY, bubbles: true}));
++      scroll(-36);  // Already at the upper bound.
++      scroll(6);
++      if (slider.valueAsNumber !== 100) return false;
++      scroll(32);  // Three stops with two pixels left over.
++      if (slider.valueAsNumber !== 85) return false;
++      scroll(10);
++      if (slider.valueAsNumber !== 80) return false;
++      scroll(-12);
 +      await frame();
-+      return slider.valueAsNumber === 95 &&
++      return slider.valueAsNumber === 85 &&
 +          !document.documentElement.classList.contains('adjusting');
 +    })()
 +  )JS"));
-+  // Three stops, one jump, the end stop and one wheel step.
-+  EXPECT_EQ(6, g_haptic_count);
++  // Three stops, one jump, the end stop and five scroll steps.
++  ASSERT_TRUE(base::test::RunUntil([] { return g_haptic_count >= 10; }));
++  EXPECT_EQ(10, g_haptic_count);
 +}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, WindowMaterialSnapshots) {
