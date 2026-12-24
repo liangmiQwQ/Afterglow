@@ -86,7 +86,7 @@ index 5e6d29db20561289a1251d87a36e35036499ca32..6d8429943485dbb913c1fb86d618de4f
   private:
    void OnLocationIconMoved(ui::TrackedElement* element);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
-index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff979692353 100644
+index f62a8f30e551dc4fb94c5cfa252053c1c7467137..f77982b5c761328e0e7b35848d7e89e55ad0fcb9 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 @@ -7,14 +7,23 @@
@@ -469,7 +469,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  }
  
  void WebUIBrowserWindow::UserChangedTheme(
-@@ -1011,8 +1127,87 @@ void WebUIBrowserWindow::ZoomChangedForActiveTab(bool can_show_bubble) {
+@@ -1011,8 +1127,92 @@ void WebUIBrowserWindow::ZoomChangedForActiveTab(bool can_show_bubble) {
      return;
    }
  
@@ -514,7 +514,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
 +void WebUIBrowserWindow::SetLittle(
 +    BrowserWindowInterface* parent,
 +    const GURL* url,
-+    webui_browser::mojom::WorkspaceLoadPtr design) {
++    std::optional<ExternalLink> external) {
 +  little_.emplace();
 +  if (parent) {
 +    little_->parent = parent->GetWeakPtr();
@@ -522,7 +522,12 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
 +  if (url) {
 +    little_->url = *url;
 +  }
-+  little_->design = std::move(design);
++  if (external) {
++    little_->design = std::move(external->design);
++#if BUILDFLAG(IS_MAC)
++    web_contents_delegate_->PrepareExternalLink(external->origin);
++#endif
++  }
 +}
 +
 +std::optional<GURL> WebUIBrowserWindow::TakeLittleURL() {
@@ -558,7 +563,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  }
  
  void WebUIBrowserWindow::ShowAppMenu() {
-@@ -1040,6 +1235,10 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
+@@ -1040,6 +1240,10 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -569,7 +574,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
    ui::Accelerator accelerator =
        ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
  
-@@ -1063,15 +1262,17 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
+@@ -1063,15 +1267,17 @@ WebUIBrowserWindow::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -591,7 +596,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
    if (accelerator_manager_.Process(accelerator)) {
      return content::KeyboardEventProcessingResult::HANDLED;
    }
-@@ -1134,17 +1335,28 @@ ExclusiveAccessContext* WebUIBrowserWindow::GetExclusiveAccessContext() {
+@@ -1134,17 +1340,28 @@ ExclusiveAccessContext* WebUIBrowserWindow::GetExclusiveAccessContext() {
  }
  
  std::string WebUIBrowserWindow::GetWorkspace() const {
@@ -625,7 +630,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  }
  
  std::unique_ptr<content::EyeDropper> WebUIBrowserWindow::OpenEyeDropper(
-@@ -1225,8 +1437,8 @@ gfx::Rect WebUIBrowserWindow::GetRestoredBounds() const {
+@@ -1225,8 +1442,8 @@ gfx::Rect WebUIBrowserWindow::GetRestoredBounds() const {
  }
  
  ui::mojom::WindowShowState WebUIBrowserWindow::GetRestoredState() const {
@@ -636,7 +641,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  }
  
  void WebUIBrowserWindow::Maximize() {
-@@ -1255,6 +1467,22 @@ void WebUIBrowserWindow::OnWindowCloseRequested(
+@@ -1255,6 +1472,22 @@ void WebUIBrowserWindow::OnWindowCloseRequested(
      return;
    }
  
@@ -659,7 +664,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
    UnloadController::From(browser_)->OnWindowClosing();
    if (!browser_->tab_strip_model()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
-@@ -1281,11 +1509,17 @@ WebUIBrowserWindow::WidgetDelegate::WidgetDelegate(
+@@ -1281,11 +1514,17 @@ WebUIBrowserWindow::WidgetDelegate::WidgetDelegate(
    SetCanMinimize(true);
  }
  
@@ -678,7 +683,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
           chrome::ShouldSaveWindowPlacement(browser_window_->browser());
  }
  
-@@ -1313,10 +1547,21 @@ views::ClientView* WebUIBrowserWindow::WidgetDelegate::CreateClientView(
+@@ -1313,10 +1552,21 @@ views::ClientView* WebUIBrowserWindow::WidgetDelegate::CreateClientView(
  }
  
  std::u16string WebUIBrowserWindow::WidgetDelegate::GetWindowTitle() const {
@@ -704,7 +709,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  }
  
  bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
-@@ -1340,19 +1585,29 @@ bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
+@@ -1340,19 +1590,29 @@ bool WebUIBrowserWindow::WidgetDelegate::ShouldDescendIntoChildForEventHandling(
  #endif  // BUILDFLAG(IS_CHROMEOS)
  }
  
@@ -741,7 +746,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..405c798ec518f90f4b839f0e63d8fff9
  
  WebUIBrowserSidePanelUI* WebUIBrowserWindow::GetWebUIBrowserSidePanelUI() {
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/browser/ui/webui_browser/webui_browser_window.h
-index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d36191624 100644
+index e2491b11d4cd630e45ebac619029999c665bc700..beaa8a2b5cd5306947fa267ed6bb8eb6ab4e365a 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
 @@ -6,15 +6,21 @@
@@ -766,7 +771,15 @@ index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d
  #include "content/public/browser/web_contents.h"
  #include "ui/base/accelerators/accelerator.h"
  #include "ui/base/interaction/element_tracker.h"
-@@ -90,6 +96,9 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -22,6 +28,7 @@
+ #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+ #include "ui/color/color_provider_key.h"
+ #include "ui/color/color_provider_source.h"
++#include "ui/gfx/geometry/point.h"
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/widget/widget_observer.h"
+ 
+@@ -90,6 +97,9 @@ class WebUIBrowserWindow : public BrowserWindow,
                            int reason) override;
    void OnTabDetached(content::WebContents* contents, bool was_active) override;
    gfx::Size GetContentsSize() const override;
@@ -776,7 +789,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d
    void SetContentsSize(const gfx::Size& size) override;
    autofill::AutofillBubbleHandler* GetAutofillBubbleHandler() override;
    LocationBar* GetLocationBar() const override;
-@@ -216,6 +225,7 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -216,6 +226,7 @@ class WebUIBrowserWindow : public BrowserWindow,
                                    ui::Accelerator* accelerator) const override;
  
    // views::WidgetObserver:
@@ -784,7 +797,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d
    void OnWidgetBoundsChanged(views::Widget* widget,
                               const gfx::Rect& new_bounds) override;
  
-@@ -227,6 +237,33 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -227,6 +238,37 @@ class WebUIBrowserWindow : public BrowserWindow,
  
    BrowserWindowInterface* browser() { return browser_.get(); }
    views::Widget* widget() { return widget_.get(); }
@@ -794,9 +807,13 @@ index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d
 +
 +  // Little remains temporary even when its workspace closes or never existed.
 +  bool is_little() const { return little_.has_value(); }
++  struct ExternalLink {
++    gfx::Point origin;
++    webui_browser::mojom::WorkspaceLoadPtr design;
++  };
 +  void SetLittle(BrowserWindowInterface* parent,
 +                 const GURL* url,
-+                 webui_browser::mojom::WorkspaceLoadPtr design);
++                 std::optional<ExternalLink> external);
 +  std::optional<GURL> TakeLittleURL();
 +  webui_browser::mojom::WorkspaceLoadPtr TakeLittleDesign();
 +  // Little follows its parent while it exists, then the primary workspace.
@@ -818,7 +835,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..928955e58df36c625b7de116c3bb442d
  
    void PaintAsActiveChangedForTesting() { PaintAsActiveChanged(); }
  
-@@ -282,19 +319,36 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -282,19 +324,36 @@ class WebUIBrowserWindow : public BrowserWindow,
  
    void OnWindowCloseRequested(views::Widget::ClosedReason close_reason);
  

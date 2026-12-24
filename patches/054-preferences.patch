@@ -323,10 +323,10 @@ index 4840e84f61d9d034b5e41b6fe602415f1aa3ee49..12fe5b8e8f5c256ddfa82b9b875055f9
      content::WebContents* ui_web_contents) {
    CHECK(!web_contents());
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
-index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38296f4f58 100644
+index f9e62d0f9c360323617c45e8ddf38961dd9457f9..bcc457c853054e2ad9c2ef073d40a8a0459a79dd 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
-@@ -5,6 +5,7 @@
+@@ -5,14 +5,20 @@
  #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
  #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
  
@@ -334,7 +334,9 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
  #include <vector>
  
  #include "base/memory/raw_ptr.h"
-@@ -13,6 +14,10 @@
+ #include "base/observer_list.h"
++#include "base/timer/timer.h"
+ #include "content/public/browser/web_contents_delegate.h"
  #include "content/public/browser/web_contents_observer.h"
  #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
  
@@ -345,7 +347,15 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
  class WebUIBrowserWindow;
  
  // The delegate for the WebContents managing the UI in WebUI-based browser.
-@@ -34,9 +39,29 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
+@@ -29,14 +35,41 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
+   ~WebUIBrowserWebContentsDelegate() override;
+ 
+   void SetUIWebContents(content::WebContents* ui_web_contents);
++#if BUILDFLAG(IS_MAC)
++  void PrepareExternalLink(const gfx::Point& origin);
++#endif
+ 
+   void AddObserver(Observer* observer);
    void RemoveObserver(Observer* observer);
  
    WebUIBrowserWindow* window() { return window_; }
@@ -360,6 +370,10 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
 +  // WebContentsObserver implementation.
 +  void PrimaryPageChanged(content::Page& page) override;
 +  void WebContentsDestroyed() override;
++#if BUILDFLAG(IS_MAC)
++  void OnFirstContentfulPaintInPrimaryMainFrame(
++      base::TimeTicks presentation_time) override;
++#endif
 +
    // WebContentsDelegate implementation.
 +  bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
@@ -375,11 +389,14 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..cef715b591e9957fd7d7141e3746fa38
    void DraggableRegionsChanged(
        const std::vector<blink::mojom::DraggableRegionPtr>& regions,
        content::WebContents* contents) override;
-@@ -58,6 +83,7 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
+@@ -58,6 +91,10 @@ class WebUIBrowserWebContentsDelegate : public content::WebContentsDelegate,
  
    raw_ptr<WebUIBrowserWindow> window_;
    base::ObserverList<Observer> observers_;
 +  std::unique_ptr<SettingsWindow> settings_;
++#if BUILDFLAG(IS_MAC)
++  base::OneShotTimer little_reveal_;
++#endif
  };
  
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_

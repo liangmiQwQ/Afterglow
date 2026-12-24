@@ -897,10 +897,10 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e76e5f3f04 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056354276a9 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -5,29 +5,77 @@
+@@ -5,29 +5,129 @@
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
  
  #import <AppKit/AppKit.h>
@@ -954,6 +954,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
  #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 +#include "ui/content_accelerators/accelerator_util.h"
 +#include "ui/events/cocoa/cocoa_event_utils.h"
++#include "ui/gfx/mac/coordinate_conversion.h"
  #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 +#include "ui/views/focus/focus_manager.h"
  #include "ui/views/widget/native_widget_mac.h"
@@ -975,10 +976,61 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
 +constexpr NSWindowButton kTrafficLights[] = {
 +    NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
 +
++void RevealLittleWindow(base::WeakPtr<views::Widget> widget,
++                        NSPoint cursor,
++                        NSWindowAnimationBehavior behavior) {
++  if (!widget || widget->IsClosed()) {
++    return;
++  }
++  NSWindow* window = widget->GetNativeWindow().GetNativeNSWindow();
++  window.animationBehavior = behavior;
++  if (!window.visible || window.miniaturized || window.inLiveResize ||
++      (window.styleMask & NSWindowStyleMaskFullScreen) ||
++      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
++    widget->SetOpacity(1);
++    return;
++  }
++
++  // Scale the frame, including the traffic lights, without resizing the
++  // renderer or the embedded page. Keep the pivot inside the final bounds.
++  NSView* frame = window.contentView.superview;
++  CALayer* layer = frame.layer;
++  NSPoint point = [frame convertPoint:[window convertPointFromScreen:cursor]
++                             fromView:nil];
++  const NSRect bounds = layer.bounds;
++  const CGFloat x = std::clamp(point.x - NSMinX(bounds), 0.0, NSWidth(bounds));
++  const CGFloat y = std::clamp(point.y - NSMinY(bounds), 0.0, NSHeight(bounds));
++  constexpr CGFloat scale = 0.96;
++  CATransform3D start = CATransform3DMakeScale(scale, scale, 1);
++  start.m41 = (1 - scale) * (x - layer.anchorPoint.x * NSWidth(bounds));
++  start.m42 = (1 - scale) * (y - layer.anchorPoint.y * NSHeight(bounds));
++  CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
++  grow.fromValue = [NSValue valueWithCATransform3D:start];
++  grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
++  grow.duration = 0.16;
++  grow.timingFunction =
++      [CAMediaTimingFunction functionWithControlPoints:0.2:0.8:0.25:1];
++  [layer addAnimation:grow forKey:@"AfterglowLittleOpen"];
++  // AppKit clips at the final bounds. Round the moving edges until they
++  // reach the system corners, leaving the frame's own radius unchanged.
++  CABasicAnimation* corners =
++      [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
++  corners.fromValue = @20;
++  corners.toValue = @(layer.cornerRadius);
++  corners.duration = grow.duration;
++  [layer addAnimation:corners forKey:@"AfterglowLittleCorners"];
++  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
++    context.duration = 0.105;
++    context.timingFunction =
++        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
++    window.animator.alphaValue = 1;
++  }];
++}
++
  AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
    auto* const shim_manager = apps::AppShimManager::Get();
    CHECK(browser);
-@@ -37,6 +85,105 @@
+@@ -37,6 +137,105 @@
    return shim_manager->GetHostForRemoteCocoaBrowser(browser);
  }
  
@@ -1084,7 +1136,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +201,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +253,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -1625,8 +1677,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
 +      });
 +  return match && match->page() ? match : nullptr;
 +}
-+}  // namespace
-+
+ }  // namespace
+ 
 +void WebUIBrowserPageHandler::ClaimTab(const std::string& id,
 +                                       const std::string& family,
 +                                       ClaimTabCallback callback) {
@@ -2090,8 +2142,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
 +  }));
 +}
 +
- }  // namespace
- 
++}  // namespace
++
 +void webui_browser::RestoreWindowMaterial(WebUIBrowserWindow* window,
 +                                          const std::string& id) {
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
@@ -2362,7 +2414,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1495,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1547,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -2388,7 +2440,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1533,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1585,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -2397,7 +2449,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1552,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1604,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -2408,7 +2460,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
          return false;
        }
  
-@@ -148,6 +1581,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1633,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -2441,7 +2493,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1637,43 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1689,69 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;
@@ -2452,6 +2504,32 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e7
    raw_ptr<BrowserWindowInterface> browser_;
  };
  
++void WebUIBrowserWebContentsDelegate::PrepareExternalLink(
++    const gfx::Point& origin) {
++  // Even MoveToActiveFullscreenSpace orders the window front. Hide the
++  // native backdrop before tab insertion, while still allowing normal focus
++  // and rendering. Reusing a Little window never re-arms the opening.
++  NSWindow* window = window_->GetNativeWindow().GetNativeNSWindow();
++  const auto behavior = window.animationBehavior;
++  window.contentView.superview.wantsLayer = YES;
++  window.animationBehavior = NSWindowAnimationBehaviorNone;
++  window_->widget()->SetOpacity(0);
++  // A cold compositor can take seconds. Only fall back if the shell fails
++  // to paint, so an unresponsive renderer cannot strand an invisible window.
++  little_reveal_.Start(
++      FROM_HERE, base::Seconds(5),
++      base::BindOnce(&RevealLittleWindow, window_->widget()->GetWeakPtr(),
++                     gfx::ScreenPointToNSPoint(origin), behavior));
++}
++
++void WebUIBrowserWebContentsDelegate::OnFirstContentfulPaintInPrimaryMainFrame(
++    base::TimeTicks presentation_time) {
++  // The shell paints its address bar even while the site awaits its first byte.
++  if (little_reveal_.IsRunning()) {
++    little_reveal_.FireNow();
++  }
++}
++
 +void WebUIBrowserWindow::PrepareLittleWindowForShow() {
 +  widget_->SetCanAppearInExistingFullscreenSpaces(true);
 +  // A regular activating window pulls us out of another app's full-screen

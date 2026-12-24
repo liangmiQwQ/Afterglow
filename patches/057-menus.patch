@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac7d9ac7de
+index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b76d5fb6d
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2127 @@
+@@ -0,0 +1,2213 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1214,6 +1214,7 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +#import <AppKit/AppKit.h>
 +#import <QuartzCore/QuartzCore.h>
 +
++#include <algorithm>
 +#include <optional>
 +
 +#include "base/apple/scoped_objc_class_swizzler.h"
@@ -1251,6 +1252,7 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 +#include "ui/display/screen.h"
 +#include "ui/events/test/cocoa_test_event_utils.h"
++#include "ui/gfx/mac/coordinate_conversion.h"
 +
 +namespace webui_browser::test {
 +
@@ -1536,6 +1538,9 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +  auto* little = WebUIBrowserWindow::FromBrowser(standalone);
 +  ASSERT_TRUE(little && little->is_little());
 +  EXPECT_FALSE(little->little_parent());
++  NSWindow* native = little->GetNativeWindow().GetNativeNSWindow();
++  // Opening a lookup by shortcut must not wait for an external link's reveal.
++  EXPECT_EQ(1, native.alphaValue);
 +  base::test::TestFuture<WebUIBrowserUI*> ready;
 +  little->WhenWorkspaceReady(ready.GetCallback());
 +  auto* shell = ready.Get();
@@ -1543,7 +1548,77 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +  EXPECT_EQ(true, content::EvalJs(
 +                      shell->web_ui()->GetWebContents(),
 +                      "!!document.querySelector('.little-input #query')"));
++  EXPECT_FALSE([native.contentView.superview.layer
++      animationForKey:@"AfterglowLittleOpen"]);
 +  SetBrowser(standalone);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkOpening) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const auto url = embedded_test_server()->GetURL("/title1.html");
++  base::apple::ScopedObjCClassSwizzler motion(
++      NSWorkspace.class, AfterglowTestTitleBar.class,
++      @selector(accessibilityDisplayShouldReduceMotion));
++  base::apple::ScopedObjCClassSwizzler cursor(
++      NSEvent.class, AfterglowTestPointer.class, @selector(mouseLocation));
++  g_sidebar_test_point = NSMakePoint(1250, 820);
++  const NSPoint origin = gfx::ScreenPointToNSPoint(
++      display::Screen::Get()->GetCursorScreenPoint());
++  ui_test_utils::BrowserCreatedObserver created;
++  [NSApp.delegate application:NSApp openURLs:@[ net::NSURLWithGURL(url) ]];
++  // Moving the pointer during routing or painting must not change the pivot.
++  g_sidebar_test_point = NSZeroPoint;
++  auto* child = created.Wait();
++  ASSERT_TRUE(child);
++  auto* little = WebUIBrowserWindow::FromBrowser(child);
++  ASSERT_TRUE(little && little->is_little());
++  NSWindow* native = little->GetNativeWindow().GetNativeNSWindow();
++  EXPECT_TRUE(native.visible);
++  EXPECT_EQ(0, native.alphaValue);
++  EXPECT_EQ(NSWindowAnimationBehaviorNone, native.animationBehavior);
++  const auto bounds = little->GetBounds();
++  NSView* frame = native.contentView.superview;
++  CALayer* layer = frame.layer;
++  ASSERT_TRUE(layer);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !![layer animationForKey:@"AfterglowLittleOpen"] ||
++           native.alphaValue == 1;
++  }));
++  CABasicAnimation* animation =
++      (CABasicAnimation*)[layer animationForKey:@"AfterglowLittleOpen"];
++  ASSERT_TRUE(animation);
++  const CATransform3D from = [animation.fromValue CATransform3DValue];
++  EXPECT_GT(from.m11, 0.9);
++  EXPECT_LT(from.m11, 1);
++  EXPECT_EQ(from.m11, from.m22);
++  NSPoint point = [frame convertPoint:[native convertPointFromScreen:origin]
++                             fromView:nil];
++  const auto size = layer.bounds.size;
++  // The point nearest the click stays fixed under the initial transform.
++  point.x =
++      std::clamp(point.x, 0.0, size.width) - layer.anchorPoint.x * size.width;
++  point.y =
++      std::clamp(point.y, 0.0, size.height) - layer.anchorPoint.y * size.height;
++  const auto fixed =
++      CGPointApplyAffineTransform(point, CATransform3DGetAffineTransform(from));
++  EXPECT_NEAR(point.x, fixed.x, 0.01);
++  EXPECT_NEAR(point.y, fixed.y, 0.01);
++  ASSERT_TRUE(base::test::RunUntil([&] { return native.alphaValue == 1; }));
++  auto* shell = little->GetWebUIBrowserUI();
++  ASSERT_TRUE(shell);
++  EXPECT_EQ(true, content::EvalJs(shell->web_ui()->GetWebContents(), R"JS(
++    !document.querySelector('#query') &&
++      !!document.querySelector('cr-tab-webview.visible') &&
++      document.querySelector('.little-address .host').textContent.includes('127.0.0.1') &&
++      performance.getEntriesByName('first-contentful-paint').length === 1
++  )JS"));
++  EXPECT_EQ(bounds, little->GetBounds());
++  [layer removeAnimationForKey:@"AfterglowLittleOpen"];
++  little->Show();
++  EXPECT_EQ(1, native.alphaValue);
++  EXPECT_FALSE([layer animationForKey:@"AfterglowLittleOpen"]);
++  CloseBrowserSynchronously(child);
 +}
 +
 +// An app opening a link from another Space used to restore or raise a
@@ -1581,6 +1656,7 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +  EXPECT_FLOAT_EQ(0, WindowTint(little).opacity);
 +  auto* native =
 +      (NativeWidgetMacNSWindow*)little->GetNativeWindow().GetNativeNSWindow();
++  EXPECT_EQ(0, native.alphaValue);
 +  EXPECT_TRUE(native.collectionBehavior &
 +              NSWindowCollectionBehaviorFullScreenAuxiliary);
 +  EXPECT_FALSE(main.visible);
@@ -1608,6 +1684,8 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +  EXPECT_EQ(NSVisualEffectStateActive, frost.state);
 +  EXPECT_FLOAT_EQ(0, WindowTint(little).opacity);
 +  EXPECT_FLOAT_EQ(0.65, WindowTint(owner).opacity);
++  // The shell must finish opening while the guest response is still blocked.
++  ASSERT_TRUE(base::test::RunUntil([&] { return native.alphaValue == 1; }));
 +  slow.Send(net::HTTP_OK, "text/html", "<title>Ready</title>");
 +  slow.Done();
 +  auto* page = child->GetTabStripModel()->GetActiveWebContents();
@@ -1628,6 +1706,9 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkWithoutWorkspace) {
 +  ASSERT_TRUE(WaitForCommands());
 +  ASSERT_TRUE(embedded_test_server()->Start());
++  base::apple::ScopedObjCClassSwizzler reduce_motion(
++      NSWorkspace.class, AfterglowTestAccessibility.class,
++      @selector(accessibilityDisplayShouldReduceMotion));
 +  set_exit_when_last_browser_closes(false);
 +  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
 +  ASSERT_TRUE(
@@ -1642,6 +1723,8 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +  auto* little = WebUIBrowserWindow::FromBrowser(child);
 +  ASSERT_TRUE(little && little->is_little());
 +  EXPECT_FALSE(little->little_parent());
++  NSWindow* native = little->GetNativeWindow().GetNativeNSWindow();
++  EXPECT_EQ(0, native.alphaValue);
 +  auto* page = child->GetTabStripModel()->GetActiveWebContents();
 +  ASSERT_TRUE(page && content::WaitForLoadStop(page));
 +  EXPECT_EQ(url, page->GetLastCommittedURL());
@@ -1654,6 +1737,9 @@ index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac
 +      content::EvalJs(
 +          shell->web_ui()->GetWebContents(),
 +          "!!document.querySelector('.little-destination button:enabled')"));
++  ASSERT_TRUE(base::test::RunUntil([&] { return native.alphaValue == 1; }));
++  EXPECT_FALSE([native.contentView.superview.layer
++      animationForKey:@"AfterglowLittleOpen"]);
 +  ui_test_utils::BrowserCreatedObserver promoted;
 +  shell->page()->Shortcut("cmd+o");
 +  auto* target = promoted.Wait();
