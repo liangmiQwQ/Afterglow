@@ -1,0 +1,4 @@
+interface:
+  display_name: "Monitor Chromium for Afterglow"
+  short_description: "Schedule Chromium checks and choose how to handle updates"
+  default_prompt: "Use $afterglow-monitor to let me choose when to check for Chromium updates, whether to upgrade automatically, and how to publish Afterglow releases."

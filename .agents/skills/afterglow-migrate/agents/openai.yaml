@@ -1,0 +1,4 @@
+interface:
+  display_name: "Migrate to Afterglow"
+  short_description: "Import selected browser data and keep a recovery backup"
+  default_prompt: "Use $afterglow-migrate to find my local browser profiles and confirm what to import before migrating to Afterglow."

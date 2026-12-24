@@ -1,0 +1,4 @@
+interface:
+  display_name: "Upgrade Chromium for Afterglow"
+  short_description: "Upgrade Chromium, port local patches, and verify the build"
+  default_prompt: "Use $afterglow-upgrade to update Afterglow to the latest stable Chromium release for macOS, preserve local changes, build the app, and run the tests."

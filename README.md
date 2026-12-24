@@ -18,12 +18,12 @@ Open your fork in the same agent and describe the change you want.
 
 > Make the sidebar narrower in my fork. Build and test the change, then show me the result before pushing anything.
 
-If your agent has the Afterglow skills installed, you can call them directly.
+This repository includes four [agent skills](.agents/skills/). If your agent supports project skills, you can call them directly.
 
-- **Install** — Use `$afterglow-install` to install the latest local build.
-- **Migrate** — Use `$afterglow-migrate` to choose which browser data to import.
-- **Upgrade** — Use `$afterglow-upgrade` to update Chromium to the latest stable release for macOS and test your build.
-- **Monitor** — Use `$afterglow-monitor` to choose when to check for updates, whether to upgrade automatically and whether to publish releases.
+- [`$afterglow-install`](.agents/skills/afterglow-install/SKILL.md) installs and verifies the latest local build.
+- [`$afterglow-migrate`](.agents/skills/afterglow-migrate/SKILL.md) imports browser data from the profiles you choose.
+- [`$afterglow-upgrade`](.agents/skills/afterglow-upgrade/SKILL.md) updates Chromium to the latest stable release for macOS and tests your build.
+- [`$afterglow-monitor`](.agents/skills/afterglow-monitor/SKILL.md) lets you schedule update checks and choose whether to upgrade and publish releases automatically.
 
 ### Commands
 

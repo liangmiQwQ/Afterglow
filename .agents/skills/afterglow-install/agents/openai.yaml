@@ -1,0 +1,4 @@
+interface:
+  display_name: "Install Afterglow"
+  short_description: "Install and verify a local Afterglow build on your Mac"
+  default_prompt: "Use $afterglow-install to install the latest completed local build in Applications and verify that it works."
