@@ -5,6 +5,8 @@
 .DS_Store
 __pycache__/
 .ruff_cache/
+.claude
+.agent
 
 /ui/node_modules/
 /ui/dist/
