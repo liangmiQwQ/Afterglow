@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af70cf29d0
+index 0000000000000000000000000000000000000000..66e0aaa2535d6ce72cfb0603e96b926d1e77a2ed
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2035 @@
+@@ -0,0 +1,2063 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1392,17 +1392,8 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +
 +CAGradientLayer* WindowTint(WebUIBrowserWindow* window) {
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
-+  for (NSView* material in native.contentView.subviews) {
-+    if (![material isKindOfClass:NSVisualEffectView.class]) {
-+      continue;
-+    }
-+    for (NSView* view in material.subviews) {
-+      if ([view isKindOfClass:AfterglowWindowTint.class]) {
-+        return (CAGradientLayer*)view.layer.sublayers.firstObject;
-+      }
-+    }
-+  }
-+  return nil;
++  return (CAGradientLayer*)[AfterglowWindowTint inWindow:native]
++      .layer.sublayers.firstObject;
 +}
 +
 +class AfterglowMenusTest : public InProcessBrowserTest {
@@ -1607,6 +1598,12 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +  EXPECT_FALSE(native.activationIndependence);
 +  EXPECT_FALSE(native.collectionBehavior &
 +               NSWindowCollectionBehaviorCanJoinAllSpaces);
++  NSVisualEffectView* frost =
++      (NSVisualEffectView*)[AfterglowWindowTint inWindow:native].superview;
++  ASSERT_TRUE([frost isKindOfClass:NSVisualEffectView.class]);
++  EXPECT_EQ(NSVisualEffectMaterialSidebar, frost.material);
++  EXPECT_EQ(NSVisualEffectBlendingModeBehindWindow, frost.blendingMode);
++  EXPECT_EQ(NSVisualEffectStateActive, frost.state);
 +  slow.Send(net::HTTP_OK, "text/html", "<title>Ready</title>");
 +  slow.Done();
 +  auto* page = child->GetTabStripModel()->GetActiveWebContents();
@@ -1803,7 +1800,7 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +  }
 +}
 +
-+// A Space can go from bare glass to opaque tint without changing tab opacity.
++// The native frame and floating sidebar share an opacity, independent of RGB.
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, WorkspaceStartup) {
 +  ASSERT_TRUE(WaitForCommands());
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
@@ -1814,16 +1811,19 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +  CAGradientLayer* tint = WindowTint(window);
 +  ASSERT_TRUE(tint);
 +  EXPECT_FLOAT_EQ(0.65, tint.opacity);
++  NSArray* colors = tint.colors;
 +  EXPECT_EQ(webui_browser::SystemUsesDarkAppearance(),
 +            content::EvalJs(
 +                contents, "document.documentElement.classList.contains('dark')")
 +                .ExtractBool());
++  shell->page()->Shortcut("cmd+s");
 +  shell->page()->Shortcut("theme");
 +  ASSERT_TRUE(content::EvalJs(contents, R"JS(
 +    (async () => {
 +      for (let i = 0; i < 60; ++i) {
-+        const slider = document.querySelector('input[aria-label="Intensity"]');
-+        if (slider) return !slider.closest('[inert]');
++        const slider = document.querySelector('input[aria-label="Background Opacity"]');
++        if (slider && document.querySelector(':root.undocked aside'))
++          return !slider.closest('[inert]') && slider.min === '25';
 +        await new Promise(requestAnimationFrame);
 +      }
 +      return false;
@@ -1838,29 +1838,50 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +                              .FindDict("primary");
 +    return primary ? primary->FindInt("intensity").value_or(-1) : -1;
 +  };
-+  auto set_intensity = [&](int value, bool commit) {
++  auto set_opacity = [&](int value, bool commit) {
 +    return content::EvalJs(contents, content::JsReplace(R"JS(
 +      (() => {
-+        const slider = document.querySelector('input[aria-label="Intensity"]');
++        const slider = document.querySelector('input[aria-label="Background Opacity"]');
 +        slider.value = $1;
 +        slider.dispatchEvent(new Event('input'));
++        const aside = document.querySelector('aside');
++        const opacity = Number(getComputedStyle(aside, '::before').opacity);
++        if (getComputedStyle(aside).opacity !== '1') return -1;
 +        if ($2) slider.dispatchEvent(new Event('change'));
-+        return Number(document.documentElement.style.getPropertyValue('--frame-opacity'));
++        return opacity;
 +      })()
 +    )JS",
 +                                                        value, commit))
 +        .ExtractDouble();
 +  };
-+  EXPECT_EQ(0, set_intensity(0, false));
-+  ASSERT_TRUE(base::test::RunUntil([&] { return tint.opacity == 0; }));
++  EXPECT_EQ(0.25, set_opacity(0, false));
++  ASSERT_TRUE(base::test::RunUntil([&] { return tint.opacity == 0.25f; }));
++  if (@available(macOS 26.0, *)) {
++    // A low gradient opacity alone can still hide the entire desktop.
++    NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++    NSGlassEffectView* glass = nil;
++    for (NSView* view in native.contentView.subviews) {
++      if ([view isKindOfClass:NSGlassEffectView.class]) {
++        glass = (NSGlassEffectView*)view;
++        break;
++      }
++    }
++    ASSERT_TRUE(glass);
++    EXPECT_EQ(NSGlassEffectViewStyleRegular, glass.style);
++    EXPECT_EQ([AfterglowWindowTint inWindow:native], glass.contentView);
++    EXPECT_FALSE([glass hitTest:NSMakePoint(100, 100)]);
++  }
++  EXPECT_TRUE([colors isEqualToArray:tint.colors]);
++  EXPECT_EQ(1, window->GetNativeWindow().GetNativeNSWindow().alphaValue);
 +  EXPECT_EQ(65, cached_intensity());
 +  EXPECT_EQ(0u, tint.animationKeys.count);
 +  EXPECT_EQ("none", content::EvalJs(
 +                        contents,
 +                        "getComputedStyle(document.body, '::after').content"));
-+  EXPECT_EQ(1, set_intensity(100, true));
++  EXPECT_EQ(1, set_opacity(100, true));
 +  ASSERT_TRUE(base::test::RunUntil([&] { return cached_intensity() == 100; }));
 +  EXPECT_EQ(1.f, tint.opacity);
++  EXPECT_TRUE([colors isEqualToArray:tint.colors]);
 +  auto* child = chrome::OpenEmptyWindow(
 +      browser()->GetProfile(), /*should_trigger_session_restore=*/false);
 +  ASSERT_TRUE(child);
@@ -2023,7 +2044,7 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +  ASSERT_TRUE(content::EvalJs(ui->web_ui()->GetWebContents(), R"JS(
 +    (async () => {
 +      for (let i = 0; i < 60; ++i) {
-+        const slider = document.querySelector('input[aria-label="Intensity"]');
++        const slider = document.querySelector('input[aria-label="Background Opacity"]');
 +        if (slider) {
 +          slider.value = 28;
 +          slider.dispatchEvent(new Event('input'));
@@ -2044,6 +2065,13 @@ index 0000000000000000000000000000000000000000..352d1ce1a2ffb1d7bfab35165af8d7af
 +  EXPECT_FLOAT_EQ(0.65, WindowTint(other).opacity);
 +  webui_browser::RestoreWindowMaterial(other, id);
 +  EXPECT_FLOAT_EQ(0.28, WindowTint(other).opacity);
++  // A cached Space from before the opacity floor can still contain zero.
++  auto cache =
++      profile->GetPrefs()->GetDict("afterglow.window_material").Clone();
++  cache.FindDict(id)->Set("intensity", 0);
++  profile->GetPrefs()->SetDict("afterglow.window_material", std::move(cache));
++  webui_browser::RestoreWindowMaterial(other, id);
++  EXPECT_FLOAT_EQ(0.25, WindowTint(other).opacity);
 +  CloseBrowserSynchronously(child);
 +  EXPECT_FALSE(saved());
 +}

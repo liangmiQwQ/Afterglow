@@ -8,6 +8,8 @@ import { loadTimeData } from 'chrome://resources/js/load_time_data.js'
 import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import {
+  glassOpacity,
+  minGlassOpacity,
   movePoint,
   paintNoise,
   pointAt,
@@ -37,6 +39,10 @@ import { space } from './workspace.js'
 const noiseTicks = 20
 const noiseStep = 100 / noiseTicks
 const degreesPerTick = 360 / noiseTicks
+
+function opacityPosition(opacity: number) {
+  return (opacity - minGlassOpacity) / (100 - minGlassOpacity)
+}
 
 export class Panels {
   draft?: Space
@@ -534,6 +540,7 @@ export class Panels {
 
   private editor() {
     const theme = this.theme
+    const opacity = glassOpacity(theme)
     const { colors, positions } = resolveTheme(theme)
     const untouched = uncolored(theme)
     const page = this.palettePage * 9
@@ -640,21 +647,24 @@ export class Panels {
         ${button('forward', 'Next Colors', () => selectPage(1), page + 9 >= swatches.length)}
       </div>
       <div class="sliders" ?data-untouched="${untouched}">
-        <div class="intensity" style="--strength:${theme.intensity / 100}">
+        <div class="glass-opacity" style="--position:${opacityPosition(opacity)}">
           <svg viewBox="0 0 224 48" aria-hidden="true">
             <path d="M8 24q9.5-30 19 0t19 0t19 0t19 0t19 0t19 0t19 0t19 0t19 0t19 0t19 0"
               vector-effect="non-scaling-stroke" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5"></path>
           </svg>
-          <input type="range" min="0" max="100" title="Intensity" aria-label="Intensity"
-            .value="${String(theme.intensity)}"
+          <input type="range" min="${minGlassOpacity}" max="100" title="Background Opacity" aria-label="Background Opacity"
+            .value="${String(opacity)}"
             @input="${(e: InputEvent) => {
               const slider = e.currentTarget as HTMLInputElement
               const value = slider.valueAsNumber
-              if (Math.round(theme.intensity / 5) !== Math.round(value / 5)) {
-                this.tick()
+              if (
+                this.session.state.haptics &&
+                Math.round(glassOpacity(theme) / 5) !== Math.round(value / 5)
+              ) {
+                browserProxyFactory.getInstance().handler.alignmentHaptic()
               }
               theme.intensity = value
-              slider.parentElement!.style.setProperty('--strength', String(value / 100))
+              slider.parentElement!.style.setProperty('--position', String(opacityPosition(value)))
               document.documentElement.classList.add('adjusting')
               this.syncMaterial()
             }}"

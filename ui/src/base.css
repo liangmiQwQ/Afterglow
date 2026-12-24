@@ -52,7 +52,7 @@
   --side: 0px;
   --outer: 10px;
   --radius: 6px;
-  --canvas: rgb(255 255 255 / calc(66% - 56% * var(--night)));
+  --canvas: rgb(255 255 255 / calc(16% - 12% * var(--night)));
   --curve: cubic-bezier(0.19, 0.57, 0.35, 1);
   /* Normalized page travel, sampled at 120 Hz. Keep the sidebar and
      embedded page on the same timeline at other refresh rates too. */
@@ -73,8 +73,9 @@
   --retract: 100ms linear(0, 0.21 20%, 0.5 40%, 0.76 60%, 0.937 80%, 1);
   --reset: 205ms cubic-bezier(0.22, 0.72, 0.28, 1);
   --shadow: 0 1px 8px rgb(0 0 0 / 18%), 0 0 0 0.5px rgb(0 0 0 / 9%);
-  --frame-opacity: 0;
-  --frost: max(0, (1 - var(--frame-opacity) / 0.65) * var(--night) * 0.72);
+  --frame-opacity: 0.65;
+  /* The glass follows the window even when the sidebar switches text contrast. */
+  --glass-base: color-mix(in srgb, #f3f3f4, #202025 calc(100% * var(--night)));
   --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 144 144' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 1 1 0 -1 1 1 1 0 -1 1 1 1 0 -1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)'/%3E%3C/svg%3E");
   --material:
     radial-gradient(ellipse at var(--origin), var(--third), transparent 76%),
@@ -211,10 +212,8 @@ body {
 .undocked:not(.library-open) aside,
 .library.departing {
   isolation: isolate;
-  background:
-    linear-gradient(rgb(243 243 239 / var(--frost)), rgb(243 243 239 / var(--frost))),
-    light-dark(rgb(246 246 249 / 78%), rgb(31 31 36 / 82%));
-  backdrop-filter: blur(22px) saturate(145%);
+  background: rgb(from var(--glass-base) r g b / 20%);
+  backdrop-filter: blur(14px) saturate(125%);
 }
 
 .undocked:not(.library-open) aside::before,
@@ -254,7 +253,7 @@ body {
   }
   .undocked:not(.library-open) aside,
   .library.departing {
-    background: light-dark(#f3f3f4, #202025);
+    background: var(--glass-base);
     backdrop-filter: none;
   }
 }

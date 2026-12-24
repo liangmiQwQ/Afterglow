@@ -1109,7 +1109,7 @@ function syncMaterial() {
   root.classList.toggle('system-dark', systemDark)
   const surface = blend
     ? blendMaterial(blend, systemDark)
-    : material(theme, dark, session.incognito)
+    : material(theme, dark, session.incognito, little)
   paint(surface, dark)
   if (!session.incognito) {
     handler.setWindowMaterial(surface.frame, adjusting, preview)

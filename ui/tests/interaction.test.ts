@@ -165,36 +165,47 @@ it('Space appearances use distinct surfaces and keep private chrome independent 
   theme.intensity = 0
   theme.noise = 90
   setSwatch(theme, ['#ff8844'])
-  assert.equal(material(theme, true, false)['--noise'], '0')
+  assert.ok(Number(material(theme, true, false)['--noise']) > 0)
   assert.deepEqual(material(theme, true, true), before)
 })
 
-it('Intensity takes the native frame and floating sidebar from bare frost to opaque color', () => {
+it('Little keeps its original sidebar tint and grain at low intensity', () => {
+  const { theme } = space('Little', '#70bcd6')
+  theme.intensity = 12
+  theme.noise = 100
+  const surface = material(theme, true, false, true)
+  assert.equal(surface.frame.intensity, 12)
+  assert.equal(surface['--start'], '#66aac2')
+  assert.equal(Number(surface['--noise']), (1 / 3) * (12 / 65))
+})
+
+it('Glass opacity changes the frame and floating sidebar without recoloring the theme or grain', () => {
   const { theme } = space('Studio')
-  setSwatch(theme, ['#ff8844', '#00cc77', '#ff93c2'])
-  for (const dark of [false, true]) {
-    for (const intensity of [0, 25, 65, 82, 100]) {
-      theme.intensity = intensity
-      const glass = material(theme, dark, false)
-      assert.equal(glass.frame.intensity, intensity)
-      assert.equal(Number(glass['--frame-opacity']), intensity / 100)
-      const colors = [glass['--start'], glass['--end'], glass['--third']]
-      assert.deepEqual(
-        dark ? glass.frame.dark : glass.frame.light,
-        colors.map(color => Number.parseInt(color.slice(1), 16))
-      )
-      if (intensity === 0) {
-        assert.equal(glass['--noise'], '0')
-      } else {
-        assert.notEqual(glass['--start'], glass['--end'])
-      }
-      if (intensity === 65) {
-        // Retain at least half the orange's red-blue range over neutral glass.
-        const first = Number.parseInt(glass['--start'].slice(1), 16)
-        assert.ok(((first >> 16) - (first & 255)) * 0.65 >= (255 - 68) / 2)
-      }
-      if (intensity === 100) {
-        assert.deepEqual(colors, theme.colors)
+  theme.noise = 55
+  for (const colors of [theme.colors, ['#ff8844', '#00cc77', '#ff93c2']]) {
+    setSwatch(theme, colors)
+    for (const dark of [false, true]) {
+      const original = material({ ...theme, intensity: 65 }, dark, false)
+      for (const [saved, opacity] of [
+        [0, 25],
+        [25, 25],
+        [65, 65],
+        [82, 82],
+        [100, 100]
+      ] as const) {
+        const glass = material({ ...theme, intensity: saved }, dark, false)
+        assert.deepEqual(glass, {
+          ...original,
+          frame: { ...original.frame, intensity: opacity },
+          '--frame-opacity': String(opacity / 100)
+        })
+        if (colors.length === 3) {
+          assert.deepEqual([glass['--start'], glass['--end'], glass['--third']], colors)
+          assert.deepEqual(
+            dark ? glass.frame.dark : glass.frame.light,
+            colors.map(color => Number.parseInt(color.slice(1), 16))
+          )
+        }
       }
     }
   }

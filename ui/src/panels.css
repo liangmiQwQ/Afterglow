@@ -331,14 +331,14 @@
   margin: 0;
   cursor: default;
 }
-.intensity {
+.glass-opacity {
   position: relative;
   width: 224px;
   height: 56px;
   display: grid;
   align-items: center;
 }
-.intensity::before {
+.glass-opacity::before {
   content: '';
   position: absolute;
   width: 100%;
@@ -347,24 +347,24 @@
   height: 16px;
   pointer-events: none;
 }
-.intensity svg {
+.glass-opacity svg {
   position: absolute;
   width: 100%;
-  --thumb: calc(8px + 208px * var(--strength));
+  --thumb: calc(8px + 208px * var(--position));
   mask-image: linear-gradient(to right, black var(--thumb), #0004 var(--thumb));
 }
-.intensity path {
+.glass-opacity path {
   transform-origin: center;
-  transform: scaleY(max(0.001, var(--strength)));
+  transform: scaleY(max(0.001, var(--position)));
 }
-.intensity input {
+.glass-opacity input {
   position: absolute;
   appearance: none;
   left: -3px;
   width: calc(100% + 6px);
   height: 100%;
 }
-.intensity input::-webkit-slider-thumb {
+.glass-opacity input::-webkit-slider-thumb {
   appearance: none;
   width: 22px;
   height: 54px;
@@ -373,10 +373,10 @@
   box-shadow: 0 2px 5px #0002;
   transition: transform 160ms var(--reveal-ease);
 }
-.intensity input:hover::-webkit-slider-thumb {
+.glass-opacity input:hover::-webkit-slider-thumb {
   transform: scale(1.08, 1.04);
 }
-.intensity input:active::-webkit-slider-thumb {
+.glass-opacity input:active::-webkit-slider-thumb {
   transform: scale(1.18, 1.09);
 }
 
@@ -444,7 +444,7 @@
   opacity: 0;
   pointer-events: none;
 }
-.intensity input:focus-visible,
+.glass-opacity input:focus-visible,
 .noise:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 5px;

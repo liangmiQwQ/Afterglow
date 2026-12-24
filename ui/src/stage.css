@@ -799,6 +799,10 @@ cr-tab-webview.preview.dismissing,
   pointer-events: none;
 }
 
+:root.little:not(.private) {
+  --canvas: rgb(255 255 255 / calc(66% - 56% * var(--night)));
+}
+
 .little aside,
 .little .edge {
   display: none;

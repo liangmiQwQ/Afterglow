@@ -219,21 +219,24 @@ export function uncolored(theme: Theme) {
   return theme.colors.length === 1 && theme.colors[0] === '#8685ff' && !theme.positions
 }
 
-function stops(theme: Theme, dark: boolean, intensity: number) {
+function stops(theme: Theme, dark: boolean, intensity?: number) {
   if (uncolored(theme)) {
-    // Match the initial gradient in workspace_material_mac.mm at 65%.
-    // The upper part of the slider can deepen this pair.
     const base = dark ? ['#242438', '#352434'] : ['#d9d9f3', '#f6efeb']
-    const sunset = dark ? '#ff85e2' : '#ffe0dd'
-    const amount = Math.max(0, (intensity - 65) / 35)
-    return [mixColor(base[0]!, '#8685ff', amount), mixColor(base[1]!, sunset, amount)]
+    if (intensity === undefined || intensity <= 65) {
+      return base
+    }
+    const amount = (intensity - 65) / 35
+    return [
+      mixColor(base[0]!, '#8685ff', amount),
+      mixColor(base[1]!, dark ? '#ff85e2' : '#ffe0dd', amount)
+    ]
   }
-  // The window and floating sidebar already apply intensity as opacity.
-  // A second wash here used to remove almost all the color at mid-track.
   const colors = theme.colors.length === 1 ? [theme.colors[0]!, theme.colors[0]!] : theme.colors
-  return colors.map(color =>
-    mixColor(color, dark ? '#141418' : '#f3f3ef', (1 - intensity / 100) * 0.12)
-  )
+  return intensity === undefined
+    ? colors
+    : colors.map(color =>
+        mixColor(color, dark ? '#141418' : '#f3f3ef', (1 - intensity / 100) * 0.12)
+      )
 }
 
 function pack(color: string) {
@@ -245,10 +248,16 @@ function percentage(value: number, fallback: number) {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : fallback
 }
 
-function grainOpacity(theme: Theme, incognito: boolean) {
-  const coverage = Math.min(1, percentage(theme.intensity, 65) / 65)
+// Older Spaces store the full 0–100 range in the intensity field.
+export const minGlassOpacity = 25
+
+export function glassOpacity(theme: Theme) {
+  return Math.max(minGlassOpacity, percentage(theme.intensity, 65))
+}
+
+function grainOpacity(theme: Theme, incognito: boolean, intensity = 65) {
   const level = percentage(theme.noise, 0) / 100
-  return incognito ? '0' : String((level ** 1.5 / 3) * coverage)
+  return incognito ? '0' : String((level ** 1.5 / 3) * Math.min(1, intensity / 65))
 }
 
 export function paintNoise(theme: Theme, incognito: boolean) {
@@ -270,9 +279,10 @@ function gradient(frame: WindowMaterial, [first, second, third]: string[]) {
   }
 }
 
-export function material(saved: Theme, dark: boolean, incognito: boolean) {
+export function material(saved: Theme, dark: boolean, incognito: boolean, little = false) {
   const theme = incognito ? saved : primaryTheme(resolveTheme(saved))
-  const intensity = incognito ? 94 : percentage(theme.intensity, 65)
+  // Little's original sidebar material uses intensity for both tint and grain.
+  const intensity = little && !incognito ? percentage(theme.intensity, 65) : undefined
   const primary = incognito ? '#8685ff' : theme.colors[0]!
   const colors = (night: boolean) =>
     incognito ? ['#0d0f13', '#0d0f13'] : stops(theme, night, intensity)
@@ -285,7 +295,7 @@ export function material(saved: Theme, dark: boolean, incognito: boolean) {
     angle: 125,
     originX: lightStops.length === 3 ? 12 : 68,
     originY: lightStops.length === 3 ? 94 : 69,
-    intensity,
+    intensity: incognito ? 94 : (intensity ?? glassOpacity(theme)),
     appearance: incognito ? 'dark' : theme.appearance
   }
   return {
@@ -293,7 +303,7 @@ export function material(saved: Theme, dark: boolean, incognito: boolean) {
     '--tint': primary,
     '--night': dark ? '1' : '0',
     '--grain-size': `${[144, 260, 88][incognito ? 0 : (theme.texture ?? 0)] ?? 144}px`,
-    '--noise': grainOpacity(theme, incognito)
+    '--noise': grainOpacity(theme, incognito, intensity)
   }
 }
 
@@ -308,7 +318,7 @@ export function blendMaterial({ from, to, progress }: ThemeBlend, systemDark: bo
   const a = material(from, isDark(from, systemDark), false)
   const b = material(to, isDark(to, systemDark), false)
   const intensity = lerp(a.frame.intensity, b.frame.intensity, progress)
-  const weight = intensity ? (b.frame.intensity * progress) / intensity : progress
+  const weight = (b.frame.intensity * progress) / intensity
   const colors = [
     mixColor(a['--start'], b['--start'], weight),
     mixColor(a['--end'], b['--end'], weight)
@@ -347,14 +357,7 @@ export function blendMaterial({ from, to, progress }: ThemeBlend, systemDark: bo
 function darkSidebar(start: string, end: string, third: string, opacity: number, dark: boolean) {
   const lower = third === 'transparent' ? mixColor(start, end, 0.4) : third
   const color = mixColor(start, lower, 0.5)
-  const solid = matchMedia(
-    '(prefers-reduced-transparency: reduce), (prefers-contrast: more)'
-  ).matches
-  const frost =
-    dark && !solid
-      ? mixColor('#202025', '#f3f3ef', Math.max(0, 1 - opacity / 0.65) * 0.72)
-      : '#202025'
-  const backing = mixColor(dark ? frost : '#f3f3f4', color, opacity)
+  const backing = mixColor(dark ? '#202025' : '#f3f3f4', color, opacity)
   return convert(hexToRGB(backing), sRGB, XYZ)[1]! < 0.18
 }
 

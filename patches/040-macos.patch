@@ -897,10 +897,10 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa81488b3d74f 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee153ddf6a 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -5,29 +5,76 @@
+@@ -5,29 +5,77 @@
  #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
  
  #import <AppKit/AppKit.h>
@@ -930,6 +930,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +#include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_command_controller.h"
  #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_init_state.h"
 +#include "chrome/browser/ui/browser_tabstrip.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -977,7 +978,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
  AppShimHost* GetHostForBrowser(BrowserWindowInterface* browser) {
    auto* const shim_manager = apps::AppShimManager::Get();
    CHECK(browser);
-@@ -37,6 +84,105 @@
+@@ -37,6 +85,105 @@
    return shim_manager->GetHostForRemoteCocoaBrowser(browser);
  }
  
@@ -1083,7 +1084,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +200,1272 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +201,1243 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -1133,8 +1134,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +  return [name stringByAppendingString:key];
 +}
 +
- }  // namespace
- 
++}  // namespace
++
 +// A previously registered action must not launch while its replacement
 +// shortcut is being entered in chrome://extensions/shortcuts.
 +@interface AfterglowCommandDispatcherDelegate : ChromeCommandDispatcherDelegate
@@ -1150,10 +1151,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +}
 +@end
 +
-+// Kept below Chromium's compositor by the remote_cocoa subview sorter. Only
-+// the transparent parts of the WebUI shell expose this material.
-+@interface AfterglowFrameMaterial : NSVisualEffectView
-+@property(nonatomic, readonly) AfterglowWindowTint* windowTint;
++@interface AfterglowFrameMaterial : AfterglowWindowTint
 +- (void)setControlsVisible:(BOOL)visible
 +                   overlay:(BOOL)overlay
 +              sidebarWidth:(CGFloat)sidebarWidth;
@@ -1167,28 +1165,11 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +  NSUInteger _slide;
 +}
 +
-+@synthesize windowTint = _windowTint;
-+
 +- (instancetype)initWithFrame:(NSRect)frame {
 +  if ((self = [super initWithFrame:frame])) {
-+    self.material = NSVisualEffectMaterialSidebar;
-+    self.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-+    self.state = NSVisualEffectStateActive;
-+    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-+    self.wantsLayer = YES;
-+    _windowTint = [[AfterglowWindowTint alloc] initWithFrame:self.bounds];
-+    [self addSubview:_windowTint];
 +    _showControls = YES;
 +  }
 +  return self;
-+}
-+
-+- (NSView*)hitTest:(NSPoint)point {
-+  return nil;
-+}
-+
-+- (BOOL)isAccessibilityElement {
-+  return NO;
 +}
 +
 +- (void)viewWillMoveToWindow:(NSWindow*)window {
@@ -1800,15 +1781,6 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +
 +namespace {
 +
-+AfterglowFrameMaterial* FrameMaterial(NSWindow* window) {
-+  for (NSView* view in window.contentView.subviews) {
-+    if (auto* material = base::apple::ObjCCast<AfterglowFrameMaterial>(view)) {
-+      return material;
-+    }
-+  }
-+  return nil;
-+}
-+
 +// AppKit routes movement outside the content rect to the desktop or a
 +// neighboring window. Listen only while this window can reveal its sidebar.
 +// No events are consumed. The shell sees just edge entry and exit.
@@ -2088,12 +2060,12 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +  }));
 +}
 +
-+}  // namespace
-+
+ }  // namespace
+ 
 +void webui_browser::RestoreWindowMaterial(WebUIBrowserWindow* window,
 +                                          const std::string& id) {
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
-+  [FrameMaterial(native).windowTint
++  [[AfterglowFrameMaterial inWindow:native]
 +      restoreForProfile:window->browser()->GetProfile()
 +              workspace:id];
 +}
@@ -2112,7 +2084,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +  }
 +  const auto& id = window->workspace_id();
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
-+  [FrameMaterial(native).windowTint
++  [[AfterglowFrameMaterial inWindow:native]
 +      applyMaterial:*material
 +          adjusting:adjusting
 +        saveToPrefs:id && !preview ? profile->GetPrefs() : nullptr
@@ -2175,9 +2147,9 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +        ObserveDragEnd(window, controller_, &dragging_tabs_, &drop_target_,
 +                       &drop_point_, &dropped_on_desktop_);
 +  }
-+  [FrameMaterial(window) setControlsVisible:show_controls
-+                                    overlay:overlay
-+                               sidebarWidth:sidebar_width];
++  [[AfterglowFrameMaterial inWindow:window] setControlsVisible:show_controls
++                                                       overlay:overlay
++                                                  sidebarWidth:sidebar_width];
 +
 +  // Match window-local shortcuts before the focused tab or main menu takes
 +  // them.
@@ -2356,7 +2328,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1489,23 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1461,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -2368,10 +2340,12 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
 +      auto* window =
 +          base::apple::ObjCCast<BrowserNativeWidgetWindow>(content.window);
 +      window.synchronizeZoomWithCompositor = YES;
-+      auto* backdrop =
-+          [[AfterglowFrameMaterial alloc] initWithFrame:content.bounds];
-+      [content addSubview:backdrop positioned:NSWindowBelow relativeTo:nil];
-+      [backdrop.windowTint
++      // Little is a transient normal window. Choose its original sidebar
++      // material before the first frame, while CreateBrowserWindow is running.
++      const bool temporary =
++          browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++          BrowserInitState::From(browser_)->omit_from_session_restore();
++      [[AfterglowFrameMaterial installInView:content temporary:temporary]
 +          restoreForProfile:browser_->GetProfile()
 +                  workspace:webui_browser::InitialMaterialId(browser_)];
 +    }
@@ -2380,7 +2354,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1525,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1499,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -2389,7 +2363,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1544,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1518,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -2400,7 +2374,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
          return false;
        }
  
-@@ -148,6 +1573,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1547,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -2433,7 +2407,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1629,43 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1603,43 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;
@@ -2480,10 +2454,10 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..7523bc8a4e94176914d7b5edde1fa814
  }
 diff --git a/chrome/browser/ui/webui_browser/workspace_material_mac.h b/chrome/browser/ui/webui_browser/workspace_material_mac.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..84b91fa3471f9dd385f4ebd97bb25fd4e9365f30
+index 0000000000000000000000000000000000000000..b3bc0a0108d9711724818b5403d8792ac30af455
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_material_mac.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,41 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2513,6 +2487,8 @@ index 0000000000000000000000000000000000000000..84b91fa3471f9dd385f4ebd97bb25fd4
 +
 +// The tint sits above the native frost and below the transparent WebUI.
 +@interface AfterglowWindowTint : NSView
+++ (instancetype)installInView:(NSView*)content temporary:(BOOL)temporary;
+++ (instancetype)inWindow:(NSWindow*)window;
 +- (void)restoreForProfile:(Profile*)profile
 +                workspace:(const std::string&)identifier;
 +- (void)applyMaterial:(const webui_browser::mojom::WindowMaterial&)material
@@ -2525,10 +2501,10 @@ index 0000000000000000000000000000000000000000..84b91fa3471f9dd385f4ebd97bb25fd4
 +#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_MATERIAL_MAC_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_material_mac.mm b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec779059368b877
+index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff0dc23040
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,365 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2551,6 +2527,8 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +
 +using webui_browser::mojom::WindowMaterial;
 +constexpr char kPref[] = "afterglow.window_material";
++// Match minGlassOpacity in appearance.ts before WebUI paints the first frame.
++constexpr int kMinGlassOpacity = 25;
 +
 +std::string Key(const std::string& id) {
 +  return id.empty() ? "primary" : id;
@@ -2569,11 +2547,13 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +                             alpha:1];
 +}
 +
-+bool Valid(const WindowMaterial& value) {
++bool Valid(const WindowMaterial& value, bool temporary) {
 +  return value.light.size() == value.dark.size() &&
 +         (value.light.size() == 2 || value.light.size() == 3) &&
-+         value.intensity <= 100 && std::abs(value.angle) <= 360 &&
-+         value.origin_x >= 0 && value.origin_x <= 100 && value.origin_y >= 0 &&
++         (temporary || value.intensity >= kMinGlassOpacity) &&
++         value.intensity <= 100 &&
++         std::abs(value.angle) <= 360 && value.origin_x >= 0 &&
++         value.origin_x <= 100 && value.origin_y >= 0 &&
 +         value.origin_y <= 100 &&
 +         (value.appearance == "auto" || value.appearance == "light" ||
 +          value.appearance == "dark");
@@ -2613,11 +2593,82 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +  }
 +}
 +
++// Both backdrops stay below the compositor and leave input to WebUI.
++API_AVAILABLE(macos(26.0))
++@interface AfterglowGlass : NSGlassEffectView
++@end
++
++@implementation AfterglowGlass
++- (NSView*)hitTest:(NSPoint)point {
++  return nil;
++}
++@end
++
++@interface AfterglowFrost : NSVisualEffectView
++@end
++
++@implementation AfterglowFrost
++- (NSView*)hitTest:(NSPoint)point {
++  return nil;
++}
++@end
++
 +@implementation AfterglowWindowTint {
 +  CAGradientLayer* _linear;
 +  CAGradientLayer* _spot;
 +  webui_browser::mojom::WindowMaterialPtr _material;
 +  BOOL _incognito;
++  BOOL _temporary;
++}
++
+++ (instancetype)installInView:(NSView*)content temporary:(BOOL)temporary {
++  AfterglowWindowTint* tint = [[self alloc] initWithFrame:content.bounds];
++  tint->_temporary = temporary;
++  NSView* backdrop = nil;
++  if (@available(macOS 26.0, *)) {
++    if (!temporary) {
++      // Sidebar masks the desktop even at minimum tint. Regular glass blurs
++      // text behind the window while retaining the shape and color underneath.
++      AfterglowGlass* glass =
++          [[AfterglowGlass alloc] initWithFrame:content.bounds];
++      glass.style = NSGlassEffectViewStyleRegular;
++      glass.cornerRadius = 0;
++      glass.contentView = tint;
++      backdrop = glass;
++    }
++  }
++  if (!backdrop) {
++    AfterglowFrost* frost =
++        [[AfterglowFrost alloc] initWithFrame:content.bounds];
++    frost.material = NSVisualEffectMaterialSidebar;
++    frost.blendingMode = NSVisualEffectBlendingModeBehindWindow;
++    frost.state = NSVisualEffectStateActive;
++    [frost addSubview:tint];
++    backdrop = frost;
++  }
++  backdrop.wantsLayer = YES;
++  backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++  [content addSubview:backdrop positioned:NSWindowBelow relativeTo:nil];
++  return tint;
++}
++
+++ (instancetype)inWindow:(NSWindow*)window {
++  for (NSView* view in window.contentView.subviews) {
++    if (@available(macOS 26.0, *)) {
++      if ([view isKindOfClass:AfterglowGlass.class] &&
++          [((AfterglowGlass*)view).contentView isKindOfClass:self]) {
++        return ((AfterglowGlass*)view).contentView;
++      }
++    }
++    if ([view isKindOfClass:AfterglowFrost.class]) {
++      for (NSView* child in view.subviews) {
++        if ([child isKindOfClass:self]) {
++          return (AfterglowWindowTint*)child;
++        }
++      }
++    }
++  }
++  return nil;
 +}
 +
 +- (instancetype)initWithFrame:(NSRect)frame {
@@ -2667,13 +2718,13 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +    theme->angle = saved.FindDouble("angle").value_or(125);
 +    theme->origin_x = saved.FindDouble("x").value_or(68);
 +    theme->origin_y = saved.FindDouble("y").value_or(69);
-+    theme->intensity =
-+        std::clamp(saved.FindInt("intensity").value_or(65), 0, 100);
++    theme->intensity = std::clamp(saved.FindInt("intensity").value_or(65),
++                                  _temporary ? 0 : kMinGlassOpacity, 100);
 +    if (const auto* mode = saved.FindString("appearance")) {
 +      theme->appearance = *mode;
 +    }
 +  }
-+  if (!Valid(*theme)) {
++  if (!Valid(*theme, _temporary)) {
 +    // Match appearance.ts so a fresh Space needs no initial color transition.
 +    theme->light = {0xd9d9f3, 0xf6efeb};
 +    theme->dark = {0x242438, 0x352434};
@@ -2706,12 +2757,13 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +            adjusting:(BOOL)adjusting
 +          saveToPrefs:(PrefService*)prefs
 +            workspace:(const std::string&)identifier {
-+  if (_incognito || !Valid(material)) {
++  if (_incognito || !Valid(material, _temporary)) {
 +    return;
 +  }
 +  if (!_material || !_material->Equals(material)) {
 +    _material = material.Clone();
-+    [self updateTint:!adjusting];
++    // Little's first design can differ from its owner's cached glass colors.
++    [self updateTint:!adjusting && !_temporary];
 +  }
 +  if (prefs && !adjusting) {
 +    base::DictValue saved;
@@ -2784,7 +2836,8 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +  const BOOL dark = _incognito || IsDark(self.effectiveAppearance);
 +  const auto& stops = dark ? _material->dark : _material->light;
 +  NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
-+  const BOOL solid = workspace.accessibilityDisplayShouldReduceTransparency ||
++  const BOOL solid = _incognito ||
++                     workspace.accessibilityDisplayShouldReduceTransparency ||
 +                     workspace.accessibilityDisplayShouldIncreaseContrast;
 +  const BOOL animate_changes =
 +      animate && !workspace.accessibilityDisplayShouldReduceMotion;
@@ -2798,9 +2851,7 @@ index 0000000000000000000000000000000000000000..cf24b3b2f358679a418e559c5ec77905
 +  [CATransaction setAnimationTimingFunction:
 +                     [CAMediaTimingFunction
 +                         functionWithName:kCAMediaTimingFunctionEaseOut]];
-+  // Fade toward neutral frost at the bottom of the intensity range.
-+  // Keep the opaque accessibility backing and the private surface independent.
-+  const double frost = dark && !_incognito
++  const double frost = _temporary && dark
 +                           ? std::max(0., 1. - _material->intensity / 65.) * .72
 +                           : 0.;
 +  self.layer.backgroundColor =
