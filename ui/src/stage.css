@@ -833,6 +833,10 @@ cr-tab-webview.preview.dismissing,
   -webkit-app-region: drag;
 }
 
+.little-bar button:focus-visible {
+  outline-color: var(--panel-ink);
+}
+
 .little-address,
 .little-destination {
   height: 31px;

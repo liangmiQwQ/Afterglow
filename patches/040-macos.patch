@@ -2535,10 +2535,10 @@ index 0000000000000000000000000000000000000000..b3bc0a0108d9711724818b5403d8792a
 +#endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WORKSPACE_MATERIAL_MAC_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_material_mac.mm b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff0dc23040
+index 0000000000000000000000000000000000000000..42a200b12ebc155e49600f46efac34650cf40c25
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_material_mac.mm
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,364 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2584,10 +2584,10 @@ index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff
 +bool Valid(const WindowMaterial& value, bool temporary) {
 +  return value.light.size() == value.dark.size() &&
 +         (value.light.size() == 2 || value.light.size() == 3) &&
-+         (temporary || value.intensity >= kMinGlassOpacity) &&
-+         value.intensity <= 100 &&
-+         std::abs(value.angle) <= 360 && value.origin_x >= 0 &&
-+         value.origin_x <= 100 && value.origin_y >= 0 &&
++         (temporary ? value.intensity == 0
++                    : value.intensity >= kMinGlassOpacity) &&
++         value.intensity <= 100 && std::abs(value.angle) <= 360 &&
++         value.origin_x >= 0 && value.origin_x <= 100 && value.origin_y >= 0 &&
 +         value.origin_y <= 100 &&
 +         (value.appearance == "auto" || value.appearance == "light" ||
 +          value.appearance == "dark");
@@ -2752,8 +2752,11 @@ index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff
 +    theme->angle = saved.FindDouble("angle").value_or(125);
 +    theme->origin_x = saved.FindDouble("x").value_or(68);
 +    theme->origin_y = saved.FindDouble("y").value_or(69);
-+    theme->intensity = std::clamp(saved.FindInt("intensity").value_or(65),
-+                                  _temporary ? 0 : kMinGlassOpacity, 100);
++    // Little inherits the appearance, never the cached Space gradient.
++    theme->intensity = _temporary
++                           ? 0
++                           : std::clamp(saved.FindInt("intensity").value_or(65),
++                                        kMinGlassOpacity, 100);
 +    if (const auto* mode = saved.FindString("appearance")) {
 +      theme->appearance = *mode;
 +    }
@@ -2762,7 +2765,7 @@ index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff
 +    // Match appearance.ts so a fresh Space needs no initial color transition.
 +    theme->light = {0xd9d9f3, 0xf6efeb};
 +    theme->dark = {0x242438, 0x352434};
-+    theme->intensity = 65;
++    theme->intensity = _temporary ? 0 : 65;
 +    theme->appearance = "auto";
 +    theme->angle = 125;
 +    theme->origin_x = 68;
@@ -2885,12 +2888,8 @@ index 0000000000000000000000000000000000000000..be6c4a744dc0c2893502998b73f1e4ff
 +  [CATransaction setAnimationTimingFunction:
 +                     [CAMediaTimingFunction
 +                         functionWithName:kCAMediaTimingFunctionEaseOut]];
-+  const double frost = _temporary && dark
-+                           ? std::max(0., 1. - _material->intensity / 65.) * .72
-+                           : 0.;
 +  self.layer.backgroundColor =
-+      solid ? Color(dark ? 0x202025 : 0xf3f3f4).CGColor
-+            : [Color(0xf3f3ef) colorWithAlphaComponent:frost].CGColor;
++      solid ? Color(dark ? 0x202025 : 0xf3f3f4).CGColor : nullptr;
 +  _linear.opacity = _material->intensity / 100.0;
 +  _linear.colors =
 +      @[ (id)Color(stops[0]).CGColor, (id)Color(stops[1]).CGColor ];

@@ -169,14 +169,19 @@ it('Space appearances use distinct surfaces and keep private chrome independent 
   assert.deepEqual(material(theme, true, true), before)
 })
 
-it('Little keeps its original sidebar tint and grain at low intensity', () => {
-  const { theme } = space('Little', '#70bcd6')
-  theme.intensity = 12
+it('Little keeps the selected Space accent without tinting or texturing the native frost', () => {
+  const { theme } = space('Little')
+  setSwatch(theme, ['#ff8844', '#00cc77', '#ff93c2'])
+  theme.selected = 1
   theme.noise = 100
-  const surface = material(theme, true, false, true)
-  assert.equal(surface.frame.intensity, 12)
-  assert.equal(surface['--start'], '#66aac2')
-  assert.equal(Number(surface['--noise']), (1 / 3) * (12 / 65))
+  for (const dark of [false, true]) {
+    for (const intensity of [12, 65, 100]) {
+      const surface = material({ ...theme, intensity }, dark, false, true)
+      assert.equal(surface.frame.intensity, 0)
+      assert.equal(surface['--noise'], '0')
+      assert.equal(surface['--tint'], '#00cc77')
+    }
+  }
 })
 
 it('Glass opacity changes the frame and floating sidebar without recoloring the theme or grain', () => {

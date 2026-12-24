@@ -219,24 +219,11 @@ export function uncolored(theme: Theme) {
   return theme.colors.length === 1 && theme.colors[0] === '#8685ff' && !theme.positions
 }
 
-function stops(theme: Theme, dark: boolean, intensity?: number) {
+function stops(theme: Theme, dark: boolean) {
   if (uncolored(theme)) {
-    const base = dark ? ['#242438', '#352434'] : ['#d9d9f3', '#f6efeb']
-    if (intensity === undefined || intensity <= 65) {
-      return base
-    }
-    const amount = (intensity - 65) / 35
-    return [
-      mixColor(base[0]!, '#8685ff', amount),
-      mixColor(base[1]!, dark ? '#ff85e2' : '#ffe0dd', amount)
-    ]
+    return dark ? ['#242438', '#352434'] : ['#d9d9f3', '#f6efeb']
   }
-  const colors = theme.colors.length === 1 ? [theme.colors[0]!, theme.colors[0]!] : theme.colors
-  return intensity === undefined
-    ? colors
-    : colors.map(color =>
-        mixColor(color, dark ? '#141418' : '#f3f3ef', (1 - intensity / 100) * 0.12)
-      )
+  return theme.colors.length === 1 ? [theme.colors[0]!, theme.colors[0]!] : theme.colors
 }
 
 function pack(color: string) {
@@ -255,9 +242,9 @@ export function glassOpacity(theme: Theme) {
   return Math.max(minGlassOpacity, percentage(theme.intensity, 65))
 }
 
-function grainOpacity(theme: Theme, incognito: boolean, intensity = 65) {
+function grainOpacity(theme: Theme, incognito: boolean) {
   const level = percentage(theme.noise, 0) / 100
-  return incognito ? '0' : String((level ** 1.5 / 3) * Math.min(1, intensity / 65))
+  return incognito ? '0' : String(level ** 1.5 / 3)
 }
 
 export function paintNoise(theme: Theme, incognito: boolean) {
@@ -281,11 +268,10 @@ function gradient(frame: WindowMaterial, [first, second, third]: string[]) {
 
 export function material(saved: Theme, dark: boolean, incognito: boolean, little = false) {
   const theme = incognito ? saved : primaryTheme(resolveTheme(saved))
-  // Little's original sidebar material uses intensity for both tint and grain.
-  const intensity = little && !incognito ? percentage(theme.intensity, 65) : undefined
+  // Little keeps the Space accent for "Open in" over plain native frost.
+  const opacity = little ? 0 : glassOpacity(theme)
   const primary = incognito ? '#8685ff' : theme.colors[0]!
-  const colors = (night: boolean) =>
-    incognito ? ['#0d0f13', '#0d0f13'] : stops(theme, night, intensity)
+  const colors = (night: boolean) => (incognito ? ['#0d0f13', '#0d0f13'] : stops(theme, night))
   const lightStops = colors(false)
   const darkStops = colors(true)
   const frame: WindowMaterial = {
@@ -295,7 +281,7 @@ export function material(saved: Theme, dark: boolean, incognito: boolean, little
     angle: 125,
     originX: lightStops.length === 3 ? 12 : 68,
     originY: lightStops.length === 3 ? 94 : 69,
-    intensity: incognito ? 94 : (intensity ?? glassOpacity(theme)),
+    intensity: incognito ? 94 : opacity,
     appearance: incognito ? 'dark' : theme.appearance
   }
   return {
@@ -303,7 +289,7 @@ export function material(saved: Theme, dark: boolean, incognito: boolean, little
     '--tint': primary,
     '--night': dark ? '1' : '0',
     '--grain-size': `${[144, 260, 88][incognito ? 0 : (theme.texture ?? 0)] ?? 144}px`,
-    '--noise': grainOpacity(theme, incognito, intensity)
+    '--noise': little ? '0' : grainOpacity(theme, incognito)
   }
 }
 

@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a4f09ffce3e68f330d3bbde428a141a1f32f2fc
+index 0000000000000000000000000000000000000000..9f0ac8df11a82817786ff48c814b7cac7d9ac7de
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2123 @@
+@@ -0,0 +1,2127 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1577,6 +1577,8 @@ index 0000000000000000000000000000000000000000..6a4f09ffce3e68f330d3bbde428a141a
 +  auto* little = WebUIBrowserWindow::FromBrowser(child);
 +  ASSERT_TRUE(little && little->is_little());
 +  EXPECT_EQ(browser(), little->little_parent());
++  // The cached workspace gradient must not flash before Little is ready.
++  EXPECT_FLOAT_EQ(0, WindowTint(little).opacity);
 +  auto* native =
 +      (NativeWidgetMacNSWindow*)little->GetNativeWindow().GetNativeNSWindow();
 +  EXPECT_TRUE(native.collectionBehavior &
@@ -1604,6 +1606,8 @@ index 0000000000000000000000000000000000000000..6a4f09ffce3e68f330d3bbde428a141a
 +  EXPECT_EQ(NSVisualEffectMaterialSidebar, frost.material);
 +  EXPECT_EQ(NSVisualEffectBlendingModeBehindWindow, frost.blendingMode);
 +  EXPECT_EQ(NSVisualEffectStateActive, frost.state);
++  EXPECT_FLOAT_EQ(0, WindowTint(little).opacity);
++  EXPECT_FLOAT_EQ(0.65, WindowTint(owner).opacity);
 +  slow.Send(net::HTTP_OK, "text/html", "<title>Ready</title>");
 +  slow.Done();
 +  auto* page = child->GetTabStripModel()->GetActiveWebContents();
