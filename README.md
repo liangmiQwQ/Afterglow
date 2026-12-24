@@ -2,6 +2,17 @@
 
 Arc sunsets. Afterglow remains. Afterglow is a Chromium-based browser, developed and maintained by AI agents.
 
+![Afterglow with the sidebar open and a local page showing the app icon](docs/screenshots/afterglow.webp)
+
+<details>
+<summary>More screenshots</summary>
+
+![Switching from Work to Personal in the Command Bar](docs/screenshots/command-bar.webp)
+
+![Choosing colors for the Reading Space in the theme editor](docs/screenshots/space-theme.webp)
+
+</details>
+
 ## Getting Started
 
 Download Afterglow for Apple Silicon from [GitHub Releases](https://github.com/liangmiQwQ/Afterglow/releases).
