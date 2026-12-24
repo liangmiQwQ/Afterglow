@@ -1024,7 +1024,7 @@ function bindWindow(outline: WorkspaceOutline) {
     !sidebar.drag &&
     switchIndex < 0 &&
     !root.classList.contains('inactive')
-  const watchEdge = interactive && !state.docked && !panels.library && !sidebar.emptyCanvas
+  const watchEdge = interactive && !panels.library && !sidebar.emptyCanvas
   const swipes = interactive && controls && !session.incognito
   const width = panels.library
     ? (chromeArea.querySelector<HTMLElement>('.library')?.offsetWidth ?? sidebar.width)

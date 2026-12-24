@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..a0813aebe1188b6d6d01b8b627e13f997beec4e2
+index 0000000000000000000000000000000000000000..6a4f09ffce3e68f330d3bbde428a141a1f32f2fc
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2073 @@
+@@ -0,0 +1,2123 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3201,6 +3201,56 @@ index 0000000000000000000000000000000000000000..a0813aebe1188b6d6d01b8b627e13f99
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
 +  shell->page()->Shortcut("cmd+s");
 +  ASSERT_TRUE(wait_for(":root:not(.undocked) aside:not([inert])"));
++
++  // The embedded tab may receive the next move without a DOM pointerleave
++  // on the docked sidebar. Check the painted resize handle after the fade.
++  const int handle_x = content::EvalJs(contents, R"JS(
++    (async () => {
++      const aside = document.querySelector('aside');
++      await Promise.allSettled(aside.getAnimations().map(a => a.finished));
++      const rect = document.querySelector('.seam').getBoundingClientRect();
++      return Math.round(rect.x + rect.width / 2);
++    })()
++  )JS")
++                           .ExtractInt();
++  auto wait_for_handle = [&](bool visible) {
++    return base::test::RunUntil([&] {
++      return content::EvalJs(contents, R"JS(
++        new Promise(resolve => requestAnimationFrame(() => {
++          const style = getComputedStyle(document.querySelector('.seam'), '::before');
++          resolve(Number(style.opacity) > 0);
++        }))
++      )JS") == visible;
++    });
++  };
++  using Type = blink::WebInputEvent::Type;
++  const gfx::Point handle(handle_x, middle);
++  auto hover = [&] {
++    move(handle_x, middle);
++    content::SimulateMouseEvent(contents, Type::kMouseMove, handle);
++    return wait_for_handle(true);
++  };
++  ASSERT_TRUE(hover());
++  move(handle_x + 64, middle);
++  ASSERT_TRUE(wait_for_handle(false));
++  ASSERT_TRUE(hover());
++
++  // Keep the active handle visible while resizing across the old edge.
++  constexpr auto left = blink::WebMouseEvent::Button::kLeft;
++  content::SimulateMouseEvent(contents, Type::kMouseDown, left, handle);
++  ASSERT_TRUE(wait_for("body.sizing .seam:active"));
++  move(handle_x + 64, middle);
++  EXPECT_TRUE(wait_for_handle(true));
++  const auto width = [&] {
++    return content::EvalJs(contents,
++                           "document.querySelector('aside').offsetWidth")
++        .ExtractInt();
++  };
++  const int initial = width();
++  content::SimulateMouseEvent(contents, Type::kMouseUp, left,
++                              gfx::Point(handle_x + 64, middle));
++  ASSERT_TRUE(wait_for("body:not(.sizing) .seam:not(:active)"));
++  EXPECT_EQ(initial + 64, width());
 +}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, PrivateDockHasNoHistory) {

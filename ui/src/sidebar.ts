@@ -273,7 +273,9 @@ export class Sidebar {
     }
     this.watchingEdge = enabled
     globalThis.clearTimeout(this.edgeTimer)
-    if (!isMac && enabled && this.overlay && !pointerInSidebar()) {
+    if (!enabled) {
+      delete document.querySelector<HTMLElement>('.seam')?.dataset.outside
+    } else if (!isMac && this.overlay && !pointerInSidebar()) {
       this.edge(false)
     }
   }
@@ -289,6 +291,11 @@ export class Sidebar {
 
   private edge(enter: boolean) {
     if (!this.watchingEdge) {
+      return
+    }
+    // The embedded page can take the next move while the handle still matches :hover.
+    document.querySelector('.seam')?.toggleAttribute('data-outside', !enter)
+    if (this.session.state.docked) {
       return
     }
     globalThis.clearTimeout(this.edgeTimer)

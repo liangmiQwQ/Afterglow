@@ -859,7 +859,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c7555ba9c317c69e2e07e5d2ced0a626
    Navigate(url.mojom.Url src);
  
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
-index 4f02bc07a50f51e65de8eaaabdb63f998012123d..cbd965cde34ea2e0aff6c75b971791b8de09bee2 100644
+index 4f02bc07a50f51e65de8eaaabdb63f998012123d..155facbb8c4b805e064398479ac4070fb06e7c2b 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
 @@ -5,15 +5,32 @@
@@ -1117,7 +1117,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..cbd965cde34ea2e0aff6c75b971791b8
    std::unique_ptr<views::MenuRunner> back_forward_menu_runner_;
  
    std::unique_ptr<content::WebContents> tab_search_contents_;
-@@ -81,10 +273,47 @@ class WebUIBrowserPageHandler
+@@ -81,10 +273,48 @@ class WebUIBrowserPageHandler
  
    std::unique_ptr<content::WebContents> glic_contents_;
  
@@ -1145,6 +1145,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..cbd965cde34ea2e0aff6c75b971791b8
 +  base::ScopedClosureRunner remove_swipe_monitor_;
 +  double swipe_width_ = 0;
 +  double edge_extent_ = 0;
++  bool edge_docked_ = false;
 +  bool swipe_overlay_ = false;
 +#endif
 +  base::ScopedClosureRunner remove_key_monitor_;

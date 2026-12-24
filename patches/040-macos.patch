@@ -897,7 +897,7 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee153ddf6a 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..ca92ba3c90df0956544591d0ca6a87e76e5f3f04 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 @@ -5,29 +5,77 @@
@@ -1084,7 +1084,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +201,1243 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +201,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -1781,6 +1781,36 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
 +
 +namespace {
 +
++// A SurfaceEmbed can take the next move without a DOM pointerleave on the
++// resize handle. Only report crossings within the docked sidebar's window.
++base::ScopedClosureRunner ObserveDockedSidebar(
++    NSWindow* window,
++    base::WeakPtr<WebUIBrowserUI> controller,
++    CGFloat width) {
++  __weak NSWindow* target = window;
++  __block std::optional<bool> inside;
++  auto moved = ^NSEvent*(NSEvent* event) {
++    NSWindow* owner = target;
++    if (!owner || event.window != owner) {
++      return event;
++    }
++    const CGFloat x = event.locationInWindow.x;
++    const bool near = x >= 0 && x < width;
++    if (inside != near && controller && controller->page()) {
++      inside = near;
++      controller->page()->SidebarEdgeChanged(near);
++    }
++    return event;
++  };
++  id monitor =
++      [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskMouseMoved |
++                                                     NSEventMaskLeftMouseUp)
++                                            handler:moved];
++  return base::ScopedClosureRunner(base::BindOnce(^{
++    [NSEvent removeMonitor:monitor];
++  }));
++}
++
 +// AppKit routes movement outside the content rect to the desktop or a
 +// neighboring window. Listen only while this window can reveal its sidebar.
 +// No events are consumed. The shell sees just edge entry and exit.
@@ -2118,14 +2148,18 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
 +  window.appearance = style;
 +  frame->SetSpaceColorMode(mode);
 +  const double width = std::clamp(sidebar_width, 164.0, 500.0);
-+  const double extent = overlay ? width + 5 : 9;
++  const bool docked = show_controls && !overlay;
++  const double extent = show_controls ? width + (overlay ? 5 : 0) : 9;
 +  if (!window || !watch_sidebar_edge) {
 +    remove_edge_monitors_.RunAndReset();
-+  } else if (!remove_edge_monitors_ || edge_extent_ != extent) {
++  } else if (!remove_edge_monitors_ || edge_extent_ != extent ||
++             edge_docked_ != docked) {
 +    remove_edge_monitors_.RunAndReset();
 +    edge_extent_ = extent;
++    edge_docked_ = docked;
 +    remove_edge_monitors_ =
-+        ObserveSidebarEdge(window, controller_, extent, overlay);
++        docked ? ObserveDockedSidebar(window, controller_, width)
++               : ObserveSidebarEdge(window, controller_, extent, overlay);
 +  }
 +  // Shortcut changes during a gesture must not discard its axis or lift.
 +  if (!window || !allow_space_swipes || !show_controls || muted) {
@@ -2328,7 +2362,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1461,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1495,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -2354,7 +2388,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1499,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1533,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -2363,7 +2397,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1518,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1552,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -2374,7 +2408,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
          return false;
        }
  
-@@ -148,6 +1547,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1581,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -2407,7 +2441,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..eb21a9c9fe03c6751dc404d2fbf66dee
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1603,43 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1637,43 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;

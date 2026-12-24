@@ -80,7 +80,7 @@ aside input {
   background: #e5e5ea;
 }
 
-body:not(.dragging) .seam:is(:hover, :active)::before {
+body:not(.dragging) .seam:is(:hover:not([data-outside]), :active)::before {
   opacity: 0.5;
   transition-duration: 90ms;
 }
@@ -93,7 +93,7 @@ body:not(.dragging) .seam:is(:hover, :active)::before {
   outline: none;
 }
 
-.seam:focus-visible:not(:hover)::before {
+.seam:focus-visible::before {
   opacity: 1;
 }
 
