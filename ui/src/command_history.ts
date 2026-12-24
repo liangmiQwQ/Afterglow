@@ -33,15 +33,19 @@ export function historyQuery(input: string) {
 export function pageMatcher(query: string) {
   const key = query.trim().toLowerCase()
   const words = key.split(/\s+/)
+  const withScheme = key.includes('://')
+  const suffix = `/${key}`
+  const www = `www.${key}`
   return (url: string, title: string, name = '') => {
-    const raw = url.split(/[?#]/, 1)[0]!.toLowerCase()
-    const path = key.includes('://') ? raw : raw.replace(/^https?:\/\//, '')
+    const end = url.search(/[?#]/)
+    const raw = (end === -1 ? url : url.slice(0, end)).toLowerCase()
+    const path = withScheme ? raw : raw.replace(/^https?:\/\//, '')
     const heading = title.toLowerCase()
     const custom = name.toLowerCase()
     if (
       heading === key ||
       custom === key ||
-      path.replace(/\/$/, '').endsWith(`/${key}`) ||
+      path.replace(/\/$/, '').endsWith(suffix) ||
       path === key
     ) {
       return 4
@@ -50,7 +54,7 @@ export function pageMatcher(query: string) {
       heading.startsWith(key) ||
       custom.startsWith(key) ||
       path.startsWith(key) ||
-      path.startsWith(`www.${key}`)
+      path.startsWith(www)
     ) {
       return 3
     }
@@ -77,8 +81,12 @@ export function refineHistory(prefix: string, rows: CommandVisit[]) {
 }
 
 export function locationLabel(url: string) {
-  const host = pageLabel(url)
-  const path = new URL(url).pathname.replace(/\/$/, '')
+  const parsed = new URL(url)
+  return displayLocation(parsed.host.replace(/^www\./, '') || url, parsed.pathname)
+}
+
+function displayLocation(host: string, pathname: string) {
+  const path = pathname.replace(/\/$/, '')
   return path.length > 34 ? `${host}/…${path.slice(-28)}` : host + path
 }
 
@@ -132,6 +140,9 @@ export function matchesDisplayedPath(direct: string, url: string) {
 // Redirect aliases can share a title. Rank them by address.
 // Distinct addresses remain available below the raw search row.
 export function historyMatches(input: string, rows: CommandVisit[], inline: boolean) {
+  if (rows.length === 0) {
+    return { primary: undefined, more: [] }
+  }
   const direct = address(input)
   const score = pageMatcher(input)
   const enteredHost = direct && !historyPrefix(input).includes('/') ? pageLabel(direct) : ''
@@ -145,11 +156,11 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
       continue
     }
     const suffix = completion(input, url)
-    const host = pageLabel(row.url)
+    const host = url.host.replace(/^www\./, '')
     const destination = direct && matchesDisplayedPath(direct, row.url) ? direct : row.url
     const exact = direct === destination || (inline && !direct && matchesDeviceHome(input, row.url))
     const primary = exact || (inline && Boolean(suffix) && enteredHost !== host)
-    const domain = locationLabel(row.url)
+    const domain = displayLocation(host, url.pathname)
     const title = historyTitle(row, host, url.pathname)
     const page: HistoryPage = {
       title: title.length > 0 ? title : domain,

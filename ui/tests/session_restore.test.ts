@@ -184,3 +184,12 @@ it('The switcher counts a split once and selects its most recently focused pane'
   const recent = [tabs[2]!, ...tabs.slice(0, 5)]
   assert.deepEqual(switcherTabs(tabs, recent), [tabs[2], ...tabs.slice(3)])
 })
+
+it('stops after six distinct switcher entries, ignoring stale tabs and repeated panes', () => {
+  const tabs = Array.from({ length: 10 }, (_, i) => entry(`https://tab.test/${i}`, 'home'))
+  tabs[0]!.split = 'pair'
+  tabs[1]!.split = 'pair'
+  const recent = [entry('https://closed.test', 'home'), ...tabs]
+  assert.deepEqual(switcherTabs(tabs, recent), [tabs[0], ...tabs.slice(2, 7)])
+  assert.deepEqual(switcherTabs(tabs, recent.slice(0, 3)).length, 6)
+})

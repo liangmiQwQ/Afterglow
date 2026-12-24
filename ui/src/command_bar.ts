@@ -40,6 +40,7 @@ import {
 } from './command_matches.js'
 import type { Action } from './controls.js'
 import { button, consumePress, favicon, icon } from './controls.js'
+import { frameTask } from './frame_task.js'
 import type { Session } from './session.js'
 import type { Entry } from './workspace.js'
 import {
@@ -182,6 +183,11 @@ export class CommandBar {
   private waitingOmnibox = false
   private history: CommandVisit[] = []
   private incognitoSuggestions: string[] = []
+  private items?: Result[]
+  private readonly scroll = frameTask(() => {
+    document.querySelector(`#result-${this.index}`)?.scrollIntoView({ block: 'nearest' })
+  })
+  private waitTimer?: ReturnType<typeof globalThis.setTimeout>
   private suggestionTimer?: ReturnType<typeof globalThis.setTimeout>
   private containsPaste = false
   private completions: AutocompleteMatch[] = []
@@ -222,6 +228,7 @@ export class CommandBar {
       true
     )
     this.proxy.callbackRouter.setAvailableKeywordModels.addListener((models, defaultKey) => {
+      this.invalidateResults()
       this.keywords = models
         .filter(model => !model.keyword.startsWith('@') && model.keyword !== defaultKey)
         .map(model => ({ keyword: model.keyword, name: model.displayText }))
@@ -315,6 +322,7 @@ export class CommandBar {
   private async checkPaste(id: number) {
     const { available } = await browserProxyFactory.getInstance().handler.canPasteWebURL()
     if (available && this.mode === 'new' && this.queryId === id && !this.choosing && !this.query) {
+      this.invalidateResults()
       this.pasteCandidate = true
       this.refresh()
     }
@@ -370,6 +378,9 @@ export class CommandBar {
   }
 
   private reset(query: string) {
+    this.invalidateResults()
+    this.scroll.cancel()
+    globalThis.clearTimeout(this.waitTimer)
     this.query = query
     this.pasteCandidate = false
     this.editing = false
@@ -490,17 +501,26 @@ export class CommandBar {
     if (action.detail?.startsWith('Pin · ')) {
       return { verb: 'Pin to', path: action.detail.slice('Pin · '.length) }
     }
+    if (action.icon !== 'spaces') {
+      return undefined
+    }
     const space = this.session.state.spaces.find(s => action.title === `Move to ${s.name}`)
-    if (space && action.icon === 'spaces') {
+    if (space) {
       const section = this.session.active?.section === 'pinned' ? 'Pinned' : 'Today'
       return { verb: `Move to ${section} in`, path: space.name, color: space.theme.colors[0] }
     }
     return undefined
   }
 
+  // Selection and inline completion share one ranking. A full workspace
+  // Render, an input change or a provider response starts a new snapshot.
+  invalidateResults() {
+    this.items = undefined
+  }
+
   private results() {
-    const items = this.matches()
-    return this.help ? items.slice(0, 4) : items
+    this.items ??= this.matches()
+    return this.help ? this.items.slice(0, 4) : this.items
   }
 
   private matches(): Result[] {
@@ -534,7 +554,9 @@ export class CommandBar {
         a =>
           a.run &&
           !a.disabled &&
-          [a.title, ...(a.aliases ?? [])].some(name => name.toLowerCase().includes(key))
+          (!key ||
+            a.title.toLowerCase().includes(key) ||
+            a.aliases?.some(name => name.toLowerCase().includes(key)))
       )
       .map(action => ({
         title: action.title,
@@ -559,8 +581,10 @@ export class CommandBar {
           'Close Tab',
           'Archive Tab'
         ]
-        const rank = (title: string) =>
-          first.includes(title) ? first.indexOf(title) : first.length
+        const rank = (title: string) => {
+          const index = first.indexOf(title)
+          return index === -1 ? first.length : index
+        }
         actions.sort((a, b) => rank(a.title) - rank(b.title))
       }
       return actions.slice(0, 5)
@@ -582,7 +606,10 @@ export class CommandBar {
         ? [this.website({ title: query, url: direct })]
         : [{ title: 'Check the address and try again', icon: 'lock', disabled: true }]
     }
-    const tabs = new Set([...session.recent, ...session.state.tabs])
+    const tabs = new Set(session.recent)
+    for (const tab of session.state.tabs) {
+      tabs.add(tab)
+    }
     const switches = tabMatches(session.state, session.panes, tabs, key, this.mode === 'split').map(
       ({ tab, group, detail, local }) => ({
         title: label(tab),
@@ -763,9 +790,11 @@ export class CommandBar {
   }
 
   private updateSuggestions() {
+    this.invalidateResults()
     this.complete()
     this.refresh()
     if (this.pending && !this.waitingHistory && !this.waitingOmnibox) {
+      globalThis.clearTimeout(this.waitTimer)
       const key = this.pending
       this.pending = undefined
       this.navigate(key)
@@ -781,6 +810,7 @@ export class CommandBar {
       .getInstance()
       .handler.getPrivateSuggestions(query)
     if (current()) {
+      this.invalidateResults()
       this.incognitoSuggestions = suggestions
       this.refresh()
     }
@@ -811,6 +841,7 @@ export class CommandBar {
       field.selectionEnd !== field.value.length
     ) {
       this.inline = false
+      this.invalidateResults()
       return
     }
     const completion = this.query + (this.results()[0]?.website?.suffix ?? '')
@@ -988,6 +1019,7 @@ export class CommandBar {
         if (website && /^https?:/.test(website)) {
           this.submit(website)
         } else {
+          this.invalidateResults()
           this.pasteCandidate = false
           this.refresh()
         }
@@ -1037,6 +1069,8 @@ export class CommandBar {
 
   private select(index: number) {
     this.choosing = true
+    globalThis.clearTimeout(this.waitTimer)
+    globalThis.clearTimeout(this.suggestionTimer)
     this.pending = undefined
     this.waitingHistory = false
     this.waitingOmnibox = false
@@ -1065,6 +1099,7 @@ export class CommandBar {
       return
     }
     // Preserve the original scheme, www subdomain and trailing slash.
+    this.invalidateResults()
     this.accepted = { page: accepted, text: display }
     this.inline = false
     this.select(0)
@@ -1139,7 +1174,7 @@ export class CommandBar {
         this.pending = key
         const id = this.queryId
         // A slow provider must not make Return unresponsive.
-        globalThis.setTimeout(() => {
+        this.waitTimer = globalThis.setTimeout(() => {
           if (id === this.queryId && this.pending) {
             this.waitingHistory = false
             this.waitingOmnibox = false
@@ -1165,9 +1200,7 @@ export class CommandBar {
       index = (index + direction + results.length) % results.length
       if (!results[index]?.disabled) {
         this.select(index)
-        requestAnimationFrame(() => {
-          document.querySelector(`#result-${this.index}`)?.scrollIntoView({ block: 'nearest' })
-        })
+        this.scroll.request()
         break
       }
     }
@@ -1295,6 +1328,7 @@ export class CommandBar {
               @paste="${(e: ClipboardEvent) => this.paste(e)}"
               @compositionstart="${() => {
                 this.automatic = false
+                this.invalidateResults()
                 this.composing = true
                 this.pending = undefined
                 this.queryId++

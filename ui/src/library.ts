@@ -109,8 +109,11 @@ export class Library {
       this.files = this.files.filter(file => file.guid !== guid)
       this.transfers.delete(guid)
       this.started.delete(guid)
+      if (this.latest === guid) {
+        this.latest = undefined
+      }
       if (this.badge?.guid === guid) {
-        this.badge = undefined
+        this.clearBadge()
       }
       this.refresh()
     })
@@ -219,8 +222,7 @@ export class Library {
     document.querySelector('.library.departing')?.remove()
     this.firstFile = 0
     this.visible = true
-    this.badge = undefined
-    globalThis.clearTimeout(this.badgeTimer)
+    this.clearBadge()
     if (this.fileList) {
       void this.update()
     } else {
@@ -283,11 +285,20 @@ export class Library {
     this.refresh()
   }
 
+  private clearBadge() {
+    globalThis.clearTimeout(this.badgeTimer)
+    this.badgeTimer = undefined
+    if (this.badge) {
+      this.previews.remove(this.badge.guid)
+      this.badge = undefined
+    }
+  }
+
   private changed(item: Download) {
     if (!item.canReveal) {
       this.previews.remove(item.guid)
       if (this.badge?.guid === item.guid) {
-        this.badge = undefined
+        this.clearBadge()
       }
     }
     this.updates?.set(item.guid, item)
@@ -302,12 +313,14 @@ export class Library {
       this.transfers.set(item.guid, item)
     } else {
       this.transfers.delete(item.guid)
+      if (this.latest === item.guid) {
+        this.latest = undefined
+      }
       if (this.started.delete(item.guid) && !this.visible) {
+        this.clearBadge()
         this.badge = item
-        globalThis.clearTimeout(this.badgeTimer)
         this.badgeTimer = globalThis.setTimeout(() => {
-          this.previews.remove(item.guid)
-          this.badge = undefined
+          this.clearBadge()
           this.refresh()
         }, 10_000)
       }
@@ -339,23 +352,22 @@ export class Library {
   }
 
   get progressTitle() {
-    const active = [...this.transfers.values()]
-    if (active.length === 1) {
-      const file = active[0]!
+    const count = this.transfers.size
+    if (count === 1) {
+      const file = this.transfers.values().next().value!
       return `${file.name} · ${fileStatus(file)}`
     }
-    if (active.length > 1) {
-      const progress = overallProgress(active)
-      return `${active.length} downloads${progress < 0 ? '' : ` · ${progress}%`}`
+    if (count > 1) {
+      const progress = overallProgress(this.transfers.values())
+      return `${count} downloads${progress < 0 ? '' : ` · ${progress}%`}`
     }
     return this.badge ? `${this.badge.name} · ${fileStatus(this.badge)}` : 'Library  ⇧⌘L'
   }
 
   indicator() {
-    const active = [...this.transfers.values()]
-    if (active.length > 0) {
-      const progress = overallProgress(active)
-      const paused = active.every(item => item.state === DownloadState.kPaused)
+    if (this.transfers.size > 0) {
+      const progress = overallProgress(this.transfers.values())
+      const paused = this.transfers.values().every(item => item.state === DownloadState.kPaused)
       return html`<span class="download-ring" data-unknown="${progress < 0}" data-paused="${paused}"
           style="--progress:${progress < 0 ? 28 : progress}%" aria-hidden="true">
         ${paused ? 'Ⅱ' : icon('down', 12)}

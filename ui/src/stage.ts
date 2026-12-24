@@ -10,6 +10,7 @@ import { browserProxyFactory, SecurityIcon } from './browser.mojom-webui.js'
 import type { Action, ContextMenu } from './controls.js'
 import { endResize, trackPointer, button, icon } from './controls.js'
 import { dockTools } from './devtools_dock.js'
+import { frameTask } from './frame_task.js'
 import { webOrigin } from './library_items.js'
 import type { Panels } from './panels.js'
 import type { LivePage, Session } from './session.js'
@@ -174,6 +175,7 @@ export class Stage {
   private readonly docks = new Map<LivePage, ReturnType<typeof dockTools>>()
   private secure?: LivePage
   private checked = ''
+  private checkedPage?: LivePage
 
   constructor(
     private readonly session: Session,
@@ -231,7 +233,7 @@ export class Stage {
       } else if (session.focused === page.tab) {
         session.focus()
       }
-      session.changed()
+      this.refresh()
     })
   }
 
@@ -253,7 +255,7 @@ export class Stage {
       return
     }
     this.expanded = this.expanded ? undefined : this.session.active
-    this.session.changed()
+    this.refresh()
   }
 
   private get vertical() {
@@ -296,7 +298,7 @@ export class Stage {
 
   get paneCenter() {
     const { session } = this
-    if (!session.active?.split || this.expanded || session.peek || this.editorBounds) {
+    if (!session.active?.split || this.expanded || session.peek) {
       return null
     }
     const rect = session.live(session.focused)?.view.getBoundingClientRect()
@@ -311,16 +313,21 @@ export class Stage {
   // Only the foreground tab has a security verdict from the location bar model.
   private async updateSecurity(page?: LivePage) {
     const key = page && !page.loading ? `${page.tab.id}:${page.tab.url}` : ''
-    if (key === this.checked) {
+    if (key === this.checked && this.checkedPage === page) {
       return
     }
     this.checked = key
+    this.checkedPage = page
     this.secure = undefined
     if (page && key && page.tab.url.startsWith('https:')) {
       const result = await page.view.getSecurityIcon().catch(() => SecurityIcon.HttpChromeRefresh)
-      if (key === this.checked && result === SecurityIcon.SecurePageInfoChromeRefresh) {
+      if (
+        key === this.checked &&
+        this.checkedPage === page &&
+        result === SecurityIcon.SecurePageInfoChromeRefresh
+      ) {
         this.secure = page
-        this.session.changed()
+        this.refresh()
       }
     }
   }
@@ -364,6 +371,14 @@ export class Stage {
         this.hints.delete(page)
       }
     }
+    const studio = this.panels.studio
+    const boosts = studio.available
+    const pipExceptions =
+      session.state.automaticPip && session.state.pipExceptions.length > 0
+        ? new Set(session.state.pipExceptions)
+        : undefined
+    const gestures =
+      Number(session.state.shiftPeek && !session.peek) + 2 * Number(session.state.littleLinks)
     for (const page of session.pages.values()) {
       const { view, tab } = page
       const slot = slots.find(s => s.tab === tab)
@@ -371,13 +386,13 @@ export class Stage {
       const show = Boolean(slot) || peek
       const behindPeek = Boolean(session.peek && slot) && !this.fullscreen
       const allowPeek = session.state.peek && tab.section !== 'today'
-      const pip =
-        session.state.automaticPip &&
-        !(
-          session.state.pipExceptions.length > 0 &&
-          URL.canParse(tab.url) &&
-          session.state.pipExceptions.includes(new URL(tab.url).origin)
-        )
+      if ((pipExceptions || boosts) && page.originUrl !== tab.url) {
+        const url = URL.parse(tab.url)
+        page.originUrl = tab.url
+        page.pipOrigin = url?.origin ?? ''
+        page.origin = url ? webOrigin(url) : ''
+      }
+      const pip = session.state.automaticPip && !pipExceptions?.has(page.pipOrigin)
       if (page.automaticPip !== pip) {
         page.automaticPip = pip
         view.setAutomaticPictureInPicture(page.automaticPip)
@@ -385,26 +400,19 @@ export class Stage {
       view.classList.toggle('blocked', page.data.isBlocked)
       view.classList.toggle('positioned', page.visible && show)
       view.classList.toggle('snap-extent', tab === this.snapExtent)
-      if (this.panels.studio.available) {
-        if (page.boostUrl !== tab.url) {
-          page.boostUrl = tab.url
-          page.boostOrigin = webOrigin(tab.url)
-        }
-        const origin = page.boostOrigin
-        const css = this.panels.studio.css(origin)
-        const key = `${origin}\n${css}`
-        if (page.boost !== key) {
-          page.boost = key
+      if (boosts) {
+        const origin = page.origin
+        const css = studio.css(origin)
+        if (page.boostOrigin !== origin || page.boost !== css) {
+          page.boostOrigin = origin
+          page.boost = css
           view.setBoost(origin, css)
         }
       }
       const littleBar = session.developerEnabled(tab) ? 40 : session.state.toolbar ? 32 : 0
-      const gestures =
-        Number(session.state.shiftPeek && !session.peek) +
-        2 * Number(session.state.littleLinks) +
-        4 * littleBar
-      if (page.gestures !== gestures) {
-        page.gestures = gestures
+      const settings = gestures + 4 * littleBar
+      if (page.gestures !== settings) {
+        page.gestures = settings
         view.setLinkGestures(Boolean(gestures & 1), Boolean(gestures & 2), littleBar)
       }
       if (page.peekEnabled !== allowPeek) {
@@ -430,13 +438,20 @@ export class Stage {
       const dock = this.docks.get(page)
       if (dock) {
         dock.frame.classList.toggle('visible', Boolean(slot) && !this.fullscreen)
-        dock.frame.inert = !slot || this.fullscreen || behindPeek
+        const disabled = !slot || this.fullscreen || behindPeek
+        if (dock.frame.inert !== disabled) {
+          dock.frame.inert = disabled
+        }
         dock.frame.classList.toggle('dimmed', Boolean(session.peek))
       }
       if (slot) {
         const withTools = dock && !this.fullscreen
         if (withTools) {
-          dock.frame.style.cssText = `${slot.bounds}--bar:${slot.bar}px;`
+          const layout = `${slot.bounds}--bar:${slot.bar}px;`
+          if (layout !== dock.layout) {
+            dock.layout = layout
+            dock.frame.style.cssText = layout
+          }
         }
         view.classList.toggle('inspected', Boolean(withTools))
         page.setBounds(
@@ -536,20 +551,22 @@ export class Stage {
     const element = e.currentTarget as HTMLElement
     const vertical = this.vertical
     const size = element.parentElement!.getBoundingClientRect()
-    let origin: number | undefined
+    const origin = vertical ? e.clientY : e.clientX
     const moveDivider = dragDivider(this.session.panes, i, vertical ? size.height : size.width)
     document.body.classList.add('sizing')
     trackPointer(
       e,
       move => {
         const point = vertical ? move.clientY : move.clientX
-        origin ??= point
-        moveDivider(point - origin)
-        this.session.changed()
+        if (moveDivider(point - origin)) {
+          this.refresh()
+        }
       },
       cancelled => {
         if (cancelled) {
           moveDivider(0)
+          this.refresh()
+        } else {
           this.session.changed()
         }
         endResize()
@@ -561,24 +578,25 @@ export class Stage {
     if (e.metaKey || e.altKey || e.ctrlKey) {
       return
     }
-    const bounds = this.element.getBoundingClientRect()
-    const length = this.vertical ? bounds.height : bounds.width
-    const step = e.shiftKey ? 1 : 10
-    const distances: Record<string, number> = {
-      [this.vertical ? 'ArrowUp' : 'ArrowLeft']: -step,
-      [this.vertical ? 'ArrowDown' : 'ArrowRight']: step,
-      Home: -length,
-      End: length
-    }
-    const delta = distances[e.key]
     if (e.key === 'Enter') {
       e.preventDefault()
       this.reset(i)
-    } else if (delta !== undefined) {
-      e.preventDefault()
-      this.element.classList.remove('equalizing')
-      this.snapExtent = undefined
-      dragDivider(this.session.panes, i, length)(delta)
+      return
+    }
+    const vertical = this.vertical
+    const previous = vertical ? 'ArrowUp' : 'ArrowLeft'
+    const next = vertical ? 'ArrowDown' : 'ArrowRight'
+    if (e.key !== 'Home' && e.key !== 'End' && e.key !== previous && e.key !== next) {
+      return
+    }
+    e.preventDefault()
+    const bounds = this.element.getBoundingClientRect()
+    const length = vertical ? bounds.height : bounds.width
+    const step = e.key === 'Home' || e.key === 'End' ? length : e.shiftKey ? 1 : 10
+    const delta = e.key === previous || e.key === 'Home' ? -step : step
+    this.element.classList.remove('equalizing')
+    this.snapExtent = undefined
+    if (dragDivider(this.session.panes, i, length)(delta)) {
       this.session.changed()
     }
   }
@@ -792,25 +810,37 @@ export class Stage {
     const threshold = Math.min(120, stage.clientHeight * 0.18)
     let dragged = false
     let distance = 0
+    let dx = 0
+    let dy = 0
+    // Test every event against the gesture threshold, paint only the latest pose.
+    const pose = frameTask(() => {
+      if (this.session.peek !== tab) {
+        return
+      }
+      const fraction = Math.min(1, distance / threshold)
+      stage.style.setProperty('--peek-offset', `${dx * 0.42}px ${dy * 0.42}px`)
+      stage.style.setProperty('--peek-scale', String(1 - 0.14 * fraction))
+    })
     trackPointer(
       event,
       point => {
         if (this.session.peek !== tab) {
           return
         }
-        const dx = point.clientX - event.clientX
-        const dy = point.clientY - event.clientY
+        dx = point.clientX - event.clientX
+        dy = point.clientY - event.clientY
         distance = Math.hypot(dx, dy)
-        if (!dragged && distance < 5) {
-          return
+        if (!dragged) {
+          if (distance < 5) {
+            return
+          }
+          dragged = true
+          stage.classList.add('pulling-peek')
         }
-        dragged = true
-        const fraction = Math.min(1, distance / threshold)
-        stage.classList.add('pulling-peek')
-        stage.style.setProperty('--peek-offset', `${dx * 0.42}px ${dy * 0.42}px`)
-        stage.style.setProperty('--peek-scale', String(1 - 0.14 * fraction))
+        pose.request()
       },
       cancelled => {
+        pose.cancel()
         stage.classList.remove('pulling-peek')
         stage.style.removeProperty('--peek-offset')
         stage.style.removeProperty('--peek-scale')

@@ -82,3 +82,18 @@ it('Restored panes enclose device pixels at both saved sidebar widths', () => {
   assert.deepEqual(widths(1492), [539, 944])
   assert.deepEqual(widths(1254), [452, 792])
 })
+
+it('reports only effective divider movement and restores the origin on cancellation', () => {
+  const panes = [entry('https://a.test/', 'home'), entry('https://b.test/', 'home')]
+  const before = panes.map(p => p.weight)
+  const move = dragDivider(panes, 0, 1010)
+  assert.equal(move(0), false)
+  assert.equal(move(25), true)
+  assert.equal(move(2000), true)
+  assert.equal(move(2100), false)
+  assert.equal(move(0), true)
+  assert.deepEqual(
+    panes.map(p => p.weight),
+    before
+  )
+})

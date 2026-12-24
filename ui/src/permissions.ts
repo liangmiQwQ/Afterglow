@@ -13,6 +13,7 @@ import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import type { PermissionChip } from './browser.mojom-webui.js'
 import { browserProxyFactory, PermissionChipEvent as Input } from './browser.mojom-webui.js'
 import { icon } from './controls.js'
+import { reducedMotion } from './sidebar_motion.js'
 
 const kinds = ['request', 'indicator'] as const
 type Kind = (typeof kinds)[number]
@@ -116,6 +117,9 @@ export class Permissions {
   }
 
   sync() {
+    if (!this.state.request && !this.state.indicator && this.tracked.size === 0) {
+      return
+    }
     for (const kind of kinds) {
       const chip = this.state[kind]
       const previous = this.tracked.get(kind)
@@ -150,7 +154,7 @@ export class Permissions {
       const anchor: Anchor = { button, state: chip, width }
       this.tracked.set(kind, anchor)
       const transition = chip.collapsed ? Input.kCollapsed : Input.kExpanded
-      if (start === width || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (start === width || reducedMotion()) {
         this.send(kind, chip, transition)
         continue
       }
@@ -159,6 +163,7 @@ export class Permissions {
         easing: 'cubic-bezier(0.2, 0, 0, 1)'
       })
       anchor.animation.onfinish = () => {
+        anchor.animation = undefined
         if (this.tracked.get(kind) === anchor) {
           this.send(kind, chip, transition)
         }

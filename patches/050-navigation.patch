@@ -21,10 +21,18 @@ index 1289aceab092fc63029505440315fb241c4f5c1c..3afcfebe7920346ddad4909cbdcd1219
  
  void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..6859ad1a35c65476a510337561de8cfb103baa52 100644
+index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..4e70cdba6658c43debfd1caace006a312e50f973 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -739,6 +739,7 @@ if (!is_android) {
+@@ -366,6 +366,7 @@ if (!is_android) {
+       "//chrome/browser/ui/toolbar/cast",
+       "//chrome/browser/ui/toolbar/chrome_labs",
+       "//chrome/browser/ui/user_education",
++      "//chrome/browser/ui/views:bubble_anchor_util_views",
+       "//chrome/browser/ui/views/commerce",
+       "//chrome/browser/ui/views/contextual_tasks",
+       "//chrome/browser/ui/views/download",
+@@ -739,6 +740,7 @@ if (!is_android) {
        "//chrome/browser/ui/webui/inspect",
        "//chrome/browser/ui/webui/side_panel/customize_chrome",
        "//chrome/browser/ui/webui/util",
@@ -32,7 +40,7 @@ index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..6859ad1a35c65476a510337561de8cfb
        "//chrome/browser/ui/window_feature_controller",
        "//components/bookmarks/browser",
        "//components/feed:feature_list",
-@@ -928,6 +929,7 @@ if (!is_android) {
+@@ -928,6 +930,7 @@ if (!is_android) {
        "//chrome/browser/ui/web_applications",
        "//chrome/browser/ui/web_applications:launch_utils",
        "//chrome/browser/ui/webui",
@@ -40,6 +48,673 @@ index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..6859ad1a35c65476a510337561de8cfb
        "//chrome/browser/ui/window_feature_controller",
        "//chrome/browser/ui/zoom",
        "//chrome/browser/upgrade_detector",
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 66af63af2653863a989b72062e4689033bf5deeb..ee046716cae0e86f16b7404620cab37c0a94ca85 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -168,6 +168,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/browser/ui/views/app_menu/app_menu_action_item.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/commerce/discounts_page_action_view_controller.h"
+ #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_ephemeral_button_controller.h"
+ #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_ephemeral_button_utils.h"
+@@ -309,6 +310,27 @@ std::vector<std::u16string> GetSynonymsForAction(int message_id) {
+                            base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+ }
+ 
++// ActionItems are also dispatched directly, bypassing the command ID
++// controller. Recheck the target at invocation: a window can already own
++// its actions before the first tab arrives or after the last one leaves.
++using TabAction = void (*)(BrowserWindowInterface*,
++                           actions::ActionItem*,
++                           actions::ActionInvocationContext);
++
++actions::ActionItem::InvokeActionCallback BindTabAction(
++    TabAction action,
++    BrowserWindowInterface* browser) {
++  return base::BindRepeating(
++      [](TabAction run, BrowserWindowInterface* window,
++         actions::ActionItem* item, actions::ActionInvocationContext context) {
++        if (window->IsDeleteScheduled() || !window->GetActiveTabInterface()) {
++          return;
++        }
++        run(window, item, std::move(context));
++      },
++      action, browser);
++}
++
+ void MaybeLogSafetyHubNotificationClicked(
+     BrowserWindowInterface* bwi,
+     const actions::ActionInvocationContext& context) {
+@@ -932,7 +954,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::ShowOffersAndRewardsForPage(bwi);
+@@ -952,7 +974,7 @@ void BrowserActions::InitializePageActionIconActions() {
+   // MemorySaverBubbleController passed in as a dependency directly.
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 auto* bubble_controller =
+@@ -974,7 +996,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 if (!bwi) {
+@@ -995,20 +1017,19 @@ void BrowserActions::InitializePageActionIconActions() {
+           content_settings::features::kBlockV8OptimizerOnUnfamiliarSites)) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(
+-            base::BindRepeating(
++            BindTabAction(
+                 [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                    actions::ActionInvocationContext context) {
+                   if (!bwi) {
+                     return;
+                   }
+-                  auto anchor =
+-                      CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi))
+-                          .toolbar_button_provider()
+-                          ->GetBubbleAnchor(kActionShowJsOptimizationsIcon);
+-
+-                  JsOptimizationsPageActionController::From(
+-                      bwi->GetActiveTabInterface())
+-                      ->ShowBubble(anchor, item);
++                  auto anchor = bubble_anchor_util::GetToolbarBubbleAnchor(
++                      bwi, kActionShowJsOptimizationsIcon);
++                  auto* controller = JsOptimizationsPageActionController::From(
++                      bwi->GetActiveTabInterface());
++                  if (anchor && controller) {
++                    controller->ShowBubble(anchor, item);
++                  }
+                 },
+                 bwi))
+             .SetActionId(kActionShowJsOptimizationsIcon)
+@@ -1025,7 +1046,7 @@ void BrowserActions::InitializePageActionIconActions() {
+           record_replay::features::kRecordReplayBase)) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(
+-            base::BindRepeating(
++            BindTabAction(
+                 [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                    actions::ActionInvocationContext context) {
+                   RecordReplayPageActionController::From(
+@@ -1045,7 +1066,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 zoom::ZoomViewController::From(bwi->GetActiveTabInterface())
+@@ -1064,7 +1085,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::Find(bwi);
+@@ -1082,7 +1103,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 tabs::TabInterface* tab_interface =
+@@ -1115,7 +1136,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 tabs::TabInterface* tab_interface =
+@@ -1147,14 +1168,15 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 auto* tab_helper = commerce::CommerceUiTabHelper::From(
+                     bwi->GetActiveTabInterface());
+-                CHECK(tab_helper);
+-
+-                tab_helper->OnPriceInsightsIconClicked();
++                if (tab_helper &&
++                    tab_helper->ShouldShowPriceInsightsIconView()) {
++                  tab_helper->OnPriceInsightsIconClicked();
++                }
+               },
+               bwi))
+           .SetActionId(kActionCommercePriceInsights)
+@@ -1173,7 +1195,7 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 auto* tab_interface = bwi->GetActiveTabInterface();
+@@ -1181,12 +1203,13 @@ void BrowserActions::InitializePageActionIconActions() {
+                 auto* page_action_controller =
+                     commerce::DiscountsPageActionViewController::From(
+                         *tab_interface);
+-                CHECK(page_action_controller);
+-                page_action_controller->MaybeShowBubble(/*from_user=*/true);
+-
+                 auto* commerce_ui_tab_helper =
+                     commerce::CommerceUiTabHelper::From(tab_interface);
+-                CHECK(commerce_ui_tab_helper);
++                if (!page_action_controller || !commerce_ui_tab_helper ||
++                    commerce_ui_tab_helper->GetDiscounts().empty()) {
++                  return;
++                }
++                page_action_controller->MaybeShowBubble(/*from_user=*/true);
+ 
+                 commerce::metrics::DiscountsMetricCollector::
+                     RecordDiscountsPageActionIconClicked(
+@@ -1207,15 +1230,18 @@ void BrowserActions::InitializePageActionIconActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 auto* tab_interface = bwi->GetActiveTabInterface();
+                 CHECK(tab_interface);
+ 
+-                autofill::MandatoryReauthBubbleControllerImpl::FromWebContents(
+-                    tab_interface->GetContents())
+-                    ->QueueOrShowBubble(/*force_show=*/true);
++                auto* controller =
++                    autofill::MandatoryReauthBubbleControllerImpl::
++                        FromWebContents(tab_interface->GetContents());
++                if (controller && controller->IsIconVisible()) {
++                  controller->QueueOrShowBubble(/*force_show=*/true);
++                }
+               },
+               bwi))
+           .SetActionId(kActionAutofillMandatoryReauth)
+@@ -1468,7 +1494,7 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       ChromeMenuAction(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::Print(bwi);
+@@ -1619,9 +1645,8 @@ void BrowserActions::InitializeChromeMenuActions() {
+   if (bwi->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+     root_action_item_->AddChild(
+         ChromeMenuAction(
+-            base::BindRepeating(
+-                [](BrowserWindowInterface* bwi, TabStripModel* tab_strip_model,
+-                   actions::ActionItem* item,
++            BindTabAction(
++                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                    actions::ActionInvocationContext context) {
+                   if (context.GetProperty(chrome::kActionInvocationSourceKey) ==
+                       chrome::ActionInvocationSource::kAppMenu) {
+@@ -1629,10 +1654,10 @@ void BrowserActions::InitializeChromeMenuActions() {
+                     return;
+                   }
+                   send_tab_to_self::ShowBubble(
+-                      tab_strip_model->GetActiveWebContents(),
++                      bwi->GetTabStripModel()->GetActiveWebContents(),
+                       send_tab_to_self::ShareEntryPoint::kToolbarIcon);
+                 },
+-                bwi, tab_strip_model),
++                bwi),
+             kActionSendTabToSelf, IDS_SEND_TAB_TO_SELF, IDS_SEND_TAB_TO_SELF,
+             features::IsRoundedIconsEnabled() ? kDevicesIcon
+                                               : kDevicesChromeRefreshOldIcon)
+@@ -1643,7 +1668,7 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       ChromeMenuAction(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::ShowTranslateBubble(bwi);
+@@ -1655,17 +1680,17 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 tabs::TabInterface& tab =
+                     CHECK_DEREF(bwi->GetActiveTabInterface());
+                 auto* controller =
+                     CookieControlsPageActionController::From(tab);
+-                CHECK(controller);
+-                controller->ExecutePageAction(
+-                    CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi))
+-                        .toolbar_button_provider());
++                if (controller) {
++                  controller->ExecutePageAction(
++                      ToolbarButtonProvider::From(bwi));
++                }
+               },
+               bwi))
+           .SetActionId(kActionShowCookieControls)
+@@ -1673,7 +1698,7 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 std::underlying_type_t<page_actions::PageActionTrigger>
+@@ -1701,7 +1726,7 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       ChromeMenuAction(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::GenerateQRCode(bwi);
+@@ -1810,12 +1835,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+ 
+   root_action_item_->AddChild(
+       ChromeMenuAction(
+-          base::BindRepeating(
+-              [](BrowserWindowInterface* bwi, TabStripModel* tab_strip_model,
+-                 actions::ActionItem* item,
++          BindTabAction(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 content::WebContents* const web_contents =
+-                    tab_strip_model->GetActiveWebContents();
++                    bwi->GetTabStripModel()->GetActiveWebContents();
+                 if (PasswordsModelDelegateFromWebContents(web_contents)
+                         ->GetState() == password_manager::ui::INACTIVE_STATE) {
+                   chrome::ShowPasswordManager(bwi);
+@@ -1831,7 +1855,7 @@ void BrowserActions::InitializeChromeMenuActions() {
+                   }
+                 }
+               },
+-              bwi, tab_strip_model),
++              bwi),
+           kActionShowPasswordsBubbleOrPage, IDS_VIEW_PASSWORDS,
+           IDS_VIEW_PASSWORDS,
+           features::IsRoundedIconsEnabled()
+@@ -2057,24 +2081,23 @@ void BrowserActions::InitializeChromeMenuActions() {
+ void BrowserActions::InitializeToolbarAndMiscActions() {
+   Profile* const profile = base::to_address(profile_);
+   BrowserWindowInterface* const bwi = base::to_address(bwi_);
+-  TabStripModel* const tab_strip_model = bwi_->GetTabStripModel();
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
+-              [](TabStripModel* tab_strip_model, actions::ActionItem* item,
++          BindTabAction(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 content::WebContents* const web_contents =
+-                    tab_strip_model->GetActiveWebContents();
++                    bwi->GetTabStripModel()->GetActiveWebContents();
+                 const GURL& url = chrome::GetURLToBookmark(web_contents);
+                 IntentPickerTabHelper* const intent_picker_tab_helper =
+                     IntentPickerTabHelper::From(
+-                        tab_strip_model->GetActiveTab());
++                        bwi->GetTabStripModel()->GetActiveTab());
+                 CHECK(intent_picker_tab_helper);
+                 intent_picker_tab_helper->ShowIntentPickerBubbleOrLaunchApp(
+                     url);
+               },
+-              tab_strip_model))
++              bwi))
+           .SetActionId(kActionShowIntentPicker)
+           .SetText(GetCleanTitleText(
+               l10n_util::GetStringUTF16(IDS_TOOLTIP_INTENT_PICKER_ICON)))
+@@ -2089,15 +2112,15 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
+-              [](TabStripModel* tab_strip_model, actions::ActionItem* item,
++          BindTabAction(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 // Show the File System Access bubble if applicable for
+                 // the current page state.
+                 FileSystemAccessBubbleController::Show(
+-                    tab_strip_model->GetActiveWebContents());
++                    bwi->GetTabStripModel()->GetActiveWebContents());
+               },
+-              tab_strip_model))
++              bwi))
+           .SetActionId(kActionShowFileSystemAccess)
+           .SetText(GetCleanTitleText(l10n_util::GetStringUTF16(
+               IDS_FILE_SYSTEM_ACCESS_WRITE_USAGE_TOOLTIP)))
+@@ -2111,13 +2134,13 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       ChromeMenuAction(
+-          base::BindRepeating(
+-              [](BrowserWindowInterface* bwi, TabStripModel* tab_strip_model,
+-                 actions::ActionItem* item,
++          BindTabAction(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                chrome::CopyURL(bwi, tab_strip_model->GetActiveWebContents());
++                chrome::CopyURL(
++                    bwi, bwi->GetTabStripModel()->GetActiveWebContents());
+               },
+-              bwi, tab_strip_model),
++              bwi),
+           kActionCopyUrl, IDS_APP_MENU_COPY_LINK, IDS_APP_MENU_COPY_LINK,
+           features::IsRoundedIconsEnabled() ? vector_icons::kLinkIcon
+                                             : kLinkChromeRefreshOldIcon)
+@@ -2130,7 +2153,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+   actions::ActionItem* media_router_action;
+   root_action_item_->AddChild(
+       StatefulChromeMenuAction(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 // TODO(crbug.com/356468503): Figure out how to capture
+@@ -2197,33 +2220,26 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                ToolbarButtonProvider* toolbar_button_provider =
+-                    CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi))
+-                        .toolbar_button_provider();
+-                CHECK(toolbar_button_provider);
+-
+-                views::BubbleAnchor page_action_anchor =
+-                    toolbar_button_provider->GetPageActionBubbleAnchor(
+-                        kActionShowCollaborationRecentActivity);
+-                CHECK(page_action_anchor);
+-
+-                tabs::TabInterface* tab = bwi->GetActiveTabInterface();
+-                CHECK(tab);
+-
+-                Profile* profile = bwi->GetProfile();
+-                CHECK(profile);
+-
+-                RecentActivityBubbleCoordinator* bubble_coordinator =
++                auto* tab = bwi->GetActiveTabInterface();
++                auto group = tab->GetGroup();
++                auto* bubble_coordinator =
+                     RecentActivityBubbleCoordinator::From(bwi);
+-                CHECK(bubble_coordinator);
+-
+-                const std::optional<tab_groups::TabGroupId> group =
+-                    tab->GetGroup();
+-                CHECK(group.has_value());
+-
++                if (!group || !bubble_coordinator) {
++                  return;
++                }
++                auto* toolbar = ToolbarButtonProvider::From(bwi);
++                auto page_action_anchor =
++                    toolbar ? toolbar->GetPageActionBubbleAnchor(
++                                  kActionShowCollaborationRecentActivity)
++                            : bubble_anchor_util::GetToolbarBubbleAnchor(
++                                  bwi, std::nullopt);
++                if (!page_action_anchor) {
++                  return;
++                }
++                Profile* profile = bwi->GetProfile();
+                 const tab_groups::TabGroupId group_id = group.value();
+                 int32_t tab_id = tab->GetHandle().raw_value();
+                 auto* web_contents = tab->GetContents();
+@@ -2331,13 +2347,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                auto* toolbar_button_provider =
+-                    CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi))
+-                        .toolbar_button_provider();
+-                if (toolbar_button_provider) {
+-                  toolbar_button_provider->GetPinnedToolbarActions()
+-                      ->UpdatePinnedStateAndAnnounce(
+-                          context.GetProperty(kActionIdKey), true);
++                auto* toolbar = ToolbarButtonProvider::From(bwi);
++                if (auto* pinned = toolbar ? toolbar->GetPinnedToolbarActions()
++                                           : nullptr) {
++                  pinned->UpdatePinnedStateAndAnnounce(
++                      context.GetProperty(kActionIdKey), true);
+                 }
+               },
+               bwi))
+@@ -2354,13 +2368,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                auto* toolbar_button_provider =
+-                    CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi))
+-                        .toolbar_button_provider();
+-                if (toolbar_button_provider) {
+-                  toolbar_button_provider->GetPinnedToolbarActions()
+-                      ->UpdatePinnedStateAndAnnounce(
+-                          context.GetProperty(kActionIdKey), false);
++                auto* toolbar = ToolbarButtonProvider::From(bwi);
++                if (auto* pinned = toolbar ? toolbar->GetPinnedToolbarActions()
++                                           : nullptr) {
++                  pinned->UpdatePinnedStateAndAnnounce(
++                      context.GetProperty(kActionIdKey), false);
+                 }
+               },
+               bwi))
+@@ -2447,7 +2459,13 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi)).Cut();
++                if (auto* view = BrowserView::GetBrowserViewForBrowser(bwi)) {
++                  view->Cut();
++                  return;
++                }
++#if BUILDFLAG(IS_MAC)
++                chrome::ForwardWindowEditCommand(bwi, IDC_CUT);
++#endif
+               },
+               bwi))
+           .SetActionId(actions::kActionCut)
+@@ -2464,7 +2482,13 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi)).Copy();
++                if (auto* view = BrowserView::GetBrowserViewForBrowser(bwi)) {
++                  view->Copy();
++                  return;
++                }
++#if BUILDFLAG(IS_MAC)
++                chrome::ForwardWindowEditCommand(bwi, IDC_COPY);
++#endif
+               },
+               bwi))
+           .SetActionId(actions::kActionCopy)
+@@ -2481,7 +2505,13 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+-                CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(bwi)).Paste();
++                if (auto* view = BrowserView::GetBrowserViewForBrowser(bwi)) {
++                  view->Paste();
++                  return;
++                }
++#if BUILDFLAG(IS_MAC)
++                chrome::ForwardWindowEditCommand(bwi, IDC_PASTE);
++#endif
+               },
+               bwi))
+           .SetActionId(actions::kActionPaste)
+@@ -2758,7 +2788,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 if (!bwi->GetTabStripModel()->GetActiveTab()->IsSplit()) {
+@@ -2773,7 +2803,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::ManagePasswordsForPage(bwi);
+@@ -2784,7 +2814,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::SaveCreditCard(bwi);
+@@ -2795,7 +2825,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::SaveIban(bwi);
+@@ -3928,7 +3958,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::SavePage(bwi);
+@@ -3948,7 +3978,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ #if BUILDFLAG(ENABLE_PRINTING)
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 base::RecordAction(
+@@ -4765,7 +4795,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::SaveAutofillAddress(bwi);
+@@ -4776,7 +4806,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::SharingHub(bwi);
+@@ -4787,7 +4817,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::ScreenshotCapture(bwi);
+@@ -5373,7 +5403,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 ui::mojom::WindowOpenDisposition disposition =
+@@ -5386,7 +5416,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 ui::mojom::WindowOpenDisposition disposition =
+@@ -5399,7 +5429,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::Stop(bwi);
+@@ -5410,7 +5440,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 ui::mojom::WindowOpenDisposition disposition =
+@@ -5424,7 +5454,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 ui::mojom::WindowOpenDisposition disposition =
+@@ -5461,7 +5491,7 @@ void BrowserActions::InitializeNavigationActions() {
+ 
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+-          base::BindRepeating(
++          BindTabAction(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 ui::mojom::WindowOpenDisposition disposition =
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
 index 9c46985bfe3665eca7790d4a3113e947ddeb2e66..a691e112c35bb94dd542901392112a8572189e92 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
@@ -101,7 +776,7 @@ index 9c46985bfe3665eca7790d4a3113e947ddeb2e66..a691e112c35bb94dd542901392112a85
  
  bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index 99a8ccd83b4f7da993daafa2d8776d6dc91e122a..049607bab5861893f48befbae92f65f7eb4df6b8 100644
+index 99a8ccd83b4f7da993daafa2d8776d6dc91e122a..b114e6ce9f6441a60b266eb332f3625e2a6baf1d 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -18,6 +18,7 @@
@@ -153,7 +828,100 @@ index 99a8ccd83b4f7da993daafa2d8776d6dc91e122a..049607bab5861893f48befbae92f65f7
      CHECK(new_tab_interface);
      WebContents* const new_tab = new_tab_interface->GetContents();
      CHECK(new_tab);
-@@ -2648,6 +2658,10 @@ void CloseFind(BrowserWindowInterface* browser) {
+@@ -1246,6 +1256,10 @@ base::WeakPtr<content::NavigationHandle> OpenCurrentURL(
+   }
+ 
+   GURL url(location_bar->navigation_params().destination_url);
++  // The WebUI location bar submits through Mojo and may have no pending URL.
++  if (!url.is_valid()) {
++    return nullptr;
++  }
+   TRACE_EVENT1("navigation", "chrome::OpenCurrentURL", "url", url);
+ 
+   if (ShouldInterceptChromeURLNavigationInIncognito(browser, url)) {
+@@ -2226,8 +2240,9 @@ void ShowOffersAndRewardsForPage(BrowserWindowInterface* browser) {
+   autofill::OfferNotificationBubbleControllerImpl* controller =
+       autofill::OfferNotificationBubbleControllerImpl::FromWebContents(
+           web_contents);
+-  CHECK(controller, base::NotFatalUntil::M162);
+-  controller->ReshowBubble();
++  if (controller && controller->IsIconVisible()) {
++    controller->ReshowBubble();
++  }
+ }
+ 
+ void SaveCreditCard(BrowserWindowInterface* browser) {
+@@ -2235,7 +2250,9 @@ void SaveCreditCard(BrowserWindowInterface* browser) {
+       browser->GetTabStripModel()->GetActiveWebContents();
+   autofill::SaveCardBubbleControllerImpl* controller =
+       autofill::SaveCardBubbleControllerImpl::FromWebContents(web_contents);
+-  controller->ReshowBubble(/*is_user_gesture=*/true);
++  if (controller && controller->IsIconVisible()) {
++    controller->ReshowBubble(/*is_user_gesture=*/true);
++  }
+ }
+ 
+ void SaveIban(BrowserWindowInterface* browser) {
+@@ -2243,7 +2260,9 @@ void SaveIban(BrowserWindowInterface* browser) {
+       browser->GetTabStripModel()->GetActiveWebContents();
+   autofill::IbanBubbleControllerImpl* controller =
+       autofill::IbanBubbleControllerImpl::FromWebContents(web_contents);
+-  controller->ReshowBubble();
++  if (controller && controller->IsIconVisible()) {
++    controller->ReshowBubble();
++  }
+ }
+ 
+ void ShowMandatoryReauthOptInPrompt(BrowserWindowInterface* browser) {
+@@ -2252,7 +2271,9 @@ void ShowMandatoryReauthOptInPrompt(BrowserWindowInterface* browser) {
+   autofill::MandatoryReauthBubbleControllerImpl* controller =
+       autofill::MandatoryReauthBubbleControllerImpl::FromWebContents(
+           web_contents);
+-  controller->ReshowBubble();
++  if (controller && controller->IsIconVisible()) {
++    controller->ReshowBubble();
++  }
+ }
+ 
+ void SaveAutofillAddress(BrowserWindowInterface* browser) {
+@@ -2260,7 +2281,9 @@ void SaveAutofillAddress(BrowserWindowInterface* browser) {
+       browser->GetTabStripModel()->GetActiveWebContents();
+   autofill::AddressBubblesController* controller =
+       autofill::AddressBubblesController::FromWebContents(web_contents);
+-  controller->OnIconClicked();
++  if (controller && controller->IsBubbleActive()) {
++    controller->OnIconClicked();
++  }
+ }
+ 
+ void ShowFilledCardInformationBubble(BrowserWindowInterface* browser) {
+@@ -2331,6 +2354,14 @@ void ShowTranslateBubble(BrowserWindowInterface* browser) {
+ }
+ 
+ void ManagePasswordsForPage(BrowserWindowInterface* browser) {
++  WebContents* const web_contents =
++      browser->GetTabStripModel()->GetActiveWebContents();
++  ManagePasswordsUIController* controller =
++      ManagePasswordsUIController::FromWebContents(web_contents);
++  if (!controller ||
++      controller->GetState() == password_manager::ui::INACTIVE_STATE) {
++    return;
++  }
+   auto* const user_education = BrowserUserEducationInterface::From(browser);
+   user_education->NotifyFeaturePromoFeatureUsed(
+       feature_engagement::kIPHPasswordsManagementBubbleAfterSaveFeature,
+@@ -2341,10 +2372,6 @@ void ManagePasswordsForPage(BrowserWindowInterface* browser) {
+   user_education->NotifyFeaturePromoFeatureUsed(
+       feature_engagement::kIPHPasswordManagerShortcutFeature,
+       FeaturePromoFeatureUsedAction::kClosePromoIfPresent);
+-  WebContents* const web_contents =
+-      browser->GetTabStripModel()->GetActiveWebContents();
+-  ManagePasswordsUIController* controller =
+-      ManagePasswordsUIController::FromWebContents(web_contents);
+   controller->QueueOrShowBubble(
+       /*user_action=*/!controller->IsAutomaticallyOpeningBubble());
+ }
+@@ -2648,6 +2675,10 @@ void CloseFind(BrowserWindowInterface* browser) {
  }
  
  void Zoom(BrowserWindowInterface* browser, content::PageZoom zoom) {
@@ -164,6 +932,59 @@ index 99a8ccd83b4f7da993daafa2d8776d6dc91e122a..049607bab5861893f48befbae92f65f7
    zoom::PageZoom::Zoom(browser->GetTabStripModel()->GetActiveWebContents(),
                         zoom);
  }
+diff --git a/chrome/browser/ui/browser_commands_mac.h b/chrome/browser/ui/browser_commands_mac.h
+index a039e0593627154943c27be9eae105b60e068618..f155918917341f2f651af91c68ab9ef33c0aebc1 100644
+--- a/chrome/browser/ui/browser_commands_mac.h
++++ b/chrome/browser/ui/browser_commands_mac.h
+@@ -9,6 +9,9 @@ class BrowserWindowInterface;
+ 
+ namespace chrome {
+ 
++// Deliver an edit action to the WebUI window's first responder.
++void ForwardWindowEditCommand(BrowserWindowInterface* browser, int command);
++
+ // Toggles the "Always Show Toolbar in Full Screen".
+ void ToggleAlwaysShowToolbarInFullscreen(BrowserWindowInterface* browser);
+ 
+diff --git a/chrome/browser/ui/browser_commands_mac.mm b/chrome/browser/ui/browser_commands_mac.mm
+index a78544efd5f73cf72d1bc155ed2ed203b6ff8f88..d2146831927bacb8d596bae1aeb30589b9c7ba50 100644
+--- a/chrome/browser/ui/browser_commands_mac.mm
++++ b/chrome/browser/ui/browser_commands_mac.mm
+@@ -8,6 +8,7 @@
+ #include <unistd.h>
+ 
+ #include "base/logging.h"
++#include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -25,6 +26,26 @@ - (void)setButtonRevealAmount:(double)amount;
+ 
+ namespace chrome {
+ 
++void ForwardWindowEditCommand(BrowserWindowInterface* browser, int command) {
++  // NSApp dispatches to the key window, which can change after a menu opens.
++  auto* window = browser->GetWindow();
++  if (!window || !window->IsActive() || !NSApp.keyWindow ||
++      NSApp.keyWindow != window->GetNativeWindow().GetNativeNSWindow()) {
++    return;
++  }
++  switch (command) {
++    case IDC_CUT:
++      [NSApp sendAction:@selector(cut:) to:nil from:nil];
++      break;
++    case IDC_COPY:
++      [NSApp sendAction:@selector(copy:) to:nil from:nil];
++      break;
++    case IDC_PASTE:
++      [NSApp sendAction:@selector(paste:) to:nil from:nil];
++      break;
++  }
++}
++
+ void ToggleAlwaysShowToolbarInFullscreen(BrowserWindowInterface* browser) {
+   CHECK(browser, base::NotFatalUntil::M162);
+ 
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
 index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..2b3b7a5d0081608e76a6fd96e26112b10bb4baab 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
@@ -341,6 +1162,23 @@ index 3dd21b8a25d8f5153d21d6cfe3bfbb9968b258f5..3c3667d73ed8f24e882a7917d5bece65
        // The navigation should insert a new tab into the target Browser.
        params->browser->GetTabStripModel()->AddTab(
            std::move(tab_to_insert), params->tabstrip_index, params->transition,
+diff --git a/chrome/browser/ui/sad_tab_controller.cc b/chrome/browser/ui/sad_tab_controller.cc
+index 7a1dfbc6e416b1066cd60dce5cc4a4a70013c1dc..8a71d20574c97c4ddca63d6020b72b31678a5616 100644
+--- a/chrome/browser/ui/sad_tab_controller.cc
++++ b/chrome/browser/ui/sad_tab_controller.cc
+@@ -29,7 +29,11 @@ ContentsWebView* FindContentsWebView(content::WebContents* web_contents) {
+     return nullptr;
+   }
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  CHECK(browser_view, base::NotFatalUntil::M162);
++  // Embedded tabs have a surface, not a Views overlay host. The caller
++  // retains the overlay for a possible later move to a native window.
++  if (!browser_view) {
++    return nullptr;
++  }
+ 
+   for (auto* contents_view : browser_view->GetAllVisibleContentsWebViews()) {
+     if (contents_view->web_contents() == web_contents) {
 diff --git a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn b/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn
 index b0961b789608cf45c45af732b718e1557160d7ba..bf4d494ee699be5e00a5d8146ab53a32217a5df6 100644
 --- a/chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl/converters/BUILD.gn
@@ -379,6 +1217,29 @@ index 63f8105d1cc2c467eacea9bc54e83f61f0d31922..d2bbc4977ee44c07395fb6b64cd0f72c
    event->tabs.emplace_back(std::move(tab_created));
  
    return event;
+diff --git a/chrome/browser/ui/web_applications/web_app_launch_utils.cc b/chrome/browser/ui/web_applications/web_app_launch_utils.cc
+index 5daa48d6b1151d37f611c150b6e4099895d5af8c..1a4b48cacfcc9392cab8df13c4008e1ec0b24705 100644
+--- a/chrome/browser/ui/web_applications/web_app_launch_utils.cc
++++ b/chrome/browser/ui/web_applications/web_app_launch_utils.cc
+@@ -56,7 +56,6 @@
+ #include "chrome/browser/ui/tabs/tab_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/unload_controller.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/web_applications/web_app_browser_controller.h"
+ #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
+@@ -984,7 +983,9 @@ void FocusAppContainer(BrowserWindowInterface* browser, int tab_index) {
+     tab_strip_model->ActivateTabAt(tab_index);
+   }
+   // This call will un-minimize the window.
+-  CHECK_DEREF(BrowserView::GetBrowserViewForBrowser(browser)).Activate();
++  if (auto* window = browser->GetWindow()) {
++    window->Activate();
++  }
+ }
+ 
+ }  // namespace web_app
 diff --git a/chrome/browser/ui/webui_browser/webui_browser.cc b/chrome/browser/ui/webui_browser/webui_browser.cc
 index 5ccde5e7192c8d7070f102010056223270d7db2d..ffd74451750a3a86d291bfd31727ac16a3ee8068 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser.cc

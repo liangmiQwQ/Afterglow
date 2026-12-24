@@ -72,8 +72,10 @@ export class LivePage {
   peekEnabled = false
   gestures?: number
   boost?: string
-  boostUrl?: string
   boostOrigin = ''
+  originUrl?: string
+  origin = ''
+  pipOrigin = ''
   navigationRequest = 0
   awaitingNavigation = false
   automaticPip?: boolean

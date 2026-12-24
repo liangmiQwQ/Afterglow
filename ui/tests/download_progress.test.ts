@@ -90,3 +90,13 @@ it('Removing a file or closing the Library while Quick Look is busy discards lat
   assert.equal(previews.get('second', false), undefined)
   assert.equal(renders, 0)
 })
+
+it('combines transfer map values without materializing an array', () => {
+  const active = new Map([
+    ['one', { received: 25n, total: 100n }],
+    ['two', { received: 75n, total: 300n }]
+  ])
+  assert.equal(overallProgress(active.values()), 25)
+  active.clear()
+  assert.equal(overallProgress(active.values()), -1)
+})

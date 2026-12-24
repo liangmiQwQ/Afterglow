@@ -849,6 +849,61 @@ index 881317e1cfe24b05aedba9fc3f4d54d33a35276f..912bda6c4e64c19911a6f9dc0c8b223d
  }
  
  .more-actions {
+diff --git a/chrome/browser/ui/extensions/BUILD.gn b/chrome/browser/ui/extensions/BUILD.gn
+index 3d8c9c3f2f97eea96c61113f8721e1c3c73f19e2..c3dbcf1d312728e839463423a34b9667db549e3a 100644
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -269,6 +269,7 @@ source_set("impl") {
+       "extension_side_panel_coordinator_views.cc",
+     ]
+     deps += [
++      "//chrome/browser/ui/views:bubble_anchor_util_views",
+       "//chrome/browser/ui/views/extensions:extension_view_utils",
+       "//chrome/browser/ui/views/extensions:extension_view_views",
+       "//chrome/browser/ui/views/extensions:extensions_container_views",
+diff --git a/chrome/browser/ui/extensions/extension_dialog_utils_views.cc b/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
+index e59ca9ea3884c7265ee3dab87aa7b77771ff5df5..f5c35a718c26368da22e397ea836d254896e8106 100644
+--- a/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
++++ b/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
+@@ -4,12 +4,13 @@
+ 
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/extension_dialog_utils.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/extensions/extension_view_utils.h"
+ #include "chrome/browser/ui/views/extensions/extensions_container_views.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "components/constrained_window/constrained_window_views.h"
+ #include "content/public/browser/web_contents.h"
++#include "ui/base/base_window.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/bubble/bubble_dialog_model_host.h"
+ #include "ui/views/widget/widget.h"
+@@ -103,12 +104,17 @@ void ShowDialog(ExtensionsContainerViews* container,
+ 
+ void ShowDialog(BrowserWindowInterface* browser,
+                 std::unique_ptr<ui::DialogModel> dialog_model) {
+-  ToolbarButtonProvider* toolbar_button_provider =
+-      BrowserView::GetBrowserViewForBrowser(browser)->toolbar_button_provider();
+-  CHECK(toolbar_button_provider);
+-
+-  views::BubbleAnchor anchor =
+-      toolbar_button_provider->GetDefaultExtensionDialogAnchor();
++  auto* toolbar = ToolbarButtonProvider::From(browser);
++  auto anchor = toolbar ? toolbar->GetDefaultExtensionDialogAnchor()
++                        : bubble_anchor_util::GetToolbarBubbleAnchor(
++                              browser, std::nullopt);
++  if (!anchor) {
++    if (auto* window = browser->GetWindow();
++        window && window->GetNativeWindow()) {
++      ShowModalDialog(window->GetNativeWindow(), std::move(dialog_model));
++    }
++    return;
++  }
+   auto bubble = std::make_unique<views::BubbleDialogModelHost>(
+       std::move(dialog_model), std::move(anchor),
+       views::BubbleBorder::TOP_RIGHT);
 diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
 index 6d225b1a06ca5d8abcb0ba3d83d9a8386475568d..e8f927457dd3c0a8925d9a9b012da9d7aabbce80 100644
 --- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc

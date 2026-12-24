@@ -15,6 +15,50 @@ index 726dcae86fb13a7471c66353190991a21e1ba6fa..5dca0006519f6de340ad92509dc38305
  #else
    return false;
  #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/ui/performance_controls/BUILD.gn b/chrome/browser/ui/performance_controls/BUILD.gn
+index 8ccf85728556a93098a52e040af902dc2ccdecce..87a7837c1f71fc6f2d978d91e59f2befbcf95b14 100644
+--- a/chrome/browser/ui/performance_controls/BUILD.gn
++++ b/chrome/browser/ui/performance_controls/BUILD.gn
+@@ -89,6 +89,7 @@ if (!is_android) {
+       "//chrome/browser/ui/tabs:tab_strip_model_observer",
+       "//chrome/browser/ui/tabs:tabs_public",
+       "//chrome/browser/ui/user_education",
++      "//chrome/browser/ui/views:bubble_anchor_util_views",
+       "//chrome/browser/ui/views/frame:browser_view_header",
+       "//chrome/browser/ui/views/frame:toolbar_button_provider",
+       "//chrome/browser/ui/views/page_action",
+diff --git a/chrome/browser/ui/performance_controls/memory_saver_bubble_controller.cc b/chrome/browser/ui/performance_controls/memory_saver_bubble_controller.cc
+index d85e05ca658c6349ab272e01a1eb94212767c7d9..2ddd622cc2ced639e97684c2339e77cd4b2a916b 100644
+--- a/chrome/browser/ui/performance_controls/memory_saver_bubble_controller.cc
++++ b/chrome/browser/ui/performance_controls/memory_saver_bubble_controller.cc
+@@ -10,8 +10,7 @@
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_actions.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+-#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/performance_controls/memory_saver_bubble_view.h"
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+@@ -48,10 +47,13 @@ void MemorySaverBubbleController::InvokeAction(BrowserWindowInterface* bwi,
+   CHECK(item == action_item_);
+ 
+   // Open the dialog bubble.
+-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(bwi);
+-  CHECK_NE(browser_view, nullptr);
+-  auto anchor =
+-      browser_view->toolbar_button_provider()->GetBubbleAnchor(std::nullopt);
++  if (bubble_) {
++    return;
++  }
++  auto anchor = bubble_anchor_util::GetToolbarBubbleAnchor(bwi, std::nullopt);
++  if (!anchor) {
++    return;
++  }
+   bubble_ = MemorySaverBubbleView::ShowBubble(bwi, anchor, this);
+ }
+ 
 diff --git a/chrome/browser/ui/qrcode_generator/BUILD.gn b/chrome/browser/ui/qrcode_generator/BUILD.gn
 index 742a7a13ce726817c15b3f94fa2702d1d667fde8..59ae733d7272021388728b11bf9046a1681ba913 100644
 --- a/chrome/browser/ui/qrcode_generator/BUILD.gn
@@ -249,7 +293,7 @@ index dd8784f81c36e382eb03f2458f42b73b26ebacce..c20463e2e23633833e6c36468deab49d
        anchor, contents, image,
        Profile::FromBrowserContext(contents->GetBrowserContext()));
 diff --git a/chrome/browser/ui/views/BUILD.gn b/chrome/browser/ui/views/BUILD.gn
-index 9310ab90af0366849a2a172fc45e0f96953570c8..8e00c66503ad6f35e2e465ebf1e829b38f3ee6b6 100644
+index 9310ab90af0366849a2a172fc45e0f96953570c8..11e11a331a91fe02bf831371c4b0e0d28c10cc7b 100644
 --- a/chrome/browser/ui/views/BUILD.gn
 +++ b/chrome/browser/ui/views/BUILD.gn
 @@ -80,6 +80,7 @@ source_set("bubble_anchor_util_views") {
@@ -268,7 +312,15 @@ index 9310ab90af0366849a2a172fc45e0f96953570c8..8e00c66503ad6f35e2e465ebf1e829b3
      "//chrome/browser/ui/views/location_bar",
      "//chrome/browser/ui/views/payments",
      "//chrome/browser/ui/views/permissions/chip",
-@@ -2077,6 +2079,7 @@ source_set("unit_tests") {
+@@ -1558,6 +1560,7 @@ source_set("find_bar_views") {
+ source_set("idle_bubble") {
+   sources = [ "idle_bubble.cc" ]
+   deps = [
++    ":bubble_anchor_util_views",
+     "//base",
+     "//chrome/app:branded_strings",
+     "//chrome/app:generated_resources",
+@@ -2077,6 +2080,7 @@ source_set("unit_tests") {
      "//chrome/browser/ui/webui",
      "//chrome/browser/web_applications:features",
      "//chrome/test/base:chrome_render_view_host_test_harness",
@@ -1229,6 +1281,40 @@ index bac0151e6196b9606e0fd5ddd58e67f81aea6662..ce8086905e565569532a3c1ad933e4c1
  
    auto* const frame_view = GetFrameView();
    frame_view->OnBrowserViewInitViewsComplete();
+diff --git a/chrome/browser/ui/views/idle_bubble.cc b/chrome/browser/ui/views/idle_bubble.cc
+index eb92e98e828c22fec7f717357fca27b1a9f2dece..ee1db64cf2d3d9e084e05bf0d5632fd8d23b99b1 100644
+--- a/chrome/browser/ui/views/idle_bubble.cc
++++ b/chrome/browser/ui/views/idle_bubble.cc
+@@ -8,8 +8,8 @@
+ #include <utility>
+ 
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/frame/app_menu_button.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+ #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
+@@ -64,11 +64,15 @@ void ShowIdleBubble(BrowserWindowInterface* bwi,
+     return;
+   }
+ 
+-  auto* control = BrowserView::GetBrowserViewForBrowser(bwi)
+-                      ->toolbar_button_provider()
+-                      ->GetAppMenuControl();
++  auto* toolbar = ToolbarButtonProvider::From(bwi);
++  auto* control = toolbar ? toolbar->GetAppMenuControl() : nullptr;
+   views::BubbleAnchor anchor =
+-      control ? control->GetAnchor() : views::BubbleAnchor();
++      control ? control->GetAnchor()
++              : bubble_anchor_util::GetToolbarBubbleAnchor(bwi, std::nullopt);
++  if (!anchor) {
++    std::move(on_close).Run();
++    return;
++  }
+ 
+   int bubble_title_id =
+       actions.close ? IDS_IDLE_BUBBLE_TITLE_CLOSE : IDS_IDLE_BUBBLE_TITLE_CLEAR;
 diff --git a/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc b/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc
 index 7c39cff1a24b7eb55ba5611dd06205e12b295a55..fd5d76ce3ac2a2aad40e8e1822d189b26a9ec26d 100644
 --- a/chrome/browser/ui/views/javascript_tab_modal_dialog_view_views.cc
@@ -1331,6 +1417,76 @@ index 7c39cff1a24b7eb55ba5611dd06205e12b295a55..fd5d76ce3ac2a2aad40e8e1822d189b2
    if (dialog_type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT) {
      message_box_view_->SetPromptField(default_prompt_text);
    }
+diff --git a/chrome/browser/ui/views/location_bar/cookie_controls/BUILD.gn b/chrome/browser/ui/views/location_bar/cookie_controls/BUILD.gn
+index 446af0d9a6931c2e2e58904cbe79340068606f7d..ed0b952d6443bf7449c39f7efbc9bcd2dfd33d33 100644
+--- a/chrome/browser/ui/views/location_bar/cookie_controls/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/cookie_controls/BUILD.gn
+@@ -62,6 +62,7 @@ source_set("impl") {
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/page_action:icon_type",
+       "//chrome/browser/ui/user_education",
++      "//chrome/browser/ui/views:bubble_anchor_util_views",
+       "//chrome/browser/ui/views:layout_provider",
+       "//chrome/browser/ui/views/accessibility",
+       "//chrome/browser/ui/views/controls",
+diff --git a/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_coordinator.cc b/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_coordinator.cc
+index a0bef297a1e0aa0de3767fecf9889eb1785583a8..004d9c3f141ad059436fda5c40547c20de2acbd3 100644
+--- a/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_coordinator.cc
++++ b/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_coordinator.cc
+@@ -7,9 +7,11 @@
+ #include "base/callback_list.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_view_controller.h"
+ #include "chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_bubble_view_impl.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "ui/actions/actions.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ 
+@@ -41,14 +43,22 @@ void CookieControlsBubbleCoordinator::ShowBubble(
+     ToolbarButtonProvider* toolbar_button_provider,
+     content::WebContents* web_contents,
+     content_settings::CookieControlsController* controller) {
+-  CHECK(toolbar_button_provider);
+-  if (bubble_view_ != nullptr) {
++  if (bubble_view_ || !controller) {
+     return;
+   }
+ 
+   // TODO(crbug.com/376283777): An action ID should be created and used here
+   // when Cookie Controls is migrated to the new page actions framework.
+-  auto anchor = toolbar_button_provider->GetBubbleAnchor(std::nullopt);
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents);
++  auto* owner = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  auto anchor =
++      toolbar_button_provider
++          ? toolbar_button_provider->GetBubbleAnchor(std::nullopt)
++      : owner ? bubble_anchor_util::GetToolbarBubbleAnchor(owner, std::nullopt)
++              : views::BubbleAnchor();
++  if (!anchor) {
++    return;
++  }
+   auto bubble_view = std::make_unique<CookieControlsBubbleViewImpl>(
+       anchor, web_contents,
+       base::BindOnce(&CookieControlsBubbleCoordinator::OnViewIsDeleting,
+diff --git a/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_page_action_controller.cc b/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_page_action_controller.cc
+index 0a5e9cce40424b65d14d006a59c8d22b7f130e46..bfbc99d38cf5911f3922a7d550fe940af82ad023 100644
+--- a/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_page_action_controller.cc
++++ b/chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_page_action_controller.cc
+@@ -261,7 +261,10 @@ void CookieControlsPageActionController::OnBubbleClosed() {
+ 
+ void CookieControlsPageActionController::ExecutePageAction(
+     ToolbarButtonProvider* toolbar_button_provider) {
+-  CHECK(ShouldShowIcon());
++  // A queued click may outlive the tab state that exposed the icon.
++  if (!ShouldShowIcon()) {
++    return;
++  }
+   bubble_delegate_->ShowBubble(toolbar_button_provider, tab_->GetContents());
+   RecordOpenedAction(controls_state_);
+ }
 diff --git a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 index eaa797c6a1f61441a763c06ab20ca9136fa64a39..0aa1bd39240fb89cf21f8307b0981955503c402b 100644
 --- a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
@@ -1542,6 +1698,70 @@ index a3778f991a86e1716d617639092ddb1490113376..76bc7c4d5f11f58c15b100a1562a1fb1
  };
  
  }  // namespace qrcode_generator
+diff --git a/chrome/browser/ui/views/relaunch_notification/BUILD.gn b/chrome/browser/ui/views/relaunch_notification/BUILD.gn
+index 817e8d3bf1e6e613879b127a85c1ba59ec3ee742..c1b8ffb822b80f363c41e72d7100f8db4f7c0207 100644
+--- a/chrome/browser/ui/views/relaunch_notification/BUILD.gn
++++ b/chrome/browser/ui/views/relaunch_notification/BUILD.gn
+@@ -71,6 +71,7 @@ source_set("impl") {
+     "//chrome/browser:browser_process",
+     "//chrome/browser:global_features",
+     "//chrome/browser/lifetime",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views:chrome_constrained_window_views_client",
+     "//chrome/browser/ui/views:layout_provider",
+     "//chrome/browser/ui/views/frame:browser_view_header",
+diff --git a/chrome/browser/ui/views/relaunch_notification/relaunch_notification_controller_platform_impl_desktop.cc b/chrome/browser/ui/views/relaunch_notification/relaunch_notification_controller_platform_impl_desktop.cc
+index e51c2e15d32a8a9eb691ba344a324c919b568009..f27fdd6e75fbad33a6653285157186a71cfa4123 100644
+--- a/chrome/browser/ui/views/relaunch_notification/relaunch_notification_controller_platform_impl_desktop.cc
++++ b/chrome/browser/ui/views/relaunch_notification/relaunch_notification_controller_platform_impl_desktop.cc
+@@ -60,7 +60,9 @@ void RelaunchNotificationControllerPlatformImpl::NotifyRelaunchRecommended(
+       browser, detection_time, base::BindRepeating(&chrome::AttemptRelaunch));
+ 
+   // Monitor the widget so that |widget_| can be cleared on close.
+-  widget_->AddObserver(this);
++  if (widget_) {
++    widget_->AddObserver(this);
++  }
+ }
+ 
+ void RelaunchNotificationControllerPlatformImpl::NotifyRelaunchRequired(
+diff --git a/chrome/browser/ui/views/relaunch_notification/relaunch_recommended_bubble_view.cc b/chrome/browser/ui/views/relaunch_notification/relaunch_recommended_bubble_view.cc
+index e19737242e0db4e4d3c48af6b30fa96a6a0aa4b0..51c05c6538a8cd3c892cf1c534f036b32910769f 100644
+--- a/chrome/browser/ui/views/relaunch_notification/relaunch_recommended_bubble_view.cc
++++ b/chrome/browser/ui/views/relaunch_notification/relaunch_recommended_bubble_view.cc
+@@ -14,8 +14,8 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_bubble_delegate_view.h"
+ #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
+@@ -44,13 +44,18 @@ views::Widget* RelaunchRecommendedBubbleView::ShowBubble(
+   CHECK(browser, base::NotFatalUntil::M162);
+ 
+   // Anchor the popup to the browser's app menu.
+-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  auto* control = browser_view->toolbar_button_provider()->GetAppMenuControl();
++  auto* toolbar = ToolbarButtonProvider::From(browser);
++  auto* control = toolbar ? toolbar->GetAppMenuControl() : nullptr;
+   views::BubbleAnchor anchor =
+-      control ? control->GetAnchor() : views::BubbleAnchor();
++      control
++          ? control->GetAnchor()
++          : bubble_anchor_util::GetToolbarBubbleAnchor(browser, std::nullopt);
++  if (!anchor) {
++    return nullptr;
++  }
+   auto* bubble_view = new RelaunchRecommendedBubbleView(anchor, detection_time,
+                                                         std::move(on_accept));
+-  if (anchor) {
++  if (control) {
+     bubble_view->SetHighlightedElement(kToolbarAppMenuButtonElementId);
+   }
+   bubble_view->SetArrow(views::BubbleBorder::TOP_RIGHT);
 diff --git a/chrome/browser/ui/views/send_tab_to_self/BUILD.gn b/chrome/browser/ui/views/send_tab_to_self/BUILD.gn
 index 038d01ef4ed028aa80af2ee509fd2abe1591f9f2..27d4e5fcc0c1afd5f9251cac8b60824aefd942bf 100644
 --- a/chrome/browser/ui/views/send_tab_to_self/BUILD.gn
@@ -1917,6 +2137,50 @@ index 6f6579e9838f6ac33cd26e71b10cdabe3a99acb6..cf593c0e59d894718844555ee42b7bc5
  
    raw_ptr<Profile> profile_;
  
+diff --git a/chrome/browser/ui/views/storage/BUILD.gn b/chrome/browser/ui/views/storage/BUILD.gn
+index c188bbbc76ac7af68be326a67a973eb7e26581d4..a7853f729c5d4723e13fa0cf098f02cdb4da0637 100644
+--- a/chrome/browser/ui/views/storage/BUILD.gn
++++ b/chrome/browser/ui/views/storage/BUILD.gn
+@@ -26,6 +26,7 @@ source_set("impl") {
+     "//chrome/browser/ui:storage_pressure_bubble",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/navigator",
++    "//chrome/browser/ui/views:bubble_anchor_util_views",
+     "//chrome/browser/ui/views:layout_provider",
+     "//chrome/browser/ui/views/frame:browser_view_header",
+     "//chrome/browser/ui/views/frame:toolbar_button_provider",
+diff --git a/chrome/browser/ui/views/storage/storage_pressure_bubble_view.cc b/chrome/browser/ui/views/storage/storage_pressure_bubble_view.cc
+index d5a5fa872414a494ad5318b276ee20a23d578b9b..c97ac14e55c11534db99ace12f52548aa22f8d48 100644
+--- a/chrome/browser/ui/views/storage/storage_pressure_bubble_view.cc
++++ b/chrome/browser/ui/views/storage/storage_pressure_bubble_view.cc
+@@ -10,8 +10,8 @@
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/storage_pressure_bubble.h"
++#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+-#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+ #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -44,10 +44,14 @@ void StoragePressureBubbleView::ShowBubble(const url::Origin& origin) {
+     return;
+   }
+ 
+-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(bwi);
+-  auto* control = browser_view->toolbar_button_provider()->GetAppMenuControl();
++  auto* toolbar = ToolbarButtonProvider::From(bwi);
++  auto* control = toolbar ? toolbar->GetAppMenuControl() : nullptr;
+   views::BubbleAnchor anchor =
+-      control ? control->GetAnchor() : views::BubbleAnchor();
++      control ? control->GetAnchor()
++              : bubble_anchor_util::GetToolbarBubbleAnchor(bwi, std::nullopt);
++  if (!anchor) {
++    return;
++  }
+   StoragePressureBubbleView* bubble =
+       new StoragePressureBubbleView(anchor, bwi, origin);
+   views::BubbleDialogDelegateView::CreateBubble(bubble)->Show();
 diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc
 index 424636e5c013cc3ae90385e53add0621d31ffce6..c755a000d7cb1bedde50dcaf0b22ced11ae6afe0 100644
 --- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.cc

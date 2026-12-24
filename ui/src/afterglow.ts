@@ -18,6 +18,7 @@ import { CommandBar } from './command_bar.js'
 import type { Action } from './controls.js'
 import { button, ContextMenu, favicon, icon, loadSymbols } from './controls.js'
 import { Extensions } from './extensions.js'
+import { frameTask } from './frame_task.js'
 import { Panels } from './panels.js'
 import { Permissions } from './permissions.js'
 import { fromDesign, unpackSpace } from './profile_spaces.js'
@@ -48,7 +49,13 @@ const sidePanel = document.querySelector('side-panel')!
 const { handler, callbackRouter } = browserProxyFactory.getInstance()
 let systemDark = false
 
-let frame = 0
+const workspaceFrame = frameTask(draw)
+const commandFrame = frameTask(drawCommand)
+const switcherFrame = frameTask(drawSwitcher)
+const commandArea = document.createElement('div')
+const switcherArea = document.createElement('div')
+commandArea.style.display = 'contents'
+switcherArea.style.display = 'contents'
 let presented: Entry | undefined
 let selectionQueued = false
 let notice = {
@@ -66,7 +73,7 @@ let noticeTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 let noticePulse: Animation | undefined
 let showingSidePanel = false
 let lastMaterial = ''
-let materialFrame = 0
+const materialFrame = frameTask(syncMaterial)
 let lastBindings = ''
 const menuUpdate = menuUpdates()
 let phase: 'opening' | 'restoring' | 'ready' = 'opening'
@@ -87,17 +94,19 @@ function refresh() {
   if (phase === 'ready') {
     panels.preferences.refresh()
   }
-  if (!frame) {
-    frame = requestAnimationFrame(draw)
-  }
+  command.invalidateResults()
+  commandFrame.cancel()
+  switcherFrame.cancel()
+  materialFrame.cancel()
+  workspaceFrame.request()
   // Animation frames can pause in a covered window on macOS.
   // Present a newly selected page before the next keyboard event.
   if (phase === 'ready' && session.focused && session.focused !== presented && !selectionQueued) {
     selectionQueued = true
     queueMicrotask(() => {
       selectionQueued = false
-      if (frame && session.focused !== presented) {
-        draw()
+      if (session.focused !== presented) {
+        workspaceFrame.flush()
       }
     })
   }
@@ -186,7 +195,24 @@ const panels = new Panels(
   notify,
   syncMaterial
 )
-const command = new CommandBar(session, refresh, draw, actions, emptyActions)
+const command = new CommandBar(session, refreshCommand, draw, actions, emptyActions)
+
+function refreshCommand() {
+  // Closing changes focus, inert state and the sidebar insertion animation.
+  if (!command.mode) {
+    refresh()
+  } else if (!workspaceFrame.pending) {
+    commandFrame.request()
+  }
+}
+
+function drawCommand() {
+  commandFrame.cancel()
+  render(command.render(commandBounds), commandArea)
+}
+
+let commandBounds: string | undefined
+
 const stage = new Stage(
   session,
   menu,
@@ -606,9 +632,11 @@ function switchRecent(step: number) {
   if (switchIndex < 0) {
     switchIndex = session.active ? recent.indexOf(session.active) : -1
     switchTimer = globalThis.setTimeout(showSwitcher, 140)
+    // Capture Escape and pause swipe gestures during the initial delay.
+    refresh()
   }
   switchIndex = cycleIndex(recent.length, switchIndex, step)
-  refresh()
+  refreshSwitcher()
 }
 
 function showSwitcher() {
@@ -616,6 +644,10 @@ function showSwitcher() {
   if (recent.length === 0) {
     return
   }
+  if (switchVisible) {
+    return
+  }
+  globalThis.clearTimeout(switchTimer)
   panels.close()
   switchVisible = true
   if (switchIndex === -1) {
@@ -640,7 +672,7 @@ async function loadPreview(tab: Entry, current: Map<Entry, string>) {
   const { image } = await handler.getTabPreview(page.data.id)
   if (current === previews && image && tab.url === url && session.live(tab) === page) {
     current.set(tab, image)
-    refresh()
+    refreshSwitcher()
   }
 }
 
@@ -652,6 +684,7 @@ function endSwitch(commit: boolean) {
   const tab = session.switchable[switchIndex]
   switchIndex = -1
   switchVisible = false
+  previews.clear()
   previews = new Map()
   // Remove the modal and release inert before returning focus to the page.
   draw()
@@ -680,7 +713,29 @@ async function closeFromSwitcher() {
   refresh()
 }
 
+function refreshSwitcher() {
+  if (switchVisible && !workspaceFrame.pending) {
+    switcherFrame.request()
+  }
+}
+
+function drawSwitcher() {
+  switcherFrame.cancel()
+  render(switchVisible ? switcher() : nothing, switcherArea)
+  if (switchVisible) {
+    const selected = switcherArea.querySelector<HTMLElement>('.switcher [aria-pressed="true"]')
+    if (selected && selected !== document.activeElement) {
+      selected.focus({ preventScroll: true })
+      selected.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    }
+  }
+}
+
 function switcher() {
+  const recent = session.switchable
+  const groups = recent.some(tab => tab.split)
+    ? Map.groupBy(state.tabs, tab => tab.split)
+    : undefined
   return html`<div class="scrim" @pointerdown="${() => endSwitch(false)}">
     <div class="switcher floating" role="dialog" aria-label="Tab Switcher" aria-modal="true"
       @keydown="${(e: KeyboardEvent) => {
@@ -690,26 +745,29 @@ function switcher() {
         }
       }}"
       @pointerdown="${(e: Event) => e.stopPropagation()}">
-      ${session.switchable.map(
-        (tab, i) => html`
+      ${recent.map((tab, i) => {
+        const panes = tab.split ? groups!.get(tab.split)! : [tab]
+        return html`
         <button tabindex="${switchIndex === i ? 0 : -1}" aria-pressed="${switchIndex === i}" @pointermove="${() => {
-          switchIndex = i
-          refresh()
+          if (switchIndex !== i) {
+            switchIndex = i
+            refreshSwitcher()
+          }
         }}" @click="${() => {
           switchIndex = i
           endSwitch(true)
         }}">
           <div class="thumbnail">${
             tab.split
-              ? members(state, tab).map(pane => favicon(pane))
+              ? panes.map(pane => favicon(pane))
               : previews.has(tab)
                 ? html`<img src="${previews.get(tab)}" draggable="false" alt="">`
                 : favicon(tab)
           }</div>
-          <span>${members(state, tab).map(label).join(' | ')}</span>
-          <small>${tab.split ? `${members(state, tab).length} panes` : tab.section === 'favorite' ? 'Favorites' : state.spaces.find(s => s.id === tab.space)?.name}</small>
+          <span>${panes.map(label).join(' | ')}</span>
+          <small>${tab.split ? `${panes.length} panes` : tab.section === 'favorite' ? 'Favorites' : state.spaces.find(s => s.id === tab.space)?.name}</small>
         </button>`
-      )}
+      })}
     </div>
   </div>`
 }
@@ -1036,8 +1094,7 @@ function syncAnchors() {
 }
 
 function syncMaterial() {
-  cancelAnimationFrame(materialFrame)
-  materialFrame = 0
+  materialFrame.cancel()
   const theme = panels.theme
   const dark = session.incognito || isDark(theme, systemDark)
   const blend = sidebar.swipeBlend
@@ -1066,8 +1123,7 @@ function draw() {
     command.close(false)
     session.focus()
   }
-  cancelAnimationFrame(frame)
-  frame = 0
+  workspaceFrame.cancel()
   presented = session.focused
   sidebar.syncOverlay(phase === 'ready' && !little && !presented)
   if (command.mode || stage.fullscreen) {
@@ -1077,8 +1133,11 @@ function draw() {
   syncMaterial()
   root.classList.toggle('creating', Boolean(panels.draft))
   // A pending tab activation must not move focus out of the command field.
-  pageArea.inert =
+  const inert =
     panels.studio.open || Boolean(panels.draft) || Boolean(command.mode) || switchVisible
+  if (pageArea.inert !== inert) {
+    pageArea.inert = inert
+  }
   root.classList.toggle('undocking', !sidebar.overlay && performance.now() < hidingUntil)
   root.classList.toggle('undocked', !state.docked)
   root.classList.toggle('overlay', sidebar.overlay)
@@ -1088,7 +1147,9 @@ function draw() {
     (command.mode === 'new' && !command.compact) || performance.now() < insertionUntil
   )
   root.classList.toggle('little-input', little && !session.active)
-  const center = command.mode === 'edit' && !command.compact ? stage.paneCenter : undefined
+  const editing = command.mode === 'edit' && !command.compact
+  commandBounds = editing && !little ? stage.editorBounds : undefined
+  const center = editing && !commandBounds ? stage.paneCenter : undefined
   if (center) {
     root.style.setProperty('--pane-center', center)
   } else {
@@ -1105,7 +1166,8 @@ function draw() {
   root.classList.toggle('private', session.incognito)
   root.classList.toggle('blank-window', session.blank)
   root.style.setProperty('--width', `${sidebar.width}px`)
-  root.style.setProperty('--count', String(session.panes.length + 1))
+  const paneCount = session.active?.split ? session.panes.length : Number(Boolean(session.active))
+  root.style.setProperty('--count', String(paneCount + 1))
   const previousFocus = document.activeElement
   const slots = stage.sync()
   render(stage.render(slots, confirmingPeek), pageChrome)
@@ -1124,8 +1186,8 @@ function draw() {
     <span class="popup-anchor" data-extension-anchor="" aria-hidden="true"></span>
     ${permissions.view()}
     ${panels.render()}
-    ${command.render(command.mode === 'edit' && !little && !command.compact ? stage.editorBounds : undefined)}
-    ${switchVisible ? switcher() : nothing}
+    ${commandArea}
+    ${switcherArea}
     ${sidebar.dragPreview()}
     ${session.storageError ? html`<div class="destination storage-error" role="alert">${session.storageError}</div>` : nothing}
     <div role="status" aria-atomic="true" class="toast ${notice.zoom ? 'zoom' : ''}" style="--bar:${stage.toolbarHeight(slots)}px" ?data-visible=${notice.visible}
@@ -1157,20 +1219,16 @@ function draw() {
   `,
     chromeArea
   )
+  command.invalidateResults()
+  drawCommand()
   syncNotice()
   syncAnchors()
-  if (switchVisible) {
-    const selected = document.querySelector<HTMLElement>('.switcher [aria-pressed="true"]')
-    if (selected && selected !== document.activeElement) {
-      selected.focus({ preventScroll: true })
-      selected.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    }
-  }
+  drawSwitcher()
   permissions.sync()
   extensions.sync(previousFocus)
   sidebar.sync()
   bindWindow(outline)
-  if (phase === 'ready') {
+  if (phase === 'ready' && !root.classList.contains('ready')) {
     root.classList.add('ready')
   }
 }
@@ -1323,8 +1381,8 @@ callbackRouter.sidebarEdgeChanged.addListener(near => sidebar.windowEdgeChanged(
 callbackRouter.sidebarSwipe.addListener((phase, delta, time) => {
   sidebar.swipe(phase, delta, time)
   // Coalesce trackpad samples without redrawing the workspace or changing focus.
-  if (!materialFrame && (sidebar.swipeBlend || root.classList.contains('space-swiping'))) {
-    materialFrame = requestAnimationFrame(syncMaterial)
+  if (!workspaceFrame.pending && (sidebar.swipeBlend || root.classList.contains('space-swiping'))) {
+    materialFrame.request()
   }
 })
 callbackRouter.onPaintAsActiveChanged.addListener((active: boolean) => {

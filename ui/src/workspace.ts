@@ -378,19 +378,16 @@ export function afterClose(
 }
 
 export function pageLabel(url: string): string {
-  if (!URL.canParse(url)) {
-    return url
-  }
-  const parsed = new URL(url)
-  return parsed.host.replace(/^www\./, '') || url
+  const parsed = URL.parse(url)
+  return parsed ? parsed.host.replace(/^www\./, '') || url : url
 }
 
 export function cleaned(url: string): string {
-  if (!URL.canParse(url)) {
+  if (!url.includes('?')) {
     return url
   }
-  const parsed = new URL(url)
-  if (!parsed.search || !/^https?:$/.test(parsed.protocol)) {
+  const parsed = URL.parse(url)
+  if (!parsed?.search || !/^https?:$/.test(parsed.protocol)) {
     return url
   }
   // Mutating URL.searchParams would re-encode every other parameter too.
@@ -465,10 +462,10 @@ export function address(input: string): string | null {
     }
     candidate = (local ? 'http://' : 'https://') + value
   }
-  if (!URL.canParse(candidate)) {
+  const url = URL.parse(candidate)
+  if (!url) {
     return null
   }
-  const url = new URL(candidate)
   if (url.protocol === 'chrome:') {
     if (url.username || url.password || url.port) {
       return null

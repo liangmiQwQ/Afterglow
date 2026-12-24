@@ -10,6 +10,7 @@ import { BrowserPreference, browserProxyFactory } from './browser.mojom-webui.js
 import type { Icon } from './controls.js'
 import { button, icon, loadSymbols, paneIcon, symbolIcon, wrapDialogFocus } from './controls.js'
 import type { Extensions } from './extensions.js'
+import { frameTask } from './frame_task.js'
 import type { Session } from './session.js'
 import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
 import type { Shortcut } from './shortcuts.js'
@@ -44,7 +45,7 @@ function tile(glyph: Icon, color: string) {
 
 export class Preferences {
   private popup?: Window
-  private frame = 0
+  private frame?: ReturnType<typeof frameTask>
   private routing = false
   private pane: SettingsPane = 'General'
   private query = ''
@@ -84,7 +85,12 @@ export class Preferences {
       return
     }
     this.popup = win
-    this.frame = 0
+    this.frame?.cancel()
+    this.frame = frameTask(() => {
+      if (win === this.popup && !win.closed) {
+        this.draw(win.document)
+      }
+    }, win)
     this.presented = ''
     this.query = ''
     this.extensions.clearSearch()
@@ -105,6 +111,8 @@ export class Preferences {
     })
     win.addEventListener('pagehide', () => {
       if (this.popup === win) {
+        this.frame?.cancel()
+        this.frame = undefined
         this.popup = undefined
       }
     })
@@ -148,17 +156,9 @@ export class Preferences {
   }
 
   refresh() {
-    const win = this.popup
-    if (!win || win.closed || this.frame) {
-      return
+    if (this.popup && !this.popup.closed) {
+      this.frame?.request()
     }
-    this.frame = win.requestAnimationFrame(() => {
-      if (win !== this.popup || win.closed) {
-        return
-      }
-      this.frame = 0
-      this.draw(win.document)
-    })
   }
 
   private async readPreferences() {

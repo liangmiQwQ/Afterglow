@@ -31,6 +31,14 @@ export interface Drawing {
   notes: Note[]
   strokes: { points: string; color: string }[]
 }
+// Notes and strokes are flat. Copies can share immutable text and SVG paths.
+export function copyDrawing({ notes, strokes }: Drawing): Drawing {
+  return {
+    notes: notes.map(note => ({ ...note })),
+    strokes: strokes.map(stroke => ({ ...stroke }))
+  }
+}
+
 export interface Easel extends Item, Drawing {
   kind: 'Easels'
 }
@@ -51,12 +59,12 @@ export const fonts = {
   Mono: 'ui-monospace,monospace'
 }
 
-export function webOrigin(url: string) {
-  if (!URL.canParse(url)) {
-    return ''
-  }
-  const parsed = new URL(url)
-  return ['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+export function webOrigin(url: string | URL) {
+  const parsed = typeof url === 'string' ? URL.parse(url) : url
+  return parsed &&
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    !parsed.username &&
+    !parsed.password
     ? parsed.origin
     : ''
 }

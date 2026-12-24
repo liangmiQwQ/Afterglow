@@ -246,6 +246,7 @@ cat > "$tmp/features" <<'FEATURES'
 054-preferences chrome/browser/prefs/browser_prefs.cc
 054-preferences chrome/browser/ui/webui_browser/workspace_preferences.cc
 055-extensions chrome/browser/resources/extensions/manager.css
+055-extensions chrome/browser/ui/extensions/extension_dialog_utils_views.cc
 055-extensions chrome/browser/ui/webui_browser/extension_actions.cc
 056-workspace-tests chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h
 056-workspace-tests chrome/browser/ui/webui_browser/afterglow_browser_tests_main.cc
@@ -262,6 +263,7 @@ cat > "$tmp/features" <<'FEATURES'
 060-browser chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 063-downloads chrome/browser/resources/downloads/manager.css
 065-bubbles chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+065-bubbles chrome/browser/ui/performance_controls/memory_saver_bubble_controller.cc
 065-bubbles chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.cc
 065-bubbles chrome/browser/ui/sharing_hub/sharing_hub_window_controller.cc
 065-bubbles chrome/browser/ui/views/bubble_anchor_util_views.cc

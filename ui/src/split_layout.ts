@@ -45,7 +45,12 @@ export function dragDivider(panes: Entry[], index: number, length: number) {
   const scale = panes.reduce((sum, tab) => sum + tab.weight, 0) / available
   const min = Math.min(pair / 2, scale * (first.vertical ? 130 : 220))
   return (delta: number) => {
-    first.weight = Math.max(min, Math.min(pair - min, initial + delta * scale))
-    second.weight = pair - first.weight
+    const weight = Math.max(min, Math.min(pair - min, initial + delta * scale))
+    if (first.weight === weight) {
+      return false
+    }
+    first.weight = weight
+    second.weight = pair - weight
+    return true
   }
 }

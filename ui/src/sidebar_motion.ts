@@ -27,15 +27,37 @@ function key(row: HTMLElement) {
   return row.classList.contains('rule') ? 'divider' : row.dataset.drop!
 }
 
-function layout(state: Workspace) {
-  const values: (string | boolean | number)[] = [state.invitation, state.folders.length]
+// Update one flat snapshot in place and skip geometry when only titles or progress change.
+function updateLayout(values: (string | boolean | number)[], state: Workspace) {
+  let index = 0
+  let changed = false
+  function visit(value: string | boolean | number) {
+    if (values[index] !== value) {
+      values[index] = value
+      changed = true
+    }
+    index++
+  }
+  visit(state.invitation)
+  visit(state.folders.length)
   for (const folder of state.folders) {
-    values.push(folder.id, folder.space, folder.parent, folder.expanded)
+    visit(folder.id)
+    visit(folder.space)
+    visit(folder.parent)
+    visit(folder.expanded)
   }
   for (const tab of state.tabs) {
-    values.push(tab.id, tab.space, tab.folder, tab.section, tab.split)
+    visit(tab.id)
+    visit(tab.space)
+    visit(tab.folder)
+    visit(tab.section)
+    visit(tab.split)
   }
-  return values
+  if (index !== values.length) {
+    values.length = index
+    changed = true
+  }
+  return changed
 }
 
 function depart(
@@ -60,7 +82,7 @@ function clearPreviews(panel: HTMLElement) {
 }
 
 export function sidebarMotion() {
-  let signature: ReturnType<typeof layout> | undefined
+  const signature: (string | boolean | number)[] = []
   let positions: Map<string, DOMRect> | undefined
   let entering: Animation | undefined
   let pendingReturn: (() => void) | undefined
@@ -69,6 +91,17 @@ export function sidebarMotion() {
   let joining: string | undefined
   let removing = false
   let insertionDelay = 0
+
+  function enter(animation: Animation) {
+    entering = animation
+    function release() {
+      if (entering === animation) {
+        entering = undefined
+      }
+    }
+    animation.addEventListener('finish', release)
+    animation.addEventListener('cancel', release)
+  }
 
   // Keep page selection untouched while the fingers are down.
   function follow(
@@ -88,6 +121,7 @@ export function sidebarMotion() {
     let neighbor: HTMLElement | undefined
     let beyond: HTMLElement | undefined
     let x = origin
+    let lastPull: number | undefined
 
     function position(previous: HTMLElement | undefined, space: Space | undefined, offset: number) {
       let copy = previous
@@ -102,8 +136,11 @@ export function sidebarMotion() {
     }
 
     function move(distance: number, pull: number): ThemeBlend | undefined {
-      edge?.style.setProperty('--pull', String(pull))
-      edge?.classList.toggle('armed', pull === 1)
+      if (pull !== lastPull) {
+        edge?.style.setProperty('--pull', String(pull))
+        edge?.classList.toggle('armed', pull === 1)
+        lastPull = pull
+      }
       if (reduce || !width) {
         return undefined
       }
@@ -142,7 +179,7 @@ export function sidebarMotion() {
         return
       }
       const direction = -Math.sign(x)
-      entering = list.animate([{ transform: `translateX(${x}px)` }, { transform: 'none' }], motion)
+      enter(list.animate([{ transform: `translateX(${x}px)` }, { transform: 'none' }], motion))
       if (neighbor) {
         depart(neighbor, x + direction * width, direction, motion)
       }
@@ -178,9 +215,8 @@ export function sidebarMotion() {
       pendingReturn?.()
     }
     pendingReturn = undefined
-    const previous = signature
-    signature = layout(state)
     if (!list || !visible || reducedMotion()) {
+      signature.length = 0
       if (list && direction) {
         list.style.transform = ''
         clearPreviews(list.parentElement!)
@@ -189,65 +225,66 @@ export function sidebarMotion() {
       return
     }
 
+    const known = signature.length > 0
+    const changed = updateLayout(signature, state)
+    if (!direction && (!known || !changed)) {
+      return
+    }
     const scroll = list.querySelector('.rows')!
     if (!direction) {
-      if (
-        previous &&
-        (signature.length !== previous.length ||
-          signature.some((value, i) => previous[i] !== value))
-      ) {
-        insertionDelay = Math.max(0, insertionUntil - performance.now())
-        scrolling = scroll.scrollTop
-        const live = new Map(state.tabs.map(tab => [tab.id, tab]))
-        const folders = new Set(state.folders.map(folder => folder.id))
-        const panel = list.parentElement!
-        const bounds = panel.getBoundingClientRect()
-        joining = undefined
-        removing = false
-        positions = new Map()
-        const ghosts: { ghost: HTMLElement; regroup: boolean }[] = []
-        for (const row of list.querySelectorAll<HTMLElement>(rowSelector)) {
-          const id = key(row)
-          const rect = row.getBoundingClientRect()
-          positions.set(id, rect)
-          if (!row.matches('.row:not(.new)') || folders.has(id)) {
-            continue
-          }
-          const tab = live.get(id)
-          const regroup = tab?.split && row.dataset.current === 'true' && !row.closest('.group')
-          if (tab && !regroup) {
-            continue
-          }
-          removing ||= !tab
-          if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
-            continue
-          }
-          // Keep the departing highlight through the first frames of selection.
-          const ghost = row.cloneNode(true) as HTMLElement
-          ghost.inert = true
-          ghost.ariaHidden = 'true'
-          ghost.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'))
-          delete ghost.dataset.drop
-          // Keep the highlight without exposing a second current tab.
-          delete ghost.dataset.current
-          ghost.style.cssText = `position:absolute;pointer-events:none;left:${rect.left - bounds.left}px;top:${rect.top - bounds.top}px;width:${rect.width}px;`
-          if (regroup) {
-            joining = key(row)
-            ghost.style.margin = '0'
-            ghost.style.backgroundColor = 'var(--selected)'
-            ghost.style.color = getComputedStyle(row).color
-          }
-          ghosts.push({ ghost, regroup: Boolean(regroup) })
+      insertionDelay = Math.max(0, insertionUntil - performance.now())
+      scrolling = scroll.scrollTop
+      const live = new Map(state.tabs.map(tab => [tab.id, tab]))
+      const folders = new Set(state.folders.map(folder => folder.id))
+      const panel = list.parentElement!
+      const bounds = panel.getBoundingClientRect()
+      joining = undefined
+      removing = false
+      positions = new Map()
+      const ghosts: { ghost: HTMLElement; regroup: boolean }[] = []
+      for (const row of list.querySelectorAll<HTMLElement>(rowSelector)) {
+        const id = key(row)
+        const rect = row.getBoundingClientRect()
+        positions.set(id, rect)
+        if (!row.matches('.row:not(.new)') || folders.has(id)) {
+          continue
         }
+        const tab = live.get(id)
+        const regroup = tab?.split && row.dataset.current === 'true' && !row.closest('.group')
+        if (tab && !regroup) {
+          continue
+        }
+        removing ||= !tab
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
+          continue
+        }
+        // Keep the departing highlight through the first frames of selection.
+        const ghost = row.cloneNode(true) as HTMLElement
+        ghost.inert = true
+        ghost.ariaHidden = 'true'
+        ghost.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'))
+        delete ghost.dataset.drop
+        // Keep the highlight without exposing a second current tab.
+        delete ghost.dataset.current
+        ghost.style.cssText = `position:absolute;pointer-events:none;left:${rect.left - bounds.left}px;top:${rect.top - bounds.top}px;width:${rect.width}px;`
+        if (regroup) {
+          joining = key(row)
+          ghost.style.margin = '0'
+          ghost.style.backgroundColor = 'var(--selected)'
+          ghost.style.color = getComputedStyle(row).color
+        }
+        ghosts.push({ ghost, regroup: Boolean(regroup) })
+      }
+      if (ghosts.length > 0) {
         panel.append(...ghosts.map(item => item.ghost))
-        for (const { ghost, regroup } of ghosts) {
-          const fade = regroup
-            ? ghost.animate([{ opacity: 1 }, { opacity: 1 }], splitDelay)
-            : ghost.animate([{ opacity: 1 }, { opacity: 0, scale: '0.97' }], 78)
-          const remove = () => ghost.remove()
-          fade.addEventListener('finish', remove)
-          fade.addEventListener('cancel', remove)
-        }
+      }
+      for (const { ghost, regroup } of ghosts) {
+        const fade = regroup
+          ? ghost.animate([{ opacity: 1 }, { opacity: 1 }], splitDelay)
+          : ghost.animate([{ opacity: 1 }, { opacity: 0, scale: '0.97' }], 78)
+        const remove = () => ghost.remove()
+        fade.addEventListener('finish', remove)
+        fade.addEventListener('cancel', remove)
       }
       return
     }
@@ -256,19 +293,21 @@ export function sidebarMotion() {
     // Copy is visual only and never owns focus, drag targets or accessible IDs.
     const panel = list.parentElement!
     const [old, beyond] = panel.querySelectorAll<HTMLElement>('.outgoing')
+    const width = panel.clientWidth
+    const scrollTop = scroll.scrollTop
     const left = panel.getBoundingClientRect().left
     const x = list.getBoundingClientRect().left - left
     start =
       old?.dataset.space === state.current
         ? old.getBoundingClientRect().left - left
-        : direction * panel.clientWidth
+        : direction * width
     old?.remove()
     entering?.cancel()
     list.style.transform = ''
     if (start * direction <= 0) {
       // Only the far preview is still visible past the destination.
       if (beyond) {
-        depart(beyond, start + direction * panel.clientWidth, direction, spaceMotion)
+        depart(beyond, start + direction * width, direction, spaceMotion)
       }
       return
     }
@@ -284,15 +323,17 @@ export function sidebarMotion() {
       delete node.dataset.secondaryId
     }
     list.after(copy)
-    copy.querySelector('.rows')!.scrollTop = scroll.scrollTop
+    copy.querySelector('.rows')!.scrollTop = scrollTop
     depart(copy, x, -direction, spaceMotion)
   }
 
   function sync(list: HTMLElement) {
     if (start !== undefined) {
-      entering = list.animate(
-        [{ transform: `translateX(${start}px)` }, { transform: 'translateX(0)' }],
-        spaceMotion
+      enter(
+        list.animate(
+          [{ transform: `translateX(${start}px)` }, { transform: 'translateX(0)' }],
+          spaceMotion
+        )
       )
       start = undefined
     }

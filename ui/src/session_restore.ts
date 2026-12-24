@@ -68,14 +68,20 @@ export function switcherTabs(tabs: Entry[], recent: Entry[]) {
       ordered.set(key, tab)
     }
   }
-  recent.filter(tab => available.has(tab)).forEach(add)
-  if (ordered.size < 6) {
-    const older = tabs.filter(
-      t => !t.unread && !t.closedId && (t.section === 'today' || t.sessionId)
-    )
-    for (const tab of older.toSorted((a, b) => b.visited - a.visited)) {
+  for (const tab of recent) {
+    if (available.has(tab)) {
       add(tab)
+      if (ordered.size === 6) {
+        return [...ordered.values()]
+      }
     }
   }
-  return [...ordered.values()].slice(0, 6)
+  const older = tabs.filter(t => !t.unread && !t.closedId && (t.section === 'today' || t.sessionId))
+  for (const tab of older.toSorted((a, b) => b.visited - a.visited)) {
+    add(tab)
+    if (ordered.size === 6) {
+      break
+    }
+  }
+  return [...ordered.values()]
 }

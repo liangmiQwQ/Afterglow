@@ -363,12 +363,14 @@ export function trackPointer(
     finish?.(false)
   }
   const mouse = start.pointerType === 'mouse' && start.button === 0
+  let captureTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+  let releaseTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   const stop = (event: PointerEvent) => {
     if (event.pointerId === start.pointerId) {
       // On macOS, crossing a window can lose capture before the matching
       // AppKit mouse-up reaches the shell. Give that release time to arrive.
       if (mouse && event.type === 'lostpointercapture') {
-        globalThis.setTimeout(() => end(), 160)
+        captureTimer ??= globalThis.setTimeout(() => end(), 160)
         return
       }
       end(event.type === 'pointerup' ? event : undefined)
@@ -395,10 +397,12 @@ export function trackPointer(
       // AppKit rounds to window points. Ignore releases for other gestures.
       if (Math.abs(start.clientX - x) <= 1 && Math.abs(start.clientY - y) <= 1) {
         // Give normal pointerup or cancellation priority over the native fallback.
-        globalThis.setTimeout(() => end({ clientX, clientY }), 64)
+        releaseTimer ??= globalThis.setTimeout(() => end({ clientX, clientY }), 64)
       }
     })
     signal.addEventListener('abort', () => {
+      globalThis.clearTimeout(captureTimer)
+      globalThis.clearTimeout(releaseTimer)
       callbackRouter.removeListener(listener)
       if (element.hasPointerCapture(start.pointerId)) {
         element.releasePointerCapture(start.pointerId)

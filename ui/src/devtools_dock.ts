@@ -18,5 +18,5 @@ export function dockTools(page: LivePage, token: string, activate: () => void) {
   frame.append(tools)
   page.view.before(frame)
   const focus = () => tools.shadowRoot.querySelector<HTMLElement>('.content')?.focus()
-  return { token, frame, focus, bounds: '' }
+  return { token, frame, focus, bounds: '', layout: '' }
 }

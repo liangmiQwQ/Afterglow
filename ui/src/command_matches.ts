@@ -4,7 +4,7 @@
 
 import { completion, locationLabel, matchesDisplayedPath, pageMatcher } from './command_history.js'
 import type { Entry, Workspace } from './workspace.js'
-import { address, label, matchesDeviceHome, members, pageLabel } from './workspace.js'
+import { address, label, matchesDeviceHome, pageLabel } from './workspace.js'
 
 export interface Website {
   url: string
@@ -37,14 +37,13 @@ export function knownWebsite(
     return undefined
   }
   const direct = address(input)
+  const enteredHost =
+    direct && !key.replace(/^https?:\/\//, '').includes('/') ? pageLabel(direct) : ''
   let best: Website | undefined
   let displayed: Website | undefined
   for (const tab of pages) {
-    if (!/^https?:\/\//.test(tab.url) || !URL.canParse(tab.url)) {
-      continue
-    }
-    const url = new URL(tab.url)
-    if (url.username || url.password) {
+    const url = /^https?:\/\//.test(tab.url) ? URL.parse(tab.url) : null
+    if (!url || url.username || url.password) {
       continue
     }
     const domain = url.host.replace(/^www\./, '')
@@ -65,9 +64,7 @@ export function knownWebsite(
     }
     if (inline && !url.search && !url.hash && url.pathname !== '/') {
       const suffix = completion(input, url)
-      const typedHost =
-        direct && !key.replace(/^https?:\/\//, '').includes('/') && pageLabel(direct) === domain
-      if (suffix && !typedHost) {
+      if (suffix && enteredHost !== domain) {
         best ??= {
           url: tab.url,
           title: label(tab),
@@ -133,12 +130,16 @@ export function tabMatches(
   const seen = new Set<string>()
   const urls = new Set<string>()
   const results = []
+  let groups: Map<string, Entry[]> | undefined
   for (const { tab, local } of rankedTabs(state, tabs, query)) {
     const id = tab.split || tab.id
     if (panes.includes(tab) || seen.has(id) || urls.has(tab.url)) {
       continue
     }
-    const group = members(state, tab)
+    if (tab.split && !groups) {
+      groups = Map.groupBy(state.tabs, item => item.split)
+    }
+    const group = tab.split ? (groups!.get(tab.split) ?? []) : [tab]
     if (adding && panes.length + group.length > 4) {
       continue
     }

@@ -28,6 +28,7 @@ import {
   shareAction,
   symbolIcon
 } from './controls.js'
+import { frameTask } from './frame_task.js'
 import type { Panels } from './panels.js'
 import type { Session } from './session.js'
 import { droppedSearch, splitEdge, webDrop, webUrls } from './sidebar_drop.js'
@@ -342,13 +343,15 @@ export class Sidebar {
         state.sidebar = position.width
         state.docked = position.docked
         this.temporaryOverlay = !state.docked
-        this.session.changed()
+        this.refresh()
       },
       cancelled => {
         if (cancelled) {
           state.sidebar = initial
           state.docked = docked
           this.temporaryOverlay = overlay
+          this.refresh()
+        } else if (state.sidebar !== initial || state.docked !== docked) {
           this.session.changed()
         }
         this.dragging = false
@@ -616,8 +619,8 @@ export class Sidebar {
     const panel = rows.parentElement!
     const { scrollHeight, clientHeight, scrollTop } = rows
     const limit = scrollHeight - clientHeight
-    const row = this.selectedRow()?.getBoundingClientRect()
-    const list = rows.getBoundingClientRect()
+    const row = limit > 0 ? this.selectedRow()?.getBoundingClientRect() : undefined
+    const list = row ? rows.getBoundingClientRect() : undefined
     panel.classList.toggle('above', scrollTop > 0)
     panel.classList.toggle('below', scrollTop < limit)
     // Keep per-pixel updates on the thumb. Variables on the parent reach every tab.
@@ -631,13 +634,19 @@ export class Sidebar {
       thumb.style.removeProperty('height')
       thumb.style.removeProperty('transform')
     }
-    if (scrolling) {
+    if (scrolling || (limit <= 0 && this.scrollTimer !== undefined)) {
       globalThis.clearTimeout(this.scrollTimer)
       panel.classList.toggle('scrolling', limit > 0)
-      this.scrollTimer = globalThis.setTimeout(() => panel.classList.remove('scrolling'), 850)
+      this.scrollTimer =
+        limit > 0
+          ? globalThis.setTimeout(() => {
+              panel.classList.remove('scrolling')
+              this.scrollTimer = undefined
+            }, 850)
+          : undefined
     }
     let direction = 0
-    if (row) {
+    if (row && list) {
       if (row.bottom < list.top + 3) {
         direction = -1
       } else if (row.top > list.bottom - 3) {
@@ -661,15 +670,25 @@ export class Sidebar {
     if (travel <= 0) {
       return
     }
+    const scale = (rows.scrollHeight - rows.clientHeight) / travel
+    let target = start
+    const scroll = frameTask(() => {
+      rows.scrollTop = target
+    })
     this.dragging = true
     thumb.classList.add('scrubbing')
     trackPointer(
       e,
       event => {
-        rows.scrollTop =
-          start + ((event.clientY - e.clientY) * (rows.scrollHeight - rows.clientHeight)) / travel
+        target = start + (event.clientY - e.clientY) * scale
+        scroll.request()
       },
-      () => {
+      cancelled => {
+        if (cancelled) {
+          scroll.cancel()
+        } else {
+          scroll.flush()
+        }
         this.dragging = false
         thumb.classList.remove('scrubbing')
       }

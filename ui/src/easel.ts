@@ -7,7 +7,7 @@ import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import { trackPointer } from './controls.js'
 import type { Drawing, Easel, Note } from './library_items.js'
-import { webOrigin } from './library_items.js'
+import { copyDrawing, webOrigin } from './library_items.js'
 
 const colors = ['#ffe79f', '#b9ecd7', '#b9d6ff', '#f6bad0', '#d9c7ff']
 const width = 1800
@@ -25,11 +25,8 @@ export class EaselEditor {
     private readonly open: (link: string) => void
   ) {}
 
-  private snapshot(): Drawing {
-    return structuredClone({ notes: this.item.notes, strokes: this.item.strokes })
-  }
   private checkpoint() {
-    this.undo.push(this.snapshot())
+    this.undo.push(copyDrawing(this.item))
     if (this.undo.length > 60) {
       this.undo.shift()
     }
@@ -40,7 +37,7 @@ export class EaselEditor {
     if (!next) {
       return
     }
-    ;(back ? this.redo : this.undo).push(this.snapshot())
+    ;(back ? this.redo : this.undo).push(copyDrawing(this.item))
     Object.assign(this.item, next)
     this.refresh()
   }
@@ -73,9 +70,13 @@ export class EaselEditor {
     trackPointer(
       event,
       point => {
-        note.x = bound(x + point.clientX - event.clientX, width - 212)
-        note.y = bound(y + point.clientY - event.clientY, height - 176)
-        this.refresh()
+        const nextX = bound(x + point.clientX - event.clientX, width - 212)
+        const nextY = bound(y + point.clientY - event.clientY, height - 176)
+        if (note.x !== nextX || note.y !== nextY) {
+          note.x = nextX
+          note.y = nextY
+          this.refresh()
+        }
       },
       cancelled => {
         if (cancelled) {
@@ -97,12 +98,21 @@ export class EaselEditor {
       color: this.color,
       points: `M${Math.round(event.clientX - bounds.left)} ${Math.round(event.clientY - bounds.top)}l.1 .1`
     }
+    let lastX: number | undefined
+    let lastY: number | undefined
     this.item.strokes.push(stroke)
     this.refresh()
     trackPointer(
       event,
       point => {
-        stroke.points += `L${bound(point.clientX - bounds.left, width)} ${bound(point.clientY - bounds.top, height)}`
+        const x = bound(point.clientX - bounds.left, width)
+        const y = bound(point.clientY - bounds.top, height)
+        if (x === lastX && y === lastY) {
+          return
+        }
+        lastX = x
+        lastY = y
+        stroke.points += `L${x} ${y}`
         this.refresh()
       },
       cancelled => {

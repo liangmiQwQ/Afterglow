@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301916f99c3 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..03fae0d1ed70f95b3b6c17e636c13d85865782ed 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,68 +2,149 @@
+@@ -2,68 +2,161 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -114,6 +114,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
 +#include <atomic>
  #include <vector>
  
++#include "base/command_line.h"
 +#include "base/files/file_util.h"
 +#include "base/files/scoped_temp_dir.h"
  #include "base/functional/bind.h"
@@ -169,20 +170,29 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
 +#include "chrome/browser/ui/webui_browser/workspace_service.h"
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/image_editor/screenshot_flow.h"
++#include "chrome/browser/ui/actions/chrome_action_id.h"
++#include "chrome/browser/ui/browser_actions.h"
++#include "chrome/browser/ui/extensions/extension_dialog_utils.h"
++#include "chrome/browser/ui/idle_bubble.h"
 +#include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
++#include "chrome/browser/ui/sad_tab.h"
 +#include "chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.h"
 +#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
 +#include "chrome/browser/ui/sharing_hub/sharing_hub_window_controller.h"
++#include "chrome/browser/ui/storage_pressure_bubble.h"
 +#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#include "chrome/browser/ui/views/file_system_access/file_system_access_usage_bubble_view.h"
 +#include "chrome/browser/ui/views/passwords/biometric_authentication_for_filling_bubble_view.h"
 +#include "chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h"
++#include "chrome/browser/ui/views/relaunch_notification/relaunch_recommended_bubble_view.h"
 +#include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_promo_bubble_view.h"
 +#include "chrome/browser/ui/views/sharing/sharing_dialog_view.h"
 +#include "chrome/browser/ui/views/sharing/sharing_window_controller.h"
 +#include "chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h"
 +#include "chrome/browser/ui/views/sharing_hub/sharing_hub_bubble_view_impl.h"
++#include "chrome/browser/ui/views/storage/storage_pressure_bubble_view.h"
++#include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 +#include "chrome/browser/ui/webid/identity_dialog_controller.h"
 +#include "chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h"
 +#include "components/autofill/content/browser/content_autofill_client.h"
@@ -243,9 +253,11 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
 +#include "device/fido/mac/fake_icloud_keychain.h"
 +#include "device/fido/mac/icloud_keychain.h"
 +#include "device/fido/mac/scoped_icloud_keychain_test_environment.h"
++#include "ui/actions/actions.h"
 +#include "ui/base/clipboard/test/clipboard_test_util.h"
 +#include "ui/base/clipboard/test/test_clipboard.h"
 +#include "ui/base/interaction/element_test_util.h"
++#include "ui/base/models/dialog_model.h"
 +#include "ui/compositor/compositor.h"
 +#include "ui/gfx/codec/png_codec.h"
 +#include "ui/views/widget/widget_delegate.h"
@@ -255,7 +267,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/test/base/scoped_channel_override.h"
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
-@@ -85,10 +166,37 @@ class WebUIBrowserTest : public InProcessBrowserTest {
+@@ -85,10 +178,37 @@ class WebUIBrowserTest : public InProcessBrowserTest {
      InProcessBrowserTest::SetUpOnMainThread();
    }
  
@@ -293,7 +305,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  class FakeBookmarkBarPage : public bookmark_bar::mojom::Page {
   public:
    mojo::PendingRemote<bookmark_bar::mojom::Page> BindAndGetRemote() {
-@@ -185,6 +293,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -185,6 +305,12 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
    ASSERT_TRUE(web_contents);
    EXPECT_TRUE(content::WaitForLoadStop(web_contents));
  
@@ -306,7 +318,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +313,3383 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +325,3650 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -741,6 +753,82 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
 +      return 'ok';
 +    })()
 +  )JS"));
++}
++
++// Run explicitly with --run-manual --enable-precise-memory-info
++// --js-flags=--expose-gc. Timings are diagnostic, never pass/fail thresholds.
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, MANUAL_CommandFrameCost) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".dev.selected"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    window.sample = {frames: [], work: [], mutations: 0, nodes: [], heap: []};
++    window.measure = async () => {
++      for (let i = 0; i < 8; ++i) await new Promise(requestAnimationFrame);
++      if (window.gc) {
++        gc();
++        sample.heap.push(performance.memory.usedJSHeapSize);
++      }
++      sample.nodes.push(document.getElementsByTagName('*').length);
++    };
++    window.observer = new MutationObserver(batch => sample.mutations += batch.length);
++    observer.observe(document.body, {subtree:true, childList:true, attributes:true});
++  )JS"));
++  const int samples =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("afterglow-long-sample")
++          ? 64
++          : 8;
++  for (int cycle = 0; cycle <= samples; ++cycle) {
++    shell->page()->Shortcut("cmd+t");
++    ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++    ASSERT_EQ("ok", content::EvalJs(workspace, R"JS(
++      (async () => {
++        const field = document.querySelector('#query');
++        field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab'}));
++        await new Promise(requestAnimationFrame);
++        if (!document.querySelector('.actions-chip')) return 'missing actions';
++        let last = await new Promise(requestAnimationFrame);
++        for (let i = 0; i < 24; ++i) {
++          const row = document.querySelector('#result-' + (i % 3));
++          if (!row || row.disabled) return 'missing row';
++          row.dispatchEvent(new PointerEvent('pointermove', {movementY: 1}));
++          const current = await new Promise(requestAnimationFrame);
++          if (row.getAttribute('aria-selected') !== 'true') return 'missed highlight';
++          // The reader observes the final layout after the application frame.
++          row.getBoundingClientRect();
++          sample.work.push(performance.now() - current);
++          sample.frames.push(current - last);
++          last = current;
++        }
++        return 'ok';
++      })()
++    )JS"));
++    shell->page()->Shortcut("cmd+t");
++    ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body:not(:has(#query))"));
++    ASSERT_TRUE(content::ExecJs(workspace, "measure()"));
++    if (cycle == 0) {
++      ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++        sample.frames.length = sample.work.length = sample.mutations = 0;
++      )JS"));
++    }
++  }
++  const auto report = content::EvalJs(workspace, R"JS(
++    (() => {
++      observer.disconnect();
++      const stats = values => {
++        values.sort((a,b) => a-b);
++        return [0.5, 0.95, 0.99].map(p => +values[Math.floor(p * values.length)].toFixed(2));
++      };
++      return JSON.stringify({
++        frames: stats(sample.frames), finish: stats(sample.work),
++        over25: sample.frames.filter(v => v > 25).length,
++        mutations: sample.mutations, nodes: sample.nodes, heap: sample.heap
++      });
++    })()
++  )JS");
++  LOG(INFO) << "Command frame sample " << report.ExtractString();
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarModes) {
@@ -3077,6 +3165,197 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
 +  FAIL() << "No owned " << T::MetaData()->type_name();
 +}
 +
++// The native command dispatcher checks the selected index. Direct invocation
++// (menus, command search and page actions) goes through ActionItem instead.
++void InvokeShellAction(BrowserWindowInterface* window, actions::ActionId id) {
++  SCOPED_TRACE(id);
++  auto* item = actions::ActionManager::Get().FindAction(
++      id, BrowserActions::From(window)->root_action_item());
++  ASSERT_TRUE(item);
++  ASSERT_TRUE(item->GetEnabled());
++  item->InvokeAction();
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ActionsBeforeFirstTab) {
++  auto* target = CreateBrowserWindow(BrowserWindowCreateParams(
++      BrowserWindowInterface::Type::TYPE_NORMAL, browser()->GetProfile(),
++      /*from_user_gesture=*/true));
++  ASSERT_FALSE(target->GetActiveTabInterface());
++  for (auto id : {kActionQrCodeGenerator, kActionSendTabToSelf}) {
++    auto* item = actions::ActionManager::Get().FindAction(
++        id, BrowserActions::From(target)->root_action_item());
++    ASSERT_TRUE(item);
++    EXPECT_FALSE(item->GetEnabled());
++  }
++  // No event loop turn between construction and the normal first insertion.
++  // Inject deliveries here instead of racing real menu events.
++  constexpr actions::ActionId actions[] = {kActionFederation,
++                                           kActionShowZoomBubble,
++                                           kActionVirtualCardEnroll,
++                                           kActionFilledCardInformation,
++                                           kActionCommercePriceInsights,
++                                           kActionCommerceDiscounts,
++                                           kActionShowIntentPicker,
++                                           kActionShowFileSystemAccess,
++                                           kActionSplitTab,
++                                           kActionShowPasswordsBubbleOrPage,
++                                           kActionCopyUrl,
++                                           kActionSharingHub,
++                                           kActionSharingHubScreenshot,
++                                           kActionStop,
++                                           kActionBack,
++                                           kActionForward,
++                                           kActionSavePage,
++                                           kActionFind,
++                                           kActionRouteMedia,
++                                           kActionReload,
++                                           kActionReloadBypassingCache,
++                                           kActionReloadClearingCache,
++                                           kActionOpenCurrentUrl};
++  for (auto id : actions) {
++    InvokeShellAction(target, id);
++    EXPECT_TRUE(target->GetTabStripModel()->empty());
++  }
++  chrome::AddTabAt(target, GURL(), -1, true);
++  ASSERT_TRUE(target->GetActiveTabInterface());
++  target->GetWindow()->Show();
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      target, embedded_https_test_server().GetURL("/title1.html")));
++  InvokeShellAction(target, kActionFind);
++  EXPECT_TRUE(chrome::CanCloseFind(target));
++  chrome::CloseFind(target);
++  target->GetWindow()->Close();
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, PageActionsAfterTabSwitch) {
++  OpenTransferTab();
++  // The new page owns no pending payment, sign-in, shopping or group prompt.
++  auto* model = browser()->tab_strip_model();
++  auto* page = model->GetActiveWebContents();
++  constexpr actions::ActionId stale[] = {
++      kActionShowCookieControls,      kActionPinActionToToolbar,
++      kActionUnpinActionFromToolbar,  kActionShowCollaborationRecentActivity,
++      kActionOffersAndRewardsForPage, kActionSaveCreditCardForPage,
++      kActionSaveIbanForPage,         kActionSaveAutofillAddress,
++      kActionAutofillMandatoryReauth, kActionCommerceDiscounts,
++      kActionCommercePriceInsights,   kActionManagePasswordsForPage,
++      kActionOpenCurrentUrl};
++  for (auto id : stale) {
++    InvokeShellAction(browser(), id);
++    EXPECT_EQ(page, model->GetActiveWebContents());
++  }
++  EXPECT_EQ(2, model->count());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, EditActionsWithoutToolbar) {
++  ui::TestClipboard::CreateForCurrentThread();
++  OpenTransferTab();
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  InvokeShellAction(browser(), actions::kActionCut);
++  InvokeShellAction(browser(), actions::kActionCopy);
++  InvokeShellAction(browser(), actions::kActionPaste);
++  EXPECT_EQ(page, browser()->tab_strip_model()->GetActiveWebContents());
++  EXPECT_TRUE(window->IsVisible());
++}
++
++void CheckOwnedDialog(BrowserWindowInterface* browser) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser);
++  for (views::Widget* child :
++       views::Widget::GetAllOwnedWidgets(window->widget()->GetNativeView())) {
++    if (!child->widget_delegate() ||
++        !child->widget_delegate()->AsBubbleDialogDelegate()) {
++      continue;
++    }
++    EXPECT_TRUE(child->IsVisible());
++    auto weak = child->GetWeakPtr();
++    child->Close();
++    EXPECT_TRUE(base::test::RunUntil([&] { return !weak; }));
++    return;
++  }
++  FAIL() << "No bubble attached to the WebUI window";
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarMemorySaver) {
++  OpenTransferTab();
++  InvokeShellAction(browser(), kActionShowMemorySaverChip);
++  CheckOwnedDialog(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarOptimizer) {
++  OpenTransferTab();
++  if (!actions::ActionManager::Get().FindAction(
++          kActionShowJsOptimizationsIcon,
++          BrowserActions::From(browser())->root_action_item())) {
++    GTEST_SKIP() << "Optimizer controls are disabled";
++  }
++  InvokeShellAction(browser(), kActionShowJsOptimizationsIcon);
++  CheckOwnedDialog(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarIdlePolicy) {
++  OpenTransferTab();
++  ShowIdleBubble(browser(), base::Minutes(5), {.close = true, .clear = false},
++                 base::DoNothing());
++  ASSERT_TRUE(GetIdleBubble(browser()));
++  GetIdleBubble(browser())->GetWidget()->Close();
++  EXPECT_TRUE(base::test::RunUntil([&] { return !GetIdleBubble(browser()); }));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarStoragePressure) {
++  OpenTransferTab();
++  ShowStoragePressureBubble(url::Origin::Create(GURL("https://example.test")));
++  CheckSidebarBubble<StoragePressureBubbleView>(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, EmbeddedSadTab) {
++  OpenTransferTab();
++  auto* model = browser()->tab_strip_model();
++  auto* contents = model->GetActiveWebContents();
++  auto sad = SadTab::Create(contents, SAD_TAB_KIND_CRASHED);
++  ASSERT_TRUE(sad);
++  sad->ReinstallInWebView();
++  auto tab = model->DetachTabAtForInsertion(model->active_index());
++  sad->ReinstallInWebView();
++  model->AppendTab(std::move(tab), true);
++  sad.reset();
++  EXPECT_EQ(contents, model->GetActiveWebContents());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarRelaunch) {
++  OpenTransferTab();
++  auto* widget = RelaunchRecommendedBubbleView::ShowBubble(
++      browser(), base::Time::Now(), base::DoNothing());
++  ASSERT_TRUE(widget);
++  EXPECT_TRUE(widget->IsVisible());
++  auto weak = widget->GetWeakPtr();
++  widget->Close();
++  EXPECT_TRUE(base::test::RunUntil([&] { return !weak; }));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarExtensionDialog) {
++  OpenTransferTab();
++  ShowDialog(browser(),
++             ui::DialogModel::Builder().SetTitle(u"Test extension").Build());
++  CheckOwnedDialog(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ActivateHostedAppTab) {
++  OpenTransferTab();
++  ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
++  web_app::FocusAppContainer(browser(), 0);
++  EXPECT_EQ(0, browser()->tab_strip_model()->active_index());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ReadClosedSidePanel) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* panel = window->GetWebUIBrowserSidePanelUI();
++  ASSERT_TRUE(panel);
++  EXPECT_FALSE(panel->GetWebContentsForId(SidePanelEntryId::kBookmarks));
++  panel->OnSidePanelClosed();
++  EXPECT_FALSE(panel->GetWebContentsForId(SidePanelEntryId::kReadingList));
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSharingHub) {
 +  ASSERT_TRUE(ui_test_utils::NavigateToURL(
 +      browser(), embedded_https_test_server().GetURL("/title1.html")));
@@ -3690,7 +3969,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +3876,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +4155,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -3721,7 +4000,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +3918,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +4197,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -3746,7 +4025,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +3942,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +4221,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -3755,7 +4034,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +3951,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +4230,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -3784,7 +4063,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +4104,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4383,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -3802,7 +4081,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b972d58a2eeb6f76a3cf8fafb88f6301
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +4143,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4422,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

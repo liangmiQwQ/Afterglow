@@ -21,7 +21,7 @@ type Transfer = Pick<Download, 'received' | 'total'>
 
 // Weight by bytes. Averaging per-file percentages overstates progress when
 // A small download completes alongside a much larger one.
-export function overallProgress(items: Transfer[]) {
+export function overallProgress(items: Iterable<Transfer>) {
   let total = 0n
   let received = 0n
   for (const item of items) {
