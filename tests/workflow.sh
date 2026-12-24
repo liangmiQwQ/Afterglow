@@ -16,6 +16,29 @@ git init -q "$tmp/upstream"
     echo original > file.cc
     echo unused > old.cc
     echo /out/ > .gitignore
+    mkdir -p tools v8/tools/builtins-pgo
+    cat > tools/update_pgo_profiles.py <<'PYTHON'
+import sys
+from pathlib import Path
+
+assert sys.argv[1:] == [
+    "--target=mac-arm", "update",
+    "--gs-url-base=chromium-optimization-profiles/pgo_profiles",
+]
+Path("out/mac-arm.profdata").touch()
+PYTHON
+    cat > v8/tools/builtins-pgo/download_profiles.py <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+
+assert sys.argv[1:] == [
+    "download", "--depot-tools", "third_party/depot_tools", "--check-v8-revision", "--quiet",
+]
+if os.getenv("FAIL_V8_PROFILE"):
+    sys.exit("V8 profile unavailable")
+Path("out/v8.profile").touch()
+PYTHON
     assets=chrome/app/theme/chromium/mac/Assets.xcassets
     mkdir -p "$assets/AppIcon.appiconset" "$assets/Icon.iconset" tools/mac/icons
     echo chromium > "$assets/AppIcon.appiconset/icon.png"
@@ -44,7 +67,7 @@ PYTHON
 )
 
 mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
-cp -R justfile scripts args.gn "$tmp/app/"
+cp -R justfile scripts build "$tmp/app/"
 cp -R ui/AppIcon.icon "$tmp/app/ui/"
 cd "$tmp/app"
 mkdir tests
@@ -72,15 +95,15 @@ cat > depot_tools/vp <<'SH'
 set -eu
 case "$*" in
     "install --frozen-lockfile") touch installed ;;
-    "run build")
+    "run build --outDir dist/"*)
         test -f installed
-        mkdir -p dist
-        echo interface > dist/afterglow.js
-        echo navigation > dist/sidebar.js
-        echo styles > dist/afterglow.css
-        echo icon > dist/app.icns
+        mkdir -p "$4"
+        echo "$4" > "$4/afterglow.js"
+        echo navigation > "$4/sidebar.js"
+        echo styles > "$4/afterglow.css"
+        echo icon > "$4/app.icns"
         ;;
-    "run test"|"check") test -f dist/afterglow.js ;;
+    "run test"|"check") test -f dist/InterfaceUI/afterglow.js ;;
     *) exit 1 ;;
 esac
 SH
@@ -88,15 +111,36 @@ cat > depot_tools/gn <<'SH'
 #!/bin/sh
 set -eu
 test "$1" = gen
-cmp "$2/args.gn" ../../args.gn
-test -f out/AfterglowUI/app.icns
-grep -q sidebar.js out/AfterglowUI/resources.json
+test "$3" = --fail-on-unused-args
+grep -qx 'target_cpu = "arm64"' "$2/args.gn"
+grep -qx 'disable_fieldtrial_testing_config = true' "$2/args.gn"
+case "$2" in
+    out/Release)
+        test -f out/mac-arm.profdata
+        test -f out/v8.profile
+        grep -qx 'is_component_build = false' "$2/args.gn"
+        grep -qx 'is_official_build = true' "$2/args.gn"
+        grep -qx 'chrome_pgo_phase = 2' "$2/args.gn"
+        grep -qx 'angle_enable_wgpu = true' "$2/args.gn"
+        grep -qx 'use_thin_lto = true' "$2/args.gn" ;;
+    out/Local|out/Interface)
+        grep -qx 'is_component_build = true' "$2/args.gn"
+        grep -qx 'is_official_build = false' "$2/args.gn"
+        if grep -q 'chrome_pgo_phase = 2' "$2/args.gn"; then exit 1; fi ;;
+    *) exit 1 ;;
+esac
+test -f "${2}UI/app.icns"
+grep -q sidebar.js "${2}UI/resources.json"
+grep -qx "dist/${2##*/}UI" "${2}UI/afterglow.js"
 touch "$2/build.ninja"
 SH
 cat > depot_tools/autoninja <<'SH'
 #!/bin/sh
 case "$*" in
     "-C out/Local chrome"|"-C out/Local -j 10 chrome") ;;
+    "-C out/Release -j 10 chrome")
+        test -f out/Release/build.ninja && touch out/Release/Afterglow.app
+        exit "$?" ;;
     "-C out/Local chrome/browser/ui/webui_browser:afterglow_unit_tests chrome/browser/ui/webui_browser:afterglow_worker_tests chrome/browser/ui/webui_browser:afterglow_browser_tests")
         for name in afterglow_unit_tests afterglow_worker_tests afterglow_browser_tests; do
             cat > "out/Local/$name" <<'TEST'
@@ -134,14 +178,31 @@ just ui
 just build | grep -q '/Afterglow.app$'
 src=chromium/src
 test -f "$src/out/Local/Afterglow.app"
-cmp ui/AppIcon.icon/icon.json "$src/out/AfterglowUI/Assets.car"
-cmp ui/dist/app.icns "$src/out/AfterglowUI/app.icns"
+cmp ui/AppIcon.icon/icon.json "$src/out/LocalUI/Assets.car"
+cmp ui/dist/LocalUI/app.icns "$src/out/LocalUI/app.icns"
 AFTERGLOW_JOBS=10 just build
 just native
 test -f "$src/out/Local/Afterglow.shutdown-tested"
 test -f "$src/out/Local/afterglow_unit_tests.ran"
 test -f "$src/out/Local/afterglow_worker_tests.ran"
 test -f "$src/out/Local/afterglow_browser_tests.ran"
+test ! -e "$src/out/mac-arm.profdata"
+test ! -e "$src/out/v8.profile"
+cmp "$src/out/Local/args.gn" "$src/out/Interface/args.gn"
+cp "$src/out/Local/args.gn" "$tmp/dev.gn"
+if FAIL_V8_PROFILE=1 just release > "$tmp/pgo.log" 2>&1; then exit 1; fi
+grep -q 'V8 profile unavailable' "$tmp/pgo.log"
+test ! -e "$src/out/Release/build.ninja"
+AFTERGLOW_JOBS=10 just release > "$tmp/release.log"
+grep -q '/out/Release/Afterglow.app$' "$tmp/release.log"
+test -f "$src/out/Release/Afterglow.app"
+cmp ui/AppIcon.icon/icon.json "$src/out/ReleaseUI/Assets.car"
+cmp "$tmp/dev.gn" "$src/out/Local/args.gn"
+cp "$src/out/Release/args.gn" "$tmp/release.gn"
+just build
+cmp "$tmp/release.gn" "$src/out/Release/args.gn"
+grep -qx 'dist/ReleaseUI' "$src/out/ReleaseUI/afterglow.js"
+grep -qx 'dist/LocalUI' "$src/out/LocalUI/afterglow.js"
 mkdir -p "$src/chrome/app" "$src/chrome/browser/ui/webui_browser"
 echo branded > "$src/chrome/app/brand.cc"
 echo extra > "$src/chrome/BUILD.gn.extra"

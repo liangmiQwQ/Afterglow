@@ -1,5 +1,5 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index f36d478df172b25d39da15cfb788177b6da317d9..f5ec0e63c2a03eddf4f8986b8061192954c381b8 100644
+index f36d478df172b25d39da15cfb788177b6da317d9..0deb2ce26d1ea8395de2697b9322aecb2a72b150 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
 @@ -703,12 +703,12 @@ if (is_win) {
@@ -7,13 +7,13 @@ index f36d478df172b25d39da15cfb788177b6da317d9..f5ec0e63c2a03eddf4f8986b80611929
  
    bundle_data("chrome_app_icon") {
 -    sources = [ "app/theme/$branding_path_component/mac/app.icns" ]
-+    sources = [ "//out/AfterglowUI/app.icns" ]
++    sources = [ "${root_build_dir}UI/app.icns" ]
      outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
    }
  
    bundle_data("chrome_asset_catalog") {
 -    sources = [ "app/theme/$branding_path_component/mac/Assets.car" ]
-+    sources = [ "//out/AfterglowUI/Assets.car" ]
++    sources = [ "${root_build_dir}UI/Assets.car" ]
      outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
    }
  

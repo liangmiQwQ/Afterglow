@@ -1,0 +1,15 @@
+# Ship a standalone browser with the pinned Mac ARM64 profile.
+is_debug = false
+is_official_build = true
+is_component_build = false
+use_thin_lto = true
+chrome_pgo_phase = 2
+
+# Official builds omit the ANGLE backend required by WebGLOnWebGPU.
+# Compile it for parity with development, leaving the runtime flag off.
+angle_enable_wgpu = true
+
+# Keep line tables in separate dSYMs for crash reports.
+symbol_level = 1
+enable_dsyms = true
+enable_stripping = true

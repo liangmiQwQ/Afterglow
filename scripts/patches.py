@@ -30,7 +30,6 @@ SERIES = {
     ),
     "020-features": (
         b"chrome/common/chrome_features.cc",
-        b"testing/variations/fieldtrial_testing_config.json",
         b"chrome/browser/chrome_browser_field_trials.cc",
         b"chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc",
         b"chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h",

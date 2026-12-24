@@ -16,10 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "depot_tools"
 CLIENT = ROOT / "chromium"
 SRC = CLIENT / "src"
-OUT = SRC / "out/Local"
+BUILD = ROOT / "build"
 VERSION = ROOT / "chromium_version.txt"
 UI = ROOT / "ui"
-UI_OUT = SRC / "out/AfterglowUI"
 SYNCED = CLIENT / ".afterglow-synced"
 
 UPSTREAM = "https://chromium.googlesource.com/chromium/src.git"
@@ -159,24 +158,25 @@ def setup(version):
     sync(version)
 
 
-def stage_ui():
-    run("vp", "run", "build", cwd=UI)
-    dist = UI / "dist"
+def stage_ui(ui_out):
+    dist = UI / "dist" / ui_out.name
+    run("vp", "run", "build", "--outDir", dist.relative_to(UI), cwd=UI)
     resources = sorted(p.name for p in dist.iterdir() if p.suffix in (".js", ".css"))
     if not {"afterglow.js", "afterglow.css"}.issubset(resources):
         sys.exit("Vite+ did not produce the browser entry point and stylesheet.")
-    UI_OUT.mkdir(parents=True, exist_ok=True)
+    ui_out.mkdir(parents=True, exist_ok=True)
     # Preserve timestamps for unchanged inputs to avoid relinking Chromium.
     for name in [*resources, "app.icns"]:
-        install_input(name, (dist / name).read_bytes())
-    install_input("resources.json", json.dumps(resources, indent=2).encode() + b"\n")
+        install_input(ui_out / name, (dist / name).read_bytes())
+    manifest = json.dumps(resources, indent=2).encode() + b"\n"
+    install_input(ui_out / "resources.json", manifest)
 
 
-def stage_icon():
+def stage_icon(ui_out):
     icon = UI / "AppIcon.icon"
     assets = SRC / "chrome/app/theme/chromium/mac/Assets.xcassets"
     compiler = SRC / "tools/mac/icons/compile_car.py"
-    output = UI_OUT / "Assets.car"
+    output = ui_out / "Assets.car"
     # actool generates new rendition IDs even for identical inputs.
     if output.exists():
         built = output.stat().st_mtime_ns
@@ -193,11 +193,10 @@ def stage_icon():
         shutil.copytree(icon, work / icon.name)
         run(sys.executable, compiler, catalog)
         # Keep the original app.icns instead of actool's reduced-size export.
-        install_input("Assets.car", (work / "Assets.car").read_bytes())
+        install_input(output, (work / "Assets.car").read_bytes())
 
 
-def install_input(name, data):
-    output = UI_OUT / name
+def install_input(output, data):
     if not output.exists() or output.read_bytes() != data:
         temp = output.with_suffix(".tmp")
         temp.write_bytes(data)
@@ -224,8 +223,33 @@ NATIVE_TESTS = {
 }
 
 
-def build(version, mode="build"):
+def update_pgo_profiles():
+    # Run the two PGO hooks from Chromium's DEPS that apply to Apple Silicon.
+    # Both reuse local profiles when they match the checked-out revisions.
+    run(
+        sys.executable,
+        "tools/update_pgo_profiles.py",
+        "--target=mac-arm",
+        "update",
+        "--gs-url-base=chromium-optimization-profiles/pgo_profiles",
+    )
+    run(
+        sys.executable,
+        "v8/tools/builtins-pgo/download_profiles.py",
+        "download",
+        "--depot-tools",
+        "third_party/depot_tools",
+        "--check-v8-revision",
+        "--quiet",
+    )
+
+
+def build(version, mode):
     interface = mode == "ui"
+    release = mode == "release"
+    jobs = os.environ.get("AFTERGLOW_JOBS")
+    if jobs and not re.fullmatch(r"[1-9][0-9]*", jobs):
+        sys.exit("AFTERGLOW_JOBS must be a positive integer.")
     check_base(version)
     if not SYNCED.exists() or SYNCED.read_text().strip() != version:
         sys.exit("Dependencies need syncing. Run 'just setup'.")
@@ -236,21 +260,25 @@ def build(version, mode="build"):
         sys.exit(
             "Install and open Xcode, then point DEVELOPER_DIR to Xcode.app/Contents/Developer."
         )
-    stage_ui()
+    if release:
+        update_pgo_profiles()
+    out = SRC / "out" / {"ui": "Interface", "release": "Release"}.get(mode, "Local")
+    # Keep staged inputs outside GN's output tree and private to each build.
+    ui_out = out.with_name(out.name + "UI")
+    stage_ui(ui_out)
     if not interface:
-        stage_icon()
-    out = SRC / "out/Interface" if interface else OUT
+        stage_icon(ui_out)
     out.mkdir(parents=True, exist_ok=True)
     local_args = out / "args.gn"
-    args = (ROOT / "args.gn").read_bytes()
+    profile = "release.gn" if release else "dev.gn"
+    args = (BUILD / "common.gn").read_bytes() + b"\n" + (BUILD / profile).read_bytes()
     changed = not local_args.exists() or local_args.read_bytes() != args
     if changed:
         local_args.write_bytes(args)
-    if changed or not (out / "build.ninja").is_file():
-        run(TOOLS / "gn", "gen", out.relative_to(SRC))
-    jobs = os.environ.get("AFTERGLOW_JOBS")
-    if jobs and not re.fullmatch(r"[1-9][0-9]*", jobs):
-        sys.exit("AFTERGLOW_JOBS must be a positive integer.")
+    # The PGO filename comes from a script at GN generation time. Refresh
+    # it after a Chromium upgrade even when the release flags are unchanged.
+    if release or changed or not (out / "build.ninja").is_file():
+        run(TOOLS / "gn", "gen", out.relative_to(SRC), "--fail-on-unused-args")
     limit = ["-j", jobs] if jobs else []
     ninja = [TOOLS / "autoninja", "-C", out.relative_to(SRC), *limit]
     if interface:
@@ -284,7 +312,7 @@ def build(version, mode="build"):
         run(*ninja, "chrome")
         app = out / "Afterglow.app"
         # macOS caches icons by the bundle's modification date.
-        if (UI_OUT / "Assets.car").stat().st_mtime_ns > app.stat().st_mtime_ns:
+        if (ui_out / "Assets.car").stat().st_mtime_ns > app.stat().st_mtime_ns:
             app.touch()
         print(app)
 
@@ -400,10 +428,10 @@ def main():
     command = sys.argv[1]
     if command == "upgrade":
         upgrade(version, sys.argv[2])
-    elif command in ("ui", "native"):
+    elif command in ("build", "release", "ui", "native"):
         build(version, command)
     else:
-        {"setup": setup, "build": build, "save": save}[command](version)
+        {"setup": setup, "save": save}[command](version)
 
 
 if __name__ == "__main__":

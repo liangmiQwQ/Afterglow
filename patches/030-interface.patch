@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/resources/webui_browser/BUILD.gn b/chrome/browser/resources/webui_browser/BUILD.gn
-index 8b36341119b51c8a7e8a0227fe17b7207a66e8d7..f0a731be55ae2ebf5b2dcec5f497d78946d16224 100644
+index 8b36341119b51c8a7e8a0227fe17b7207a66e8d7..2f133a70ef4a43952b40bc0126b79fd9e587e923 100644
 --- a/chrome/browser/resources/webui_browser/BUILD.gn
 +++ b/chrome/browser/resources/webui_browser/BUILD.gn
 @@ -6,7 +6,20 @@ import("//ui/webui/resources/tools/build_webui.gni")
@@ -9,11 +9,11 @@ index 8b36341119b51c8a7e8a0227fe17b7207a66e8d7..f0a731be55ae2ebf5b2dcec5f497d789
 +generate_grd("afterglow_resources") {
 +  grd_prefix = "afterglow"
 +  out_grd = "$target_gen_dir/afterglow.grdp"
-+  input_files_base_dir = "out/AfterglowUI"
-+  input_files = read_file("//out/AfterglowUI/resources.json", "json")
++  input_files_base_dir = rebase_path("${root_build_dir}UI", "//")
++  input_files = read_file("${root_build_dir}UI/resources.json", "json")
 +  public_inputs = []
 +  foreach(file, input_files) {
-+    public_inputs += [ "//out/AfterglowUI/$file" ]
++    public_inputs += [ "${root_build_dir}UI/$file" ]
 +  }
 +}
 +

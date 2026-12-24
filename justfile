@@ -6,9 +6,13 @@ default:
 setup:
     @python3 scripts/afterglow.py setup
 
-# Build Afterglow.app incrementally for this Mac.
+# Build the development app incrementally in out/Local.
 build:
     @python3 scripts/afterglow.py build
+
+# Build the standalone app with ThinLTO and Mac ARM64 PGO in out/Release.
+release:
+    @python3 scripts/afterglow.py release
 
 # Package a standalone Afterglow.app in a drag-to-install disk image.
 dmg app output="release/Afterglow.dmg":
