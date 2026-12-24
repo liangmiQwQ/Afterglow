@@ -1,0 +1,82 @@
+---
+name: afterglow-release
+description: Prepare, verify, or publish an Apple Silicon Afterglow release on GitHub. Handle the versioned DMG, checksum, notes, signed tag, and draft. Offer a local update after publication.
+---
+
+# Release Afterglow
+
+Work from the selected repository root. Read `AGENTS.md`, `README.md`, and `justfile`. Keep preparation local unless the user requested a GitHub draft or publication, or an agreed [monitor rule](../afterglow-monitor/SKILL.md) covers this release. Updating the installed app is a separate decision.
+
+## Choose the version and source
+
+- Check `git status --short --branch`, `git -C chromium/src status --short --branch`, `git remote -v`, and `git tag --sort=-version:refname`. Inspect the changes since the previous release. Use the user's repository and branch. Check the push URL before setting `remote` and the matching GitHub `repo` (`OWNER/REPO`).
+- Set `tag` to the requested Afterglow `vX.Y.Z` or apply the agreed versioning rule. If the version is open, propose the next tag from the changes. Keep the four-part Chromium version in the pin and app metadata. Use the [upgrade skill](../afterglow-upgrade/SKILL.md) only for a requested Chromium update.
+- Check for existing files in `release/`, local and remote tags, and GitHub releases including drafts. A failed lookup does not establish absence. When resuming, match the existing commit, signed tag, notes, and checksums and go directly to the first unfinished step. Never overwrite an asset or move a tag.
+- Review both working trees. The inner checkout normally has changes captured by the patches. Preserve unrelated work and check separate dependencies such as V8. For publication, commit only authorized changes, ensure all build inputs match that revision, and record `commit=$(git rev-parse HEAD)` before building.
+
+## Build and package
+
+Wait for concurrent builds to finish. Check the pin, dependency sync, and patch snapshot before building. Reuse successful UI and native checks from an upgrade of the same source. Stop on the first failure.
+
+```sh
+set -eu
+skill=.agents/skills/afterglow-release
+pin=$(cat chromium_version.txt)
+python3 -B .agents/skills/afterglow-upgrade/scripts/check.py --verify "$pin"
+just ui
+just build
+just native
+just release
+python3 -B "$skill/scripts/package.py" "${tag:?}"
+```
+
+`just release` builds the standalone PGO and ThinLTO app in `chromium/src/out/Release`. The helper checks the bundle and embedded UI, signs a temporary copy ad hoc, runs `tests/macos_shutdown.py` with isolated profiles, and uses `just dmg` to create and verify the image and checksum. Remove only notification entries added by the test browser in System Settings.
+
+Set `version=${tag#v}`, `image=release/Afterglow-$version-arm64.dmg`, and `notes=release/Afterglow-$version.md`. Write English release notes from the actual changes. Include the Chromium pin, upgrade instructions, known limitations, ad hoc signing and lack of Apple notarization, the checksum command to run beside the DMG, and a comparison link when available. For local preparation, stop after reporting the files, SHA-256, tests, and notes.
+
+## Publish on GitHub
+
+Recheck the branch, commit, working tree, patch snapshot, and release state before pushing. If the build inputs changed or the artifacts cannot be tied to the verified commit, rebuild before continuing. Push the verified commit to the selected branch only if needed and authorized.
+
+For a new release, follow the project's signed tag convention and upload only the DMG and checksum. Pushing a tag makes it visible even while the release is a draft. Stay within the authorized scope for tags, pushes, drafts, and publication.
+
+```sh
+set -eu
+annotation=$(cat "$image.sha256")
+git tag -s "$tag" "$commit" -m "Afterglow $version for Apple Silicon" -m "$annotation"
+git verify-tag "$tag"
+git push --no-follow-tags "$remote" "refs/tags/$tag"
+gh release create "$tag" "$image" "$image.sha256" --repo "$repo" --draft --verify-tag \
+  --target "$commit" --title "Afterglow $version" --notes-file "$notes"
+```
+
+For both new and resumed drafts, verify the remote tag object, commit, notes, release state, and the size and SHA-256 of each uploaded file.
+
+```sh
+python3 -B "$skill/scripts/verify.py" draft "$tag" --repo "$repo" --commit "$commit" --notes "$notes"
+```
+
+For a draft request, report the draft URL and stop. Publish only after successful draft verification and with authorization for this release.
+
+```sh
+gh release edit "$tag" --repo "$repo" --draft=false &&
+python3 -B "$skill/scripts/verify.py" published "$tag" --repo "$repo" --commit "$commit" --notes "$notes"
+```
+
+Report the verified release and download links, tag, commit, Chromium version, checksum, and tests. If a step fails, inspect the remote state before retrying. Preserve matching work, resume only missing steps, and report any mismatch or partial publication.
+
+## Offer to update this Mac
+
+After publishing and verifying the release, ask once in the user's language whether to update `/Applications/Afterglow.app` from this exact DMG. Honor an existing decision for this release. If the app is running, include quitting normally and reopening it in the same question.
+
+> Afterglow $tag is published. Should I quit Afterglow, back up the app and profile, install this release on this Mac, and reopen it?
+
+For unattended releases, include the question in the release report. Leave the installation and session untouched unless the user opts in. Skip this question for local builds, drafts, failed releases, and verification-only requests.
+
+With consent, quit only the installed instance by its full path if needed. Wait for its helpers and profile lock to clear. Never force a quit or delete lock files. Recheck the published assets and install them with the explicit flag.
+
+```sh
+python3 -B "$skill/scripts/verify.py" published "$tag" --repo "$repo" --commit "$commit" --notes "$notes" --install
+```
+
+The installer mounts the verified DMG read-only, checks the staged app signature, and backs up the previous app and closed profile before replacement. Report the installed path and backup location. If reopening, verify the running path and existing workspace. Treat an installation failure separately from the published release. Preserve the failed app for diagnosis and use `Afterglow.app.previous` for app rollback. Get separate consent before restoring profile data.

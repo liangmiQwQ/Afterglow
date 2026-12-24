@@ -1,0 +1,4 @@
+interface:
+  display_name: "Release Afterglow"
+  short_description: "Build, verify, and publish Afterglow on GitHub"
+  default_prompt: "Use $afterglow-release to prepare a GitHub release, show me the notes before publishing, and ask afterward whether to update this Mac."

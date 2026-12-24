@@ -5,7 +5,7 @@ description: Check for a Chromium update, upgrade Afterglow to the latest stable
 
 # Upgrade Chromium for Afterglow
 
-Work from the root of the Afterglow repository the user selected. Read the current `AGENTS.md`, `justfile`, and `scripts/afterglow.py`. This workflow updates the source and local build. Use the [install skill](../afterglow-install/SKILL.md) separately if the user asks to update the installed app.
+Work from the root of the Afterglow repository the user selected. Read the current `AGENTS.md`, `justfile`, and `scripts/afterglow.py`. This workflow updates the source and local build. If the user also asks to package or publish Afterglow, follow the [release skill](../afterglow-release/SKILL.md) after verification.
 
 ## Check versions and local changes
 
@@ -51,4 +51,4 @@ just native
 
 Fix regressions introduced by the upgrade and rerun the affected checks. If build or patch scripts changed, also run `sh tests/workflow.sh`. Remove any notification entry added by this test browser in System Settings and preserve the user's installed app settings.
 
-Recheck both repositories. Report the old and actual new versions, patch results, build and test outcomes, backups or retained stashes, and unfinished work. State separately whether the source switched, dependencies synced, the build passed verification, and the app was installed.
+Recheck both repositories. Report the old and actual new versions, patch results, build and test outcomes, backups or retained stashes, and unfinished work. State separately whether the source switched, dependencies synced, the build passed verification, and any requested release was published.

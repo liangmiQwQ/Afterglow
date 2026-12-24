@@ -20,7 +20,7 @@ Open your fork in the same agent and describe the change you want.
 
 This repository includes four [agent skills](.agents/skills/). If your agent supports project skills, you can call them directly.
 
-- [`$afterglow-install`](.agents/skills/afterglow-install/SKILL.md) installs and verifies the latest local build.
+- [`$afterglow-release`](.agents/skills/afterglow-release/SKILL.md) builds and verifies the Apple Silicon DMG and checksum, publishes to GitHub Releases.
 - [`$afterglow-migrate`](.agents/skills/afterglow-migrate/SKILL.md) imports browser data from the profiles you choose.
 - [`$afterglow-upgrade`](.agents/skills/afterglow-upgrade/SKILL.md) updates Chromium to the latest stable release for macOS and tests your build.
 - [`$afterglow-monitor`](.agents/skills/afterglow-monitor/SKILL.md) lets you schedule update checks and choose whether to upgrade and publish releases automatically.
