@@ -506,21 +506,56 @@ export function members(state: Workspace, tab: Entry): Entry[] {
   return tab.split ? state.tabs.filter(t => t.split === tab.split) : [tab]
 }
 
-// Only retain a second favicon while a pin is away from its saved address.
+// Chromium looks up the page, then its host, in the regular profile's local cache.
+export function cachedFavicon(url: string, privateWindow = false) {
+  if (privateWindow || !/^https?:\/\//i.test(url)) {
+    return ''
+  }
+  const page = withoutCredentials('url', url) as string
+  return `chrome://favicon2/?size=16&scaleFactor=2x&pageUrl=${encodeURIComponent(page)}`
+}
+
+// Keep the port so separate services on localhost don't share an icon.
+function sameWebHost(a: string, b: string) {
+  if (!/^https?:\/\//i.test(a) || !/^https?:\/\//i.test(b)) {
+    return false
+  }
+  const host = URL.parse(a)?.host
+  return Boolean(host && host === URL.parse(b)?.host)
+}
+
+function retainedIcon(tab: Entry, url: string) {
+  const saved = tab.originalPage?.icon
+  if (saved && url === tab.original) {
+    return saved
+  }
+  if (tab.icon && sameWebHost(tab.url, url)) {
+    return tab.icon
+  }
+  return saved && sameWebHost(tab.original, url) ? saved : ''
+}
+
 export function updatePage(tab: Entry, url: string, title: string, icon: string) {
   const changed = tab.url !== url
-  if (changed) {
-    if (tab.original && tab.url === tab.original) {
-      tab.originalPage = { title: tab.title, icon: tab.icon }
-    }
-    tab.url = url
-    tab.icon = url === tab.original ? (tab.originalPage?.icon ?? '') : ''
+  if (changed && tab.original && tab.url === tab.original) {
+    tab.originalPage = { title: tab.title, icon: tab.icon }
   }
-  const saved = url === tab.original ? tab.originalPage?.title : undefined
-  tab.title = title || (saved ?? (changed ? pageLabel(url) : tab.title))
   if (icon.startsWith('data:image/') && icon.length < 32_768) {
     tab.icon = icon
+    // A pin may redirect before Chromium supplies its first site icon.
+    if (
+      tab.originalPage &&
+      !tab.originalPage.icon.startsWith('data:image/') &&
+      sameWebHost(tab.original, url)
+    ) {
+      tab.originalPage.icon = icon
+    }
+  } else if (changed) {
+    tab.icon = retainedIcon(tab, url)
   }
+  tab.url = url
+  const saved = url === tab.original ? tab.originalPage?.title : undefined
+  tab.title = title || (saved ?? (changed ? pageLabel(url) : tab.title))
   if (url === tab.original) {
     delete tab.originalPage
   }
@@ -535,9 +570,7 @@ export function setPinAddress(tab: Entry, url: string) {
 
 export function resetPin(tab: Entry) {
   if (tab.original && tab.url !== tab.original) {
-    tab.url = tab.original
-    tab.title = tab.originalPage?.title ?? pageLabel(tab.original)
-    tab.icon = tab.originalPage?.icon ?? ''
+    updatePage(tab, tab.original, '', '')
   }
   delete tab.originalPage
 }

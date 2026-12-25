@@ -115,13 +115,14 @@ function glyph(item: Result) {
   }
   if (item.group && item.group.length > 1) {
     return html`<span class="result-split">${item.group.map(
-      tab => html`<span>${tab.customIcon || tab.icon ? favicon(tab) : icon('globe', 11)}</span>`
+      tab => html`<span>${favicon(tab)}</span>`
     )}</span>`
   }
-  if (item.tab?.customIcon) {
-    return favicon(item.tab)
+  const tab = item.tab ?? item.group?.[0]
+  if (tab) {
+    return favicon(tab)
   }
-  const src = item.tab?.icon ?? item.website?.image
+  const src = item.website?.image
   if (!src && item.website?.domain && item.title.length === 1) {
     return html`<span class="site-letter">${item.title}</span>`
   }
@@ -1268,8 +1269,8 @@ export class CommandBar {
     const results = this.results()
     const split = this.mode === 'split'
     const tab = this.session.focused
-    const editing = this.editing && tab?.icon && this.query === tab.url
     const selected = this.query.trim() ? results[this.index] : undefined
+    const queryTab = this.editing && this.query === tab?.url ? tab : selected?.tab
     const completion = this.index === 0 && this.inline ? selected?.website?.suffix : ''
     const hint = this.hint(this.accepted?.text ?? this.query + (completion ?? ''))
     const placeholder = this.site
@@ -1305,7 +1306,7 @@ export class CommandBar {
               }
             }}">
           <span class="query-icon">
-            ${editorBounds && this.editing ? icon('info') : editing ? image(tab.icon) : selected?.tab ? icon('globe') : selected ? glyph(selected) : icon('search')}
+            ${editorBounds && this.editing ? icon('info') : queryTab ? favicon(queryTab) : selected ? glyph(selected) : icon('search')}
           </span>
           ${
             this.site

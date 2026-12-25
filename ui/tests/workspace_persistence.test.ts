@@ -15,7 +15,9 @@ import {
   entry,
   fresh,
   moveFolder,
+  place,
   space,
+  updatePage,
   workspaceSnapshot
 } from '../src/workspace'
 import { fromDatabase, hasChanges, WorkspaceChanges } from '../src/workspace_changes'
@@ -101,6 +103,33 @@ it('Imports only regular window keys and keeps the originals through validation'
   assert.equal(keys.size, 3)
   retireLegacy(storage)
   assert.deepEqual([...keys.keys()], ['untouched'])
+})
+
+it('Restored tabs, pins and archived pages request their own Retina icons from the local cache', () => {
+  const state = fresh()
+  const pin = entry('https://example.test/start?a=1&b=2#here', state.current)
+  place(state, pin, 'pinned')
+  updatePage(pin, 'https://other.test/', 'Other', 'data:image/png;base64,AAAA')
+  const past = entry('https://past.test/', state.current)
+  state.tabs.push(past)
+  closeEntry(state, past)
+  const data = new WorkspaceChanges().capture(state)
+  assert.doesNotMatch(JSON.stringify(data), /data:image|chrome:\/\/favicon2/)
+  const restored = fromDatabase(data)
+  const tab = restored.tabs[0]!
+  const checkIcon = (item: typeof tab) => {
+    const request = new URL(item.icon)
+    assert.equal(request.protocol, 'chrome:')
+    assert.equal(request.host, 'favicon2')
+    assert.equal(request.searchParams.get('pageUrl'), item.url)
+    assert.equal(request.searchParams.get('scaleFactor'), '2x')
+    assert.notEqual(request.searchParams.get('allowGoogleServerFallback'), '1')
+  }
+  checkIcon(tab)
+  checkIcon(restored.archive[0]!.tab)
+  closeEntry(restored, tab)
+  assert.equal(tab.url, pin.original)
+  checkIcon(tab)
 })
 
 it('Repairs old references, duplicate identities, folder cycles and incomplete splits', () => {

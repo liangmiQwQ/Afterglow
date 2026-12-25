@@ -12,7 +12,7 @@ import type {
 } from './browser.mojom-webui.js'
 import { fromDesign, spaceDesign } from './profile_spaces.js'
 import type { Entry, Route, Section, Workspace } from './workspace.js'
-import { withoutCredentials } from './workspace.js'
+import { cachedFavicon, withoutCredentials } from './workspace.js'
 
 function layout(state: Workspace): WorkspaceLayout {
   return {
@@ -49,13 +49,6 @@ function layout(state: Workspace): WorkspaceLayout {
   }
 }
 
-// Use Chromium's local favicon cache. Never put a bitmap into a workspace row.
-function favicon(url: string) {
-  return /^https?:\/\//i.test(url)
-    ? `chrome://favicon2/?size=16&scale_factor=2x&page_url=${encodeURIComponent(url)}`
-    : ''
-}
-
 function toEntry(row: WorkspaceEntry): Entry {
   const {
     position: _position,
@@ -70,8 +63,10 @@ function toEntry(row: WorkspaceEntry): Entry {
     ...entry,
     ...(closed ? { restoreAt: { previousTab, nextTab, todayIndex } } : {}),
     section: row.section as Section,
-    icon: favicon(row.url),
-    originalPage: originalTitle ? { title: originalTitle, icon: favicon(row.original) } : undefined,
+    icon: cachedFavicon(row.url),
+    originalPage: originalTitle
+      ? { title: originalTitle, icon: cachedFavicon(row.original) }
+      : undefined,
     customIcon: row.customIcon || undefined,
     closedId: row.closedId || undefined,
     sessionId: row.sessionId || undefined

@@ -3,12 +3,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
+import { loadTimeData } from 'chrome://resources/js/load_time_data.js'
 import { html } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import type { ContextAction } from './browser.mojom-webui.js'
 import { browserProxyFactory } from './browser.mojom-webui.js'
 import type { Entry } from './workspace.js'
-import { address, cleaned } from './workspace.js'
+import { address, cachedFavicon, cleaned } from './workspace.js'
 
 const paths = {
   easel: 'M4 4h16v11H4zM12 2v2M8 15l-3 7m11-7 3 7M12 15v5M7 11q3-7 5-2t5-1',
@@ -188,14 +189,26 @@ export function symbolIcon(value: string) {
     : '●'
 }
 
+// Lit can reuse the same image for a cache miss and the next successful load.
+function faviconResult(event: Event) {
+  const image = event.currentTarget as HTMLImageElement
+  image.className = event.type === 'load' ? 'favicon' : 'placeholder'
+}
+
 export function favicon(tab: Entry) {
   if (tab.customIcon) {
     return html`<span class="favicon custom-icon" aria-hidden="true">${symbolIcon(tab.customIcon)}</span>`
   }
-  if (!tab.icon) {
+  const src = tab.icon || cachedFavicon(tab.url, loadTimeData.getBoolean('incognito'))
+  if (!src) {
     return html`<span class="placeholder"></span>`
   }
-  return html`<img class="favicon" draggable="false" src="${tab.icon}" alt="">`
+  if (!src.startsWith('chrome://favicon2/')) {
+    return html`<img class="favicon" draggable="false" src="${src}" alt="">`
+  }
+  // Drop the previous site's bitmap while the cache lookup is pending.
+  return html`<img class="favicon" draggable="false" src="${src}&forceEmptyDefaultFavicon=1" alt=""
+    @load="${faviconResult}" @error="${faviconResult}">`
 }
 
 export function shareAction(url: string): Action {

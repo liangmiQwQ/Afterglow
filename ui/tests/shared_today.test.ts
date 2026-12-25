@@ -38,6 +38,23 @@ it('syncs tab labels, order, and split proportions without sharing browser IDs o
   assert.equal(b.tabs[1]!.name, 'Demo')
 })
 
+it('A shared dormant tab keeps its local icon only while the host matches', () => {
+  const a = fresh()
+  const tab = entry('https://demo.test/', a.current)
+  a.tabs.push(tab)
+  const b = structuredClone(a)
+  const copy = b.tabs[0]!
+  copy.icon = 'data:image/png;base64,AAAA'
+  const left = new SharedToday(a)
+  const right = new SharedToday(b)
+  tab.url = 'https://demo.test/next'
+  right.apply(b, left.capture(a)!, () => false)
+  assert.equal(copy.icon, 'data:image/png;base64,AAAA')
+  tab.url = 'https://other.test/'
+  right.apply(b, left.capture(a)!, () => false)
+  assert.equal(copy.icon, '')
+})
+
 it('merges concurrent insertions and ignores a delayed message after closing a tab', () => {
   const a = fresh()
   const b = structuredClone(a)

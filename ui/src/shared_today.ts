@@ -4,7 +4,7 @@
 // Found in the LICENSE file.
 
 import type { Entry, Workspace } from './workspace.js'
-import { entry, withoutCredentials } from './workspace.js'
+import { entry, updatePage, withoutCredentials } from './workspace.js'
 
 function row(tab: Entry) {
   const { id, url, name, title, space, customIcon, created, split, vertical, weight } = tab
@@ -163,8 +163,11 @@ export class SharedToday {
         state.tabs.push(tab)
       }
       // A renderer may be navigating or contain an unsaved form.
-      const actual = live(tab) ? { url: tab.url, title: tab.title } : {}
-      Object.assign(tab, item, actual)
+      const { url, title, ...metadata } = item
+      if (!live(tab)) {
+        updatePage(tab, url, title, '')
+      }
+      Object.assign(tab, metadata)
     }
     normalizePanes(state, close)
     if (order && version > this.orderVersion) {

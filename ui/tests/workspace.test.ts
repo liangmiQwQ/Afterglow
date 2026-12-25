@@ -4,6 +4,7 @@ import { it } from 'vite-plus/test'
 
 import {
   address,
+  cachedFavicon,
   cleaned,
   closeEntry,
   combine,
@@ -103,9 +104,17 @@ it('Cleaning a link leaves the original escaping and order of other parameters i
   )
 })
 
-it('A lazy restore keeps the saved site identity only for the same URL', () => {
+it('Favicon lookups skip private windows and internal pages and omit sign-in details', () => {
+  const url = 'https://name:secret@example.org/inbox?q=@me'
+  assert.equal(cachedFavicon(url, true), '')
+  assert.equal(cachedFavicon('chrome://settings/'), '')
+  const request = new URL(cachedFavicon(url))
+  assert.equal(request.searchParams.get('pageUrl'), 'https://example.org/inbox?q=@me')
+})
+
+it('A lazy restore keeps the favicon across same-host navigation until a replacement arrives', () => {
   const state = fresh()
-  const tab = entry('https://example.org/inbox', state.current)
+  const tab = entry('http://example.org/inbox', state.current)
   const icon = 'data:image/png;base64,AAAA'
   updatePage(tab, tab.url, 'Inbox', icon)
   state.tabs.push(tab)
@@ -113,9 +122,40 @@ it('A lazy restore keeps the saved site identity only for the same URL', () => {
   updatePage(restored, restored.url, '', '')
   assert.equal(restored.title, 'Inbox')
   assert.equal(restored.icon, icon)
+  updatePage(restored, 'https://example.org/inbox', '', '')
+  assert.equal(restored.icon, icon)
+  updatePage(restored, 'https://example.org/sent?page=2#latest', '', 'invalid icon')
+  assert.equal(restored.title, 'example.org')
+  assert.equal(restored.icon, icon)
+  const next = 'data:image/png;base64,BBBB'
+  updatePage(restored, restored.url, 'Sent', next)
+  updatePage(
+    restored,
+    'https://example.org/sent?page=3',
+    'Sent',
+    `data:image/png;base64,${'x'.repeat(32_768)}`
+  )
+  assert.equal(restored.icon, next)
+  updatePage(restored, 'https://example.org:8443/', '', '')
+  assert.equal(restored.icon, '')
+  updatePage(restored, restored.url, 'Other service', next)
   updatePage(restored, 'https://example.net/', '', '')
   assert.equal(restored.title, 'example.net')
   assert.equal(restored.icon, '')
+})
+
+it('A pin can pick up its first icon after a redirect and recover it after leaving the site', () => {
+  const state = fresh()
+  const tab = entry('https://example.org/', state.current)
+  place(state, tab, 'pinned')
+  const icon = 'data:image/png;base64,AAAA'
+  updatePage(tab, 'https://example.org/inbox', 'Inbox', icon)
+  updatePage(tab, 'https://example.net/', 'Other site', 'data:image/png;base64,BBBB')
+  updatePage(tab, 'https://example.org/sent', 'Sent', '')
+  assert.equal(tab.icon, icon)
+  closeEntry(state, tab)
+  assert.equal(tab.url, 'https://example.org/')
+  assert.equal(tab.icon, icon)
 })
 
 it('Dormant pins recover the saved title and icon after a restart and several navigations', () => {
@@ -126,7 +166,7 @@ it('Dormant pins recover the saved title and icon after a restart and several na
   updatePage(tab, url, 'Inbox', icon)
   place(state, tab, 'pinned')
   assert.equal(tab.originalPage, undefined)
-  updatePage(tab, 'https://example.org/sent', 'Sent', '')
+  updatePage(tab, 'https://example.org/sent', 'Sent', 'data:image/png;base64,CCCC')
   updatePage(tab, 'https://example.net/', 'Other site', 'data:image/png;base64,BBBB')
   const restored = restoreWorkspace(workspaceSnapshot(state))
   const pin = restored.tabs[0]!
