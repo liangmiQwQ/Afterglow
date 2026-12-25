@@ -182,6 +182,72 @@ index d1d14cdb5a21f82da87a82b607f7eb9e91694161..14199df66d02f1c5f57ad60906df7eb8
    gfx::Rect last_clip_rect_;
    gfx::Rect last_unobscured_rect_;
    bool last_is_visible_ = false;
+diff --git a/content/browser/media/session/media_session_controller.cc b/content/browser/media/session/media_session_controller.cc
+index adbbc03b96e3e24c2a186555a92fead29931d88c..8fe9ad5da7195227785e62557499bd2b14cae2f0 100644
+--- a/content/browser/media/session/media_session_controller.cc
++++ b/content/browser/media/session/media_session_controller.cc
+@@ -288,9 +288,12 @@ bool MediaSessionController::IsMediaSessionNeeded() const {
+     return true;
+   }
+ 
+-  // We want to make sure we do not request audio focus on a muted tab as it
+-  // would break user expectations by pausing/ducking other playbacks.
+-  return has_audio_ && !web_contents_->IsAudioMuted();
++  // The embedding browser offers per-tab controls even while muted. Keep
++  // persistent players attached locally without taking system audio focus.
++  return has_audio_ &&
++         (!web_contents_->IsAudioMuted() ||
++          (web_contents_->GetSurfaceEmbedConnector() &&
++           media_content_type_ == media::MediaContentType::kPersistent));
+ }
+ 
+ bool MediaSessionController::AddOrRemovePlayer() {
+diff --git a/content/browser/media/session/media_session_impl.cc b/content/browser/media/session/media_session_impl.cc
+index 4d45fb044ca8e29cd5585875c929252875920d2f..607461a57b0cfa2904b5800e8b95eacdcb791629 100644
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -85,6 +85,14 @@ using media_session::mojom::AudioFocusType;
+ 
+ const char kMediaSessionDataName[] = "MediaSessionDataName";
+ 
++bool IsMutedEmbeddedTab(
++    WebContents* contents,
++    const media_session::mojom::RemotePlaybackMetadataPtr& remote) {
++  return contents && contents->IsAudioMuted() &&
++         contents->GetSurfaceEmbedConnector() &&
++         !(remote && remote->remote_playback_started);
++}
++
+ class MediaSessionData : public base::SupportsUserData::Data {
+  public:
+   MediaSessionData() = default;
+@@ -495,6 +503,12 @@ bool MediaSessionImpl::AddPlayer(MediaSessionPlayerObserver* observer,
+ 
+   PlayerIdentifier key(observer, player_id);
+ 
++  // The controller re-adds the player on a tab mute change. Releasing
++  // focus here also makes unmuting a playing tab request it again.
++  if (IsMutedEmbeddedTab(web_contents(), remote_playback_metadata_)) {
++    delegate_->AbandonAudioFocus();
++  }
++
+   // If the audio focus is already granted and is of type Content, there is
+   // nothing to do. If it is granted of type Transient the requested type is
+   // also transient, there is also nothing to do. Otherwise, the session needs
+@@ -1084,8 +1098,12 @@ AudioFocusDelegate::AudioFocusResult MediaSessionImpl::RequestSystemAudioFocus(
+ 
+   should_unduck_on_focus_gained_ = true;
+ 
++  // Muted playback can still be resumed from the embedding browser. Keep
++  // the session active for its observers without ducking other sessions.
+   AudioFocusDelegate::AudioFocusResult result =
+-      delegate_->RequestAudioFocus(audio_focus_type);
++      IsMutedEmbeddedTab(web_contents(), remote_playback_metadata_)
++          ? AudioFocusDelegate::AudioFocusResult::kSuccess
++          : delegate_->RequestAudioFocus(audio_focus_type);
+   desired_audio_focus_type_ = audio_focus_type;
+ 
+   bool success = result != AudioFocusDelegate::AudioFocusResult::kFailed;
 diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
 index 71d681df0897272027b3e152dff023b0f1f3b308..cec406deddcb3aecc7e3bf72cd4263d5b48f6810 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc

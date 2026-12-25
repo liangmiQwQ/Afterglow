@@ -29,6 +29,7 @@ import {
   symbolIcon
 } from './controls.js'
 import { frameTask } from './frame_task.js'
+import { mediaPlayers } from './media_player.js'
 import type { Panels } from './panels.js'
 import type { Session } from './session.js'
 import { droppedSearch, splitEdge, webDrop, webUrls } from './sidebar_drop.js'
@@ -129,6 +130,7 @@ function folderSymbol(folder: Folder) {
 }
 
 export class Sidebar {
+  readonly players: ReturnType<typeof mediaPlayers>
   emptyCanvas = false
   temporaryOverlay = false
   editing?: Named
@@ -188,6 +190,7 @@ export class Sidebar {
     private readonly addSplit: () => void,
     private readonly notify: (message: string) => void
   ) {
+    this.players = mediaPlayers(session, refresh)
     globalThis.addEventListener('keydown', updateCommandKey)
     globalThis.addEventListener('keyup', updateCommandKey)
     globalThis.addEventListener('blur', () => {
@@ -1860,7 +1863,7 @@ export class Sidebar {
         ? pageLabel(tab.url)
         : nothing
     const favorite = tab.section === 'favorite'
-    const audio = page && (page.audible || page.muted)
+    const audio = page && (page.audible || page.muted || page.media?.playback.playing)
     const mute = audio
       ? button(
           page.muted ? 'mute' : 'sound',
@@ -1889,7 +1892,7 @@ export class Sidebar {
             void session.close([tab])
             return
           }
-          if ((e.target as Element).closest('.trailing, .tile-audio')) {
+          if ((e.target as Element).closest('.trailing, .tab-audio')) {
             e.stopPropagation()
             return
           }
@@ -1911,7 +1914,7 @@ export class Sidebar {
           }
         }}"
         @click="${(e: MouseEvent) => {
-          if ((e.target as Element).closest('.trailing, .tile-audio')) {
+          if ((e.target as Element).closest('.trailing, .tab-audio')) {
             e.stopPropagation()
             return
           }
@@ -1943,9 +1946,7 @@ export class Sidebar {
         @contextmenu="${(e: MouseEvent) => this.menu.show(e, this.tabActions(tab, true))}">
       ${dev && active && !tab.split ? dashes(11) : nothing}
       ${tab.original ? html`<span class="pin-icon">${favicon(tab)}</span>` : favicon(tab)}
-      ${
-        favorite && audio && !this.editing ? html`<span class="tile-audio">${mute}</span>` : nothing
-      }
+      ${audio && !this.editing ? html`<span class="tab-audio">${mute}</span>` : nothing}
       ${compactPath ? html`<span class="breadcrumb">${path.at(-1)?.name} /</span>` : nothing}
       ${
         !favorite || this.editing === tab
@@ -1964,8 +1965,7 @@ export class Sidebar {
         peek && !favorite
           ? html`<span class="peek-source" title="${label(peek)}">${favicon(peek)}</span>`
           : !favorite && !this.editing
-            ? html`<span class="trailing ${audio ? 'audio' : ''}">
-          ${mute}
+            ? html`<span class="trailing">
           ${button(
             page || !tab.original ? 'close' : 'minus',
             !page && tab.original
@@ -2011,6 +2011,7 @@ export class Sidebar {
           page,
           page?.audible,
           page?.muted,
+          page?.media?.playback.playing,
           session.developerEnabled(tab),
           session.limited,
           session.selected.has(tab),
@@ -2294,24 +2295,6 @@ export class Sidebar {
     </div>`
   }
 
-  private miniPlayer() {
-    const pages = [...this.session.pages.values()].filter(
-      page => page.media && page.tab !== this.session.peek
-    )
-    const page = pages.find(item => item.media?.playing) ?? pages[0]
-    if (!page?.media) {
-      return nothing
-    }
-    const { playing, pip, inPip } = page.media
-    return html`<div class="mini-player" role="group" aria-label="Mini Player">
-      <button class="media-title" title="${label(page.tab)}" @click="${() => this.session.activate(page.tab)}">
-        ${favicon(page.tab)}<span>${label(page.tab)}</span>
-      </button>
-      ${button(playing ? 'pause' : 'play', playing ? 'Pause' : 'Play', () => page.view.setPlayback(!playing))}
-      ${pip || inPip ? button('pip', inPip ? 'Exit Picture-in-Picture' : 'Enter Picture-in-Picture', () => page.view.enterPictureInPicture()) : nothing}
-    </div>`
-  }
-
   private reloadMenu(e: MouseEvent, tab: Entry) {
     const session = this.session
     const page = session.live(tab)
@@ -2427,7 +2410,7 @@ export class Sidebar {
         </div>
         <span class="space-edge" aria-hidden="true">${icon('plus', 21)}</span>`
       }
-      ${this.miniPlayer()}
+      ${this.players.render()}
       ${this.panels.shelf.sidebarTransfers()}
       ${this.hoverPreview()}
       <footer>

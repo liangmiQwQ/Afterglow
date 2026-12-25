@@ -43,7 +43,7 @@ index ee0269e0ba709ed3c7bf05e4b671c0e687160f89..a5bc0dc4ad436078d8339eef72a94e50
 +  <script type="module" src="afterglow.js"></script>
  </html>
 diff --git a/chrome/browser/resources/webui_browser/webview.ts b/chrome/browser/resources/webui_browser/webview.ts
-index 74a33e586d3bda7af1c3f8a149b79452dfc336df..6e2f03f64dc2ddbdb890dc44b2a94bc49447766b 100644
+index 74a33e586d3bda7af1c3f8a149b79452dfc336df..b1c2260f72241ea3e1c02ce366db2285c1923a3a 100644
 --- a/chrome/browser/resources/webui_browser/webview.ts
 +++ b/chrome/browser/resources/webui_browser/webview.ts
 @@ -40,29 +40,42 @@ export class WebviewElement extends CrLitElement {
@@ -117,7 +117,7 @@ index 74a33e586d3bda7af1c3f8a149b79452dfc336df..6e2f03f64dc2ddbdb890dc44b2a94bc4
  }
  
  export class TabWebviewElement extends WebviewElement {
-@@ -145,11 +142,64 @@ export class TabWebviewElement extends WebviewElement {
+@@ -145,11 +142,72 @@ export class TabWebviewElement extends WebviewElement {
          .getGuestIdForTabId(
              this.tabId, this.guestHandler.$.bindNewPipeAndPassReceiver())
          .then(({guestId}) => {
@@ -165,6 +165,14 @@ index 74a33e586d3bda7af1c3f8a149b79452dfc336df..6e2f03f64dc2ddbdb890dc44b2a94bc4
 +
 +  setPlayback(play: boolean) {
 +    this.guestHandler.setPlayback(play);
++  }
++
++  changeTrack(next: boolean) {
++    this.guestHandler.changeTrack(next);
++  }
++
++  seekTo(seconds: number) {
++    this.guestHandler.seekTo(seconds);
 +  }
 +
 +  enterPictureInPicture() {

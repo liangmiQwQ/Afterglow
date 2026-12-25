@@ -1438,9 +1438,7 @@ callbackRouter.setReloadStopState.addListener(() => {
 })
 callbackRouter.closeCancelled.addListener(id => session.closeCancelled(id))
 callbackRouter.tabBackgroundChanged.addListener((id, color) => session.backgroundChanged(id, color))
-callbackRouter.mediaChanged.addListener((id, controllable, playing, pip, inPip) =>
-  session.mediaChanged(id, controllable, playing, pip, inPip)
-)
+callbackRouter.mediaChanged.addListener((id, playback) => sidebar.players.update(id, playback))
 callbackRouter.tabMuteChanged.addListener((id, muted) => session.muteChanged(id, muted))
 callbackRouter.peekLink.addListener((url, x, y, request, explicit) => {
   stage.peekOrigin = { x, y }

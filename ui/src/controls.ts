@@ -13,7 +13,9 @@ import { address, cleaned } from './workspace.js'
 const paths = {
   easel: 'M4 4h16v11H4zM12 2v2M8 15l-3 7m11-7 3 7M12 15v5M7 11q3-7 5-2t5-1',
   play: 'M6 4l13 8-13 8Z',
-  pause: 'M7 5v14M17 5v14',
+  pause: 'M6 5h3v14H6ZM15 5h3v14h-3Z',
+  previousTrack: 'M5 6h2v12H5Zm3 6 11-6v12Z',
+  nextTrack: 'M17 6h2v12h-2Zm-1 6L5 6v12Z',
   pip: 'M3 4h18v16H3ZM11 11h7v6h-7Z',
   capture:
     'M4 6h3l2-2h6l2 2h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2ZM7.5 12.8a4.5 4.5 0 1 0 9 0 4.5 4.5 0 1 0-9 0ZM19 9h.1',
@@ -51,6 +53,7 @@ const paths = {
   terminal: 'M2 5h20v14H2Zm4 4 3 3-3 3m6 0h4',
   sound: 'M3 9h4l5-4v14l-5-4H3Zm13-1q4 4 0 8m3-11q7 7 0 14',
   mute: 'M3 9h4l5-4v14l-5-4H3Zm13 1 5 5m-5 0 5-5',
+  speakerOff: 'M3 3l18 18M6 9H3v6h5l7 5v-2ZM10 7l5-4v9Z',
   up: 'M12 20V4m-7 7 7-7 7 7',
   down: 'M12 4v16m-7-7 7 7 7-7',
   theme: 'M5 15 17 3q4-2 3 2L9 18m-4-3q-3 1-3 6 6 0 7-3Z',

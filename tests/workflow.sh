@@ -269,6 +269,8 @@ cat > "$tmp/features" <<'FEATURES'
 065-bubbles chrome/browser/ui/views/bubble_anchor_util_views.cc
 065-bubbles chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 065-bubbles chrome/browser/ui/webid/identity_dialog_controller.cc
+070-focus content/browser/media/session/media_session_controller.cc
+070-focus content/browser/media/session/media_session_impl.cc
 070-focus content/browser/renderer_host/render_frame_host_impl.cc
 070-focus content/browser/web_contents/web_contents_impl.cc
 075-rendering third_party/blink/renderer/core/layout/inline/line_break_candidate.cc

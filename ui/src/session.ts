@@ -21,6 +21,7 @@ import {
 import type { PeekRequest, WorkspaceMoveTab } from './browser.mojom-webui.js'
 import { browserProxyFactory, WorkspaceStatus } from './browser.mojom-webui.js'
 import { legacyWindows, retireLegacy } from './legacy_workspace.js'
+import type { MediaCard } from './media_player.js'
 import { archivedTab, existingTab, recoveryPlan, switcherTabs } from './session_restore.js'
 import type { TodayUpdate } from './shared_today.js'
 import { SharedToday } from './shared_today.js'
@@ -79,7 +80,7 @@ export class LivePage {
   navigationRequest = 0
   awaitingNavigation = false
   automaticPip?: boolean
-  media?: { playing: boolean; pip: boolean; inPip: boolean }
+  media?: MediaCard
 
   constructor(
     public tab: Entry,
@@ -1171,28 +1172,6 @@ export class Session {
       if (page.visible && (this.state.toolbar || this.panes.length > 1)) {
         this.refresh()
       }
-    }
-  }
-
-  mediaChanged(
-    nativeId: string,
-    controllable: boolean,
-    playing: boolean,
-    pip: boolean,
-    inPip: boolean
-  ) {
-    const page = this.byNative(nativeId)
-    if (page) {
-      const media = page.media
-      if (
-        controllable
-          ? media?.playing === playing && media.pip === pip && media.inPip === inPip
-          : !media
-      ) {
-        return
-      }
-      page.media = controllable ? { playing, pip, inPip } : undefined
-      this.refresh()
     }
   }
 

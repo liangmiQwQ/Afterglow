@@ -182,6 +182,8 @@ SERIES = {
         b"components/browser_apis/tab_strip/types/BUILD.gn",
         b"components/browser_apis/tab_strip/types/image_mojom_traits.cc",
         b"components/browser_apis/tab_strip/types/tab_strip_service_mojom_traits_unittest.cc",
+        b"content/browser/media/session/media_session_controller.cc",
+        b"content/browser/media/session/media_session_impl.cc",
         b"content/browser/renderer_host/render_frame_host_impl.cc",
         b"content/browser/surface_embed/",
         b"content/browser/web_contents/web_contents_impl.cc",

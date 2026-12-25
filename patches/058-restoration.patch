@@ -102,7 +102,7 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9ddd7f56cc 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c3908005f616de 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 @@ -2,68 +2,161 @@
@@ -318,7 +318,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +325,3653 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +325,3794 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -566,6 +566,19 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +  )JS",
 +                                                       selector))
 +      .ExtractBool();
++}
++
++gfx::Point WorkspaceCenter(content::WebContents* workspace,
++                           const char* selector) {
++  auto point = content::EvalJs(workspace, content::JsReplace(R"JS(
++    (() => {
++      const r = document.querySelector($1).getBoundingClientRect();
++      return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
++    })()
++  )JS",
++                                                             selector));
++  return gfx::Point(point.ExtractList()[0].GetInt(),
++                    point.ExtractList()[1].GetInt());
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarKeepsCurrentSpace) {
@@ -927,22 +940,11 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +  ASSERT_TRUE(WaitForWorkspaceSelector(
 +      shell, "body:has(cr-tab-webview.visible) aside .row[data-current=true]"));
 +  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(tab);
-+  auto center = [&](const char* selector) {
-+    auto point = content::EvalJs(shell, content::JsReplace(R"JS(
-+      (() => {
-+        const r = document.querySelector($1).getBoundingClientRect();
-+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
-+      })()
-+    )JS",
-+                                                           selector));
-+    return gfx::Point(point.ExtractList()[0].GetInt(),
-+                      point.ExtractList()[1].GetInt());
-+  };
 +  // Use the input router so the embedding document gets the boundary event
 +  // when the pointer crosses directly to the guest's surface.
 +  constexpr auto move = blink::WebInputEvent::Type::kMouseMove;
 +  content::WaitForHitTestData(tab->GetPrimaryMainFrame());
-+  const auto row = center("aside .row[data-current=true]");
++  const auto row = WorkspaceCenter(shell, "aside .row[data-current=true]");
 +  content::SimulateMouseEvent(shell, move, row);
 +  ASSERT_TRUE(
 +      WaitForWorkspaceSelector(shell, "aside:hover .address:not([hidden])"));
@@ -952,7 +954,8 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +    });
 +    void 0;
 +  )JS"));
-+  content::SimulateMouseEvent(shell, move, center("cr-tab-webview.visible"));
++  content::SimulateMouseEvent(shell, move,
++                              WorkspaceCenter(shell, "cr-tab-webview.visible"));
 +  ASSERT_TRUE(WaitForWorkspaceSelector(shell, "aside:not(:hover)"));
 +  EXPECT_EQ(true, content::EvalJs(tab, "entered"));
 +  EXPECT_EQ("0s", content::EvalJs(shell, R"JS(
@@ -1891,22 +1894,70 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +  }
 +}
 +
-+IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarPlayback) {
-+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-+      browser(), embedded_https_test_server().GetURL("/title2.html")));
-+  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
-+  auto* workspace = shell->web_ui()->GetWebContents();
-+  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "cr-tab-webview.visible"));
-+  auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
-+  ASSERT_TRUE(content::ExecJs(tab, R"JS(
++testing::AssertionResult PlaySidebarVideo(content::WebContents* tab,
++                                          const char* title) {
++  return content::ExecJs(tab, content::JsReplace(R"JS(
 +    const video = document.body.appendChild(document.createElement('video'));
 +    video.loop = true;
 +    video.volume = 0.001;
 +    video.src = '/media/bigbuck.webm';
++    navigator.mediaSession.metadata = new MediaMetadata({title: $1, artist: 'Test artist'});
 +    video.play();
++  )JS",
++                                                 title));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarPlayback) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "cr-tab-webview.visible"));
++  auto* model = browser()->tab_strip_model();
++  auto* tab = model->GetActiveWebContents();
++  // Muted tabs still offer transport controls in the sidebar.
++  tab->SetAudioMuted(true);
++  ASSERT_TRUE(PlaySidebarVideo(tab, "First clip"));
++  ASSERT_TRUE(content::ExecJs(tab, R"JS(
++    navigator.mediaSession.setActionHandler('nexttrack', () => {
++      navigator.mediaSession.metadata = new MediaMetadata({title: 'Next clip'});
++    });
 +  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".row[data-current=true] [aria-label=Unmute]"));
++  EXPECT_FALSE(
++      content::EvalJs(workspace, "!!document.querySelector('.mini-player')")
++          .ExtractBool());
++  OpenTransferTab();
++  const auto* foreground = model->GetActiveWebContents();
++  ASSERT_NE(tab, foreground);
 +  ASSERT_TRUE(
 +      WaitForWorkspaceSelector(workspace, ".mini-player [aria-label=Pause]"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".mini-player [aria-label=Seek]:enabled"));
++  EXPECT_EQ(false, content::EvalJs(workspace, R"JS(
++    document.querySelector('.media-title').checkVisibility({visibilityProperty:true})
++  )JS"));
++  constexpr auto move = blink::WebInputEvent::Type::kMouseMove;
++  content::SimulateMouseEvent(workspace, move,
++                              WorkspaceCenter(workspace, ".mini-player"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".mini-player:hover"));
++  EXPECT_EQ("First clip / Test artist", content::EvalJs(workspace, R"JS(
++    (async () => {
++      const player = document.querySelector('.mini-player');
++      await Promise.allSettled(player.getAnimations({subtree:true}).map(a => a.finished));
++      if (!player.querySelector('.media-title').checkVisibility({visibilityProperty:true}))
++        return 'hidden';
++      return player.querySelector('.media-title').innerText.split('\n').join(' / ');
++    })()
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".mini-player [aria-label='Previous Track']:disabled"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.mini-player [aria-label="Next Track"]').click()
++  )JS"));
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(workspace, ".media-title[title='Next clip']"));
 +  ASSERT_TRUE(content::ExecJs(
 +      workspace,
 +      "document.querySelector('.mini-player [aria-label=Pause]').click()"));
@@ -1914,6 +1965,21 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +      WaitForWorkspaceSelector(workspace, ".mini-player [aria-label=Play]"));
 +  EXPECT_EQ(true,
 +            content::EvalJs(tab, "document.querySelector('video').paused"));
++  // A seek must reach the guest, without restarting paused playback.
++  ASSERT_TRUE(content::ExecJs(tab, R"JS(
++    window.seeked = new Promise(resolve => {
++      const player = document.querySelector('video');
++      player.onseeked = () => resolve(player.paused && Math.abs(player.currentTime - 8) < 0.1);
++    });
++    void 0;
++  )JS"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    const seek = document.querySelector('.mini-player [aria-label=Seek]');
++    seek.value = '8';
++    seek.dispatchEvent(new Event('input'));
++    seek.dispatchEvent(new Event('change'));
++  )JS"));
++  EXPECT_EQ(true, content::EvalJs(tab, "window.seeked"));
 +  ASSERT_TRUE(content::ExecJs(
 +      workspace,
 +      "document.querySelector('.mini-player [aria-label=Play]').click()"));
@@ -1921,6 +1987,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +      WaitForWorkspaceSelector(workspace, ".mini-player [aria-label=Pause]"));
 +  EXPECT_EQ(false,
 +            content::EvalJs(tab, "document.querySelector('video').paused"));
++  EXPECT_TRUE(tab->IsAudioMuted());
 +  const char* pip = ".mini-player [aria-label='Enter Picture-in-Picture']";
 +  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, pip));
 +  ASSERT_TRUE(content::ExecJs(
@@ -1935,6 +2002,80 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
 +      content::JsReplace("document.querySelector($1).click()", exit)));
 +  EXPECT_TRUE(
 +      base::test::RunUntil([&] { return !tab->HasPictureInPictureVideo(); }));
++
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.mini-player [aria-label=Unmute]').click()
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".row[data-current=false] [aria-label=Mute]"));
++  EXPECT_FALSE(tab->IsAudioMuted());
++  content::SimulateMouseClickAt(
++      workspace, 0, blink::WebMouseEvent::Button::kLeft,
++      WorkspaceCenter(workspace, ".row[data-current=false] [aria-label=Mute]"));
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(workspace, ".mini-player [aria-label=Unmute]"));
++  EXPECT_TRUE(tab->IsAudioMuted());
++  EXPECT_EQ(foreground, model->GetActiveWebContents());
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.mini-player [aria-label="Go to Tab"]').click()
++  )JS"));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return model->GetActiveWebContents() == tab; }));
++  EXPECT_TRUE(
++      WaitForWorkspaceSelector(workspace, "body:not(:has(.mini-player))"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarMediaStack) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* workspace = WebUIBrowserWindow::FromBrowser(browser())
++                        ->GetWebUIBrowserUI()
++                        ->web_ui()
++                        ->GetWebContents();
++  auto* model = browser()->tab_strip_model();
++  content::WebContents* newest = nullptr;
++  for (auto title : {"One", "Two", "Three", "Four"}) {
++    newest = model->GetActiveWebContents();
++    ASSERT_TRUE(PlaySidebarVideo(newest, title));
++    ASSERT_TRUE(WaitForWorkspaceSelector(
++        workspace, ".row[data-current=true] [aria-label=Mute]"));
++    OpenTransferTab();
++  }
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".mini-player:first-child .media-title[title=Four]"));
++  auto titles = [&] {
++    return content::EvalJs(workspace, R"JS(
++      Array.from(document.querySelectorAll('.media-title'), button => button.title).join(',')
++    )JS")
++        .ExtractString();
++  };
++  EXPECT_EQ("Four,Three,Two", titles());
++  content::SimulateMouseEvent(workspace, blink::WebInputEvent::Type::kMouseMove,
++                              WorkspaceCenter(workspace, ".mini-player"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".mini-player:hover"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    (async () => {
++      const cards = document.querySelector('.media-stack');
++      await Promise.allSettled(cards.getAnimations({subtree:true}).map(a => a.finished));
++    })()
++  )JS"));
++  content::SimulateMouseClickAt(
++      workspace, 0, blink::WebMouseEvent::Button::kLeft,
++      WorkspaceCenter(workspace,
++                      ".mini-player [aria-label='Close Mini Player']"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".mini-player:first-child .media-title[title=Three]"));
++  EXPECT_EQ("Three,Two,One", titles());
++  EXPECT_EQ(true, content::EvalJs(newest, R"JS(
++    const player = document.querySelector('video');
++    player.paused || new Promise(resolve => player.onpause = () => resolve(true));
++  )JS"));
++  EXPECT_EQ(5, model->count());
++  ASSERT_TRUE(
++      content::ExecJs(newest, "document.querySelector('video').play()"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".mini-player:first-child .media-title[title=Four]"));
++  EXPECT_EQ("Four,Three,Two", titles());
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CaptureFullPage) {
@@ -3972,7 +4113,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +4158,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +4299,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -4003,7 +4144,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +4200,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +4341,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -4028,7 +4169,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +4224,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +4365,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -4037,7 +4178,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +4233,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +4374,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -4066,7 +4207,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +4386,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4527,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -4084,7 +4225,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..0fbd8621372d231833aead244cc9df9d
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +4425,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4566,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

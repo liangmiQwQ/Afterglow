@@ -148,15 +148,17 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee6407178c07e3f 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1493ef598 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-@@ -4,13 +4,50 @@
+@@ -4,13 +4,53 @@
  
  #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
  
 +#include <algorithm>
++#include <cmath>
 +#include <set>
++#include <string_view>
 +
 +#include "base/callback_list.h"
  #include "base/functional/bind.h"
@@ -169,6 +171,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/task/bind_post_task.h"
 +#include "base/task/current_thread.h"
++#include "base/time/time.h"
 +#include "chrome/app/chrome_command_ids.h"
 +#include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
 +#include "chrome/browser/download/download_core_service.h"
@@ -202,7 +205,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-@@ -18,6 +55,7 @@
+@@ -18,6 +58,7 @@
  #include "chrome/browser/ui/interaction/browser_elements.h"
  #include "chrome/browser/ui/location_bar/location_bar.h"
  #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -210,7 +213,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/toolbar/app_menu_model.h"
  #include "chrome/browser/ui/toolbar/back_forward_menu_model.h"
-@@ -27,26 +65,40 @@
+@@ -27,26 +68,40 @@
  #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
  #include "chrome/browser/ui/views/tab_search_bubble_host.h"
  #include "chrome/browser/ui/views/toolbar/app_menu.h"
@@ -253,7 +256,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
   public:
    WebUIBrowserGuestHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -58,16 +110,348 @@ class WebUIBrowserGuestHandler
+@@ -58,16 +113,414 @@ class WebUIBrowserGuestHandler
              render_frame_host,
              std::move(receiver),
              key),
@@ -287,9 +290,10 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
  
 +  mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{
 +      this};
++  using MediaAction = media_session::mojom::MediaSessionAction;
++  webui_browser::mojom::MediaPlayback playback_;
 +  bool controllable_ = false;
-+  bool playing_ = false;
-+  bool can_enter_pip_ = false;
++  bool published_ = false;
 +
    // webui_browser::mojom::GuestHandler
 +  void SetAutomaticPictureInPicture(bool enabled) override {
@@ -468,6 +472,42 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
 +    }
 +  }
 +
++  // The site may have changed tracks or withdrawn an action since the
++  // sidebar was painted. Check the current session before dispatching.
++  content::MediaSession* SessionForAction(MediaAction action) {
++    auto* session = CurrentMediaSession();
++    if (!session || !session->GetMediaSessionInfoSync()->is_controllable ||
++        !std::ranges::contains(session->GetMediaSessionActionsSync(), action)) {
++      return nullptr;
++    }
++    return session;
++  }
++
++  void ChangeTrack(bool next) override {
++    auto* session = SessionForAction(next ? MediaAction::kNextTrack
++                                          : MediaAction::kPreviousTrack);
++    if (!session) {
++      return;
++    }
++    if (next) {
++      session->NextTrack();
++    } else {
++      session->PreviousTrack();
++    }
++  }
++
++  void SeekTo(double seconds) override {
++    auto* session = SessionForAction(MediaAction::kSeekTo);
++    if (!session || !std::isfinite(seconds) || seconds < 0) {
++      return;
++    }
++    const auto position = session->GetMediaSessionPosition();
++    if (position && position->duration().is_positive() &&
++        !position->duration().is_max()) {
++      session->SeekTo(std::min(base::Seconds(seconds), position->duration()));
++    }
++  }
++
 +  void EnterPictureInPicture() override {
 +    auto* session = CurrentMediaSession();
 +    if (session && web_contents_->HasPictureInPictureVideo()) {
@@ -498,44 +538,73 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
 +    session->AddObserver(media_observer_.BindNewPipeAndPassRemote());
 +  }
 +
-+  // Keep titles and metadata out of the control channel. The sidebar already
-+  // has the title and favicon for tabs belonging to this window.
 +  void MediaSessionInfoChanged(
 +      media_session::mojom::MediaSessionInfoPtr info) override {
 +    controllable_ = info->is_controllable;
-+    playing_ = info->playback_state ==
-+               media_session::mojom::MediaPlaybackState::kPlaying;
++    playback_.playing = info->playback_state ==
++                        media_session::mojom::MediaPlaybackState::kPlaying;
 +    NotifyMedia();
 +  }
 +
 +  void MediaSessionActionsChanged(
-+      const std::vector<media_session::mojom::MediaSessionAction>& actions)
-+      override {
-+    can_enter_pip_ = std::ranges::contains(
-+        actions,
-+        media_session::mojom::MediaSessionAction::kEnterPictureInPicture);
++      const std::vector<MediaAction>& actions) override {
++    playback_.can_enter_pip =
++        std::ranges::contains(actions, MediaAction::kEnterPictureInPicture);
++    playback_.can_previous =
++        std::ranges::contains(actions, MediaAction::kPreviousTrack);
++    playback_.can_next =
++        std::ranges::contains(actions, MediaAction::kNextTrack);
++    playback_.can_seek = std::ranges::contains(actions, MediaAction::kSeekTo);
 +    NotifyMedia();
 +  }
 +
 +  void MediaSessionMetadataChanged(
-+      const std::optional<media_session::MediaMetadata>&) override {}
++      const std::optional<media_session::MediaMetadata>& metadata) override {
++    // Keep only the two display lines. Artwork and chapters stay in Chromium.
++    auto line = [](std::u16string_view text) {
++      return base::UTF16ToUTF8(text.substr(0, 512));
++    };
++    playback_.title = metadata ? line(metadata->title) : std::string();
++    playback_.artist = metadata ? line(metadata->artist) : std::string();
++    NotifyMedia();
++  }
 +  void MediaSessionImagesChanged(
 +      const base::flat_map<media_session::mojom::MediaSessionImageType,
 +                           std::vector<media_session::MediaImage>>&) override {}
 +  void MediaSessionPositionChanged(
-+      const std::optional<media_session::MediaPosition>&) override {}
++      const std::optional<media_session::MediaPosition>&) override {
++    NotifyMedia();
++  }
 +
 +  void MediaPictureInPictureChanged(bool) override { NotifyMedia(); }
 +
 +  void NotifyMedia() {
-+    if (!CurrentMediaSession()) {
++    if (!controllable_ && !published_) {
++      return;
++    }
++    auto* session = CurrentMediaSession();
++    if (!session) {
 +      return;
 +    }
 +    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents_.get());
 +    if (auto* page = GetOwnerPage(tab)) {
-+      page->MediaChanged(tabs_api::NodeId::FromTabHandle(tab->GetHandle()),
-+                         controllable_, playing_, can_enter_pip_,
-+                         web_contents_->HasPictureInPictureVideo());
++      const auto id = tabs_api::NodeId::FromTabHandle(tab->GetHandle());
++      const auto position = session->GetMediaSessionPosition();
++      if (!controllable_ || (position && position->end_of_media())) {
++        if (published_) {
++          page->MediaChanged(id, nullptr);
++          published_ = false;
++        }
++        return;
++      }
++      playback_.in_pip = web_contents_->HasPictureInPictureVideo();
++      const bool timed = position && position->duration().is_positive() &&
++                         !position->duration().is_max();
++      playback_.duration = timed ? position->duration().InSecondsF() : 0;
++      playback_.position = timed ? position->GetPosition().InSecondsF() : 0;
++      playback_.playback_rate = timed ? position->playback_rate() : 0;
++      page->MediaChanged(id, playback_.Clone());
++      published_ = true;
 +    }
 +  }
 +
@@ -603,7 +672,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
      content::NavigationController::LoadURLParams load_url_params(src);
      web_contents_->GetController().LoadURLWithParams(load_url_params);
    }
-@@ -81,7 +465,7 @@ class WebUIBrowserGuestHandler
+@@ -81,7 +534,7 @@ class WebUIBrowserGuestHandler
    }
  
    void GoBack() override {
@@ -612,7 +681,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
        web_contents_->GetController().GoBack();
      }
    }
-@@ -95,18 +479,27 @@ class WebUIBrowserGuestHandler
+@@ -95,18 +548,27 @@ class WebUIBrowserGuestHandler
    }
  
    void GoForward() override {
@@ -643,7 +712,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
      std::unique_ptr<PageInfoBubbleSpecification> specification =
          PageInfoBubbleSpecification::Builder(
              window_->GetLocationBar()->GetChipAnchor()->anchor,
-@@ -120,6 +513,17 @@ class WebUIBrowserGuestHandler
+@@ -120,6 +582,17 @@ class WebUIBrowserGuestHandler
    }
  
    void GetSecurityIcon(GetSecurityIconCallback callback) override {
@@ -661,7 +730,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
      auto* icon = &LocationBarModel::From(window_->browser())->GetVectorIcon();
      webui_browser::mojom::SecurityIcon icon_type;
      if (icon == &(features::IsRoundedIconsEnabled()
-@@ -162,8 +566,8 @@ class WebUIBrowserGuestHandler
+@@ -162,8 +635,8 @@ class WebUIBrowserGuestHandler
                               : omnibox::kOfflinePinOldIcon)) {
        icon_type = webui_browser::mojom::SecurityIcon::OfflinePin;
      } else {
@@ -672,7 +741,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
      }
      std::move(callback).Run(icon_type);
    }
-@@ -174,10 +578,161 @@ class WebUIBrowserGuestHandler
+@@ -174,10 +647,161 @@ class WebUIBrowserGuestHandler
    // services, causing a raw_ptr of WebContents dangling here, so use a weak
    // ptr instead.
    base::WeakPtr<content::WebContents> web_contents_;
@@ -834,7 +903,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
  // static
  void WebUIBrowserPageHandler::CreateForRenderFrameHost(
      content::RenderFrameHost& render_frame_host,
-@@ -192,19 +747,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -192,19 +816,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
      const tabs_api::NodeId& tab_id,
      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
      GetGuestIdForTabIdCallback callback) {
@@ -869,7 +938,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
      return;
    }
  
-@@ -219,6 +778,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +847,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1524,7 +1593,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1452,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1521,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -1535,7 +1604,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +1501,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +1570,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -1546,7 +1615,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +1515,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +1584,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -1593,7 +1662,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..410f8850ade0cc880eb1f0348ee64071
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +1577,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +1646,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),
