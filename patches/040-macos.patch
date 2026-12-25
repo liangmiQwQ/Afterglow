@@ -3592,6 +3592,196 @@ index 50e37bfe12f8d59b769d00dbd13ef74e2855aba8..8e55c1f88f94b5355b7468c4fc0462fb
      }
    }
  
+diff --git a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.h b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.h
+index 0cd9d96de17609451543c2ecec0d4e59c63c60f9..c6d0ddea9bb5cc992062339ec9cd00339c30156f 100644
+--- a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.h
++++ b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.h
+@@ -8,6 +8,7 @@
+ #include <queue>
+ 
+ #include "base/containers/queue.h"
++#include "base/timer/timer.h"
+ #include "ui/accelerated_widget_mac/accelerated_widget_mac_export.h"
+ #include "ui/gfx/ca_layer_result.h"
+ #include "ui/gfx/presentation_feedback.h"
+@@ -113,6 +114,9 @@ class ACCELERATED_WIDGET_MAC_EXPORT CALayerTreeCoordinator {
+ 
+  private:
+   void EnsureCAContextAndRootLayer();
++#if BUILDFLAG(IS_MAC)
++  void ReleasePreviousTree();
++#endif
+ 
+   const bool allow_remote_layers_ = true;
+   const bool allow_av_sample_buffer_display_layer_ = true;
+@@ -120,6 +124,10 @@ class ACCELERATED_WIDGET_MAC_EXPORT CALayerTreeCoordinator {
+   float scale_factor_ = 1;
+ #if BUILDFLAG(IS_MAC)
+   bool has_resized_since_last_swap_ = false;
++  // Keep the last displayed tree intact while drawing the next resize.
++  CAContext* __strong previous_context_ = nil;
++  std::unique_ptr<CARendererLayerTree> previous_tree_;
++  base::OneShotTimer release_previous_tree_;
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+   gfx::CALayerResult ca_layer_error_code_ = gfx::kCALayerSuccess;
+@@ -130,8 +138,7 @@ class ACCELERATED_WIDGET_MAC_EXPORT CALayerTreeCoordinator {
+ 
+   CAContext* __strong ca_context_;
+ 
+-  // The root CALayer to display the current frame. This does not change
+-  // over the lifetime of the object.
++  // The root CALayer for the current context.
+   CALayer* __strong root_ca_layer_;
+ 
+   BufferPresentedCallback buffer_presented_callback_;
+diff --git a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
+index aab161597d21e7b1b8f743618c5aad357dbe0d72..71bd393ea4031ca43fc7d5ead721173f256479ab 100644
+--- a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
++++ b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
+@@ -6,6 +6,8 @@
+ 
+ #import <AVFoundation/AVFoundation.h>
+ 
++#include <utility>
++
+ #include "base/logging.h"
+ #include "base/mac/mac_util.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -41,7 +43,20 @@
+       gl_make_current_callback_(gl_make_current_callback),
+       metal_device_(metal_device) {}
+ 
++#if BUILDFLAG(IS_MAC)
++void CALayerTreeCoordinator::ReleasePreviousTree() {
++  ScopedCAActionDisabler disabler;
++  previous_tree_.reset();
++  previous_context_ = nil;
++}
++#endif
++
+ CALayerTreeCoordinator::~CALayerTreeCoordinator() {
++#if BUILDFLAG(IS_MAC)
++  if (previous_context_) {
++    ReleasePreviousTree();
++  }
++#endif
+   // If the front frame has already been committed, its CALayer tree is active.
+   // We must explicitly pop and destroy it here under a ScopedCAActionDisabler
+   // to prevent triggering implicit CoreAnimation animations or transactions
+@@ -219,16 +234,21 @@
+   bool no_post_task_for_callback = true;
+ #if BUILDFLAG(IS_MAC)
+   no_post_task_for_callback = ui::SkipPostTaskForCallbacks();
+-  if (has_resized_since_last_swap_) {
+-    // Create a new CAContext for the new size. This allows new frame update at
+-    // the new size to be atomic with things like resizing the NSWindow.
+-    if (base::FeatureList::IsEnabled(features::kCAContextFenceOnResize) &&
+-        allow_remote_layers_) {
+-      params.ca_context_fence_mach_port.reset([ca_context_ createFencePort]);
+-      [ca_context_ setFencePort:params.ca_context_fence_mach_port.get()];
+-    }
+-    has_resized_since_last_swap_ = false;
++  if (has_resized_since_last_swap_ && ca_context_ &&
++      base::FeatureList::IsEnabled(features::kCAContextFenceOnResize)) {
++    // The host displays a remote context as soon as its layers change, even
++    // before the browser receives the new window size. Draw into a different
++    // context so the browser can switch hosts and resize in one transaction.
++    std::swap(previous_context_, ca_context_);
++    root_ca_layer_ = ca_context_.layer;
++    previous_tree_.swap(current_tree);
++
++    // Another frame at the same size can arrive before the browser switches
++    // hosts. Retire the spare after resizing stops, even on a static page.
++    release_previous_tree_.Start(FROM_HERE, base::Milliseconds(500), this,
++                                 &CALayerTreeCoordinator::ReleasePreviousTree);
+   }
++  has_resized_since_last_swap_ = false;
+ #endif
+   EnsureCAContextAndRootLayer();
+ 
+diff --git a/ui/accelerated_widget_mac/ca_layer_tree_unittest_mac.mm b/ui/accelerated_widget_mac/ca_layer_tree_unittest_mac.mm
+index 870779b44f3bd9e6a7fd2504b4cc1153d352734c..80bec032ecad2bc7d832d615e7677d440c66661f 100644
+--- a/ui/accelerated_widget_mac/ca_layer_tree_unittest_mac.mm
++++ b/ui/accelerated_widget_mac/ca_layer_tree_unittest_mac.mm
+@@ -8,19 +8,27 @@
+ #include <memory>
+ #include <optional>
+ 
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/test/scoped_feature_list.h"
++#include "base/test/task_environment.h"
++#include "base/test/test_future.h"
+ #include "components/metal_util/hdr_copier_layer.h"
+ #include "components/viz/common/resources/shared_image_format.h"
+ #include "gpu/GLES2/gl2extchromium.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "testing/gtest_mac.h"
+ #include "third_party/skia/include/core/SkColor.h"
++#include "ui/accelerated_widget_mac/ca_layer_tree_coordinator.h"
+ #include "ui/accelerated_widget_mac/ca_renderer_layer_tree.h"
+ #include "ui/base/cocoa/ca_backdrop_filter_api.h"
++#include "ui/base/cocoa/remote_layer_api.h"
++#include "ui/base/ui_base_features.h"
+ #include "ui/gfx/geometry/dip_util.h"
+ #include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/mac/io_surface.h"
++#include "ui/gfx/swap_result.h"
+ #include "ui/gl/ca_renderer_layer_params.h"
+ 
+ @interface CALayer (Private)
+@@ -101,6 +109,49 @@ void UpdateCALayerTree(std::unique_ptr<ui::CARendererLayerTree>& ca_layer_tree,
+ 
+ }  // namespace
+ 
++TEST(CALayerTreeCoordinatorTest, ResizeKeepsDisplayedFrameIntact) {
++  base::test::ScopedFeatureList feature_list(features::kCAContextFenceOnResize);
++  if (!ui::RemoteLayerAPISupported()) {
++    GTEST_SKIP();
++  }
++  base::test::SingleThreadTaskEnvironment tasks(
++      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
++  ui::CALayerTreeCoordinator coordinator(
++      false, base::DoNothing(), base::BindRepeating([] { return false; }), nil);
++  auto present = [&](int width) {
++    CALayerProperties properties;
++    properties.rect.set_width(width);
++    coordinator.Resize(properties.rect.size(), 1);
++    EXPECT_TRUE(ScheduleCALayer(coordinator.GetPendingCARendererLayerTree(),
++                                &properties));
++    base::test::TestFuture<gfx::SwapCompletionResult> swap;
++    coordinator.Present(swap.GetCallback(), base::DoNothing());
++    coordinator.CommitPresentedFrameToCA(base::Hertz(60),
++                                         base::TimeTicks::Now());
++    return swap.Get().ca_layer_params.ca_context_id;
++  };
++
++  const auto first = present(256);
++  ASSERT_NE(first, 0u);
++  CALayer* first_root = coordinator.root_ca_layer();
++  CALayer* visible = first_root.sublayers.firstObject;
++  ASSERT_TRUE(visible);
++
++  const auto second = present(320);
++  EXPECT_NE(first, second);
++  EXPECT_NE(first_root, coordinator.root_ca_layer());
++  // An animation can repaint before AppKit has switched away from the old host.
++  EXPECT_EQ(second, present(320));
++  EXPECT_EQ(visible.superlayer, first_root);
++
++  CALayer* second_root = coordinator.root_ca_layer();
++  EXPECT_EQ(first, present(280));
++  EXPECT_EQ(first_root, coordinator.root_ca_layer());
++  tasks.FastForwardUntilNoTasksRemain();
++  EXPECT_EQ(0u, second_root.sublayers.count);
++  EXPECT_EQ(1u, first_root.sublayers.count);
++}
++
+ class CALayerTreeTest : public testing::Test {
+  protected:
+   void SetUp() override { superlayer_ = [[CALayer alloc] init]; }
 diff --git a/ui/gl/init/BUILD.gn b/ui/gl/init/BUILD.gn
 index 8ecd6bdc7e37b45c586a0c7d14bbbaebb30a41ec..8e53599b070fa4d8d2ac059de5144f31c85d47d9 100644
 --- a/ui/gl/init/BUILD.gn

@@ -72,6 +72,9 @@ SERIES = {
         b"components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm",
         b"components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm",
         b"content/browser/renderer_host/browser_compositor_view_mac.mm",
+        b"ui/accelerated_widget_mac/ca_layer_tree_coordinator.h",
+        b"ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm",
+        b"ui/accelerated_widget_mac/ca_layer_tree_unittest_mac.mm",
     ),
     "050-navigation": (
         b"chrome/browser/chrome_content_browser_client.cc",
