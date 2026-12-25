@@ -88,6 +88,7 @@ const stableRow = directive(
 
 // A new Space takes a longer pull than a switch, measured before edge resistance.
 const newSpaceDistance = 144
+const favoriteHoverDelay = 400
 
 function commandOnly(event: KeyboardEvent | MouseEvent) {
   return event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
@@ -147,7 +148,7 @@ export class Sidebar {
   private pageEdge?: ReturnType<typeof splitEdge>
   private pageShare = 0.5
   private hoverTimer?: ReturnType<typeof globalThis.setTimeout>
-  private hovering?: Folder
+  private hovering?: Folder | HTMLElement
   private previewTimer?: ReturnType<typeof globalThis.setTimeout>
   private popover?: { folder?: Folder; position: string; query: string }
   private readonly unfolded = new Set<Folder>()
@@ -1419,8 +1420,7 @@ export class Sidebar {
   cancelDrag(rollback = true) {
     this.dragController?.abort()
     this.dragController = undefined
-    globalThis.clearTimeout(this.hoverTimer)
-    this.hovering = undefined
+    this.hoverDrop()
     if (rollback) {
       for (const folder of this.unfolded) {
         folder.expanded = false
@@ -1439,10 +1439,10 @@ export class Sidebar {
         copy.ariaHidden = 'true'
         copy.style.animation = 'none'
         const source = this.dragSource.getBoundingClientRect()
-        const bounds = card.getBoundingClientRect()
+        document.body.append(copy)
+        const bounds = copy.getBoundingClientRect()
         const x = source.left - bounds.left
         const y = source.top - bounds.top
-        document.body.append(copy)
         const animation = copy.animate(
           [
             { translate: '0 0', scale: 1, opacity: 1, easing: 'cubic-bezier(.18,.52,.34,1)' },
@@ -1468,16 +1468,24 @@ export class Sidebar {
     this.refresh()
   }
 
-  private hoverFolder(folder?: Folder) {
-    if (this.hovering === folder) {
+  private hoverDrop(item?: Folder | HTMLElement) {
+    if (this.hovering === item) {
       return
     }
-    this.hovering = folder
+    this.hovering = item
     globalThis.clearTimeout(this.hoverTimer)
-    if (folder && !folder.expanded) {
+    if (item instanceof HTMLElement) {
       this.hoverTimer = globalThis.setTimeout(() => {
-        this.unfolded.add(folder)
-        folder.expanded = true
+        // Releasing in place won't send another pointer move to select Favorites.
+        if (item.isConnected) {
+          this.target = item
+          this.markDrop(item, 'inside')
+        }
+      }, favoriteHoverDelay)
+    } else if (item && !item.expanded) {
+      this.hoverTimer = globalThis.setTimeout(() => {
+        this.unfolded.add(item)
+        item.expanded = true
         this.refresh()
       }, 520)
     }
@@ -1510,7 +1518,7 @@ export class Sidebar {
     this.target = undefined
     const { state, active } = this.session
     if (drag.external && hit?.closest('#address, aside header')) {
-      this.hoverFolder()
+      this.hoverDrop()
       const addressBar = document.querySelector<HTMLElement>('#address')
       this.target = addressBar ?? undefined
       this.markDrop(this.target, 'inside')
@@ -1518,9 +1526,17 @@ export class Sidebar {
     }
     if (!target) {
       this.markDrop()
-      this.hoverFolder()
+      const sidebar = hit?.closest('aside')
+      // The hidden overlay reserves no space and leaves external address drops alone.
+      const favorite = sidebar?.querySelector<HTMLElement>('.favorite-drop') ?? undefined
+      const box = favorite?.getBoundingClientRect()
+      this.hoverDrop(
+        box && drag.x >= box.left && drag.x < box.right && drag.y >= box.top && drag.y < box.bottom
+          ? favorite
+          : undefined
+      )
       const stage = document.querySelector('#stage')
-      if (!drag.external && !drag.folder && !hit?.closest('aside') && active && stage) {
+      if (!drag.external && !drag.folder && !sidebar && active && stage) {
         const panes = members(state, active)
         const moving = drag.tabs.flatMap(t => members(state, t))
         const incoming = new Set(moving).size
@@ -1543,7 +1559,7 @@ export class Sidebar {
         (folder && pathToFolder(state, folder.id).includes(drag.folder)))
     ) {
       this.markDrop()
-      this.hoverFolder()
+      this.hoverDrop()
       return
     }
     this.target = target
@@ -1584,7 +1600,7 @@ export class Sidebar {
     } else if (id === 'today' || id === 'pinned') {
       this.insertion = target.classList.contains('rule') ? 'before' : 'after'
     }
-    this.hoverFolder(this.insertion === 'inside' ? folder : undefined)
+    this.hoverDrop(this.insertion === 'inside' ? folder : undefined)
     this.markDrop(marker, this.splitDrop ?? this.insertion)
     if (
       state.haptics &&
@@ -1749,6 +1765,11 @@ export class Sidebar {
         const query = droppedSearch(data)
         if (query) {
           this.follow(e)
+          if (!this.target) {
+            data.dropEffect = 'none'
+            this.cancelDrag()
+            return
+          }
           const drag = this.drag
           const owner = this.session.current
           const { url } = await browserProxyFactory
@@ -1826,14 +1847,20 @@ export class Sidebar {
 
   dragPreview() {
     const drag = this.drag
-    if (!drag || drag.external) {
+    if (!drag) {
       return nothing
+    }
+    if (drag.external) {
+      return html`<div class="favorite-badge" aria-hidden="true"
+          style="left:${drag.x + 10}px;top:${drag.y + 10}px">${icon('star', 11)}</div>`
     }
     return html`${
       this.pageEdge
         ? html`<div class="page-drop ${this.pageEdge}" style="--share:${this.pageShare}" aria-hidden="true"></div>`
         : nothing
-    }<div class="lift" style="transform:${this.dragTransform(drag)}" aria-hidden="true">
+    }<div class="lift" aria-hidden="true"
+        style="transform:${this.dragTransform(drag)};--grab-x:${this.grab.x}px;--grab-y:${this.grab.y}px">
+      <div class="favorite-badge">${icon('star', 11)}</div>
       ${
         drag.folder
           ? html`<div class="lift-card">
@@ -2278,12 +2305,12 @@ export class Sidebar {
 
   private invitation() {
     const state = this.session.state
+    if (!state.invitation) {
+      return nothing
+    }
     const hide = () => {
       state.invitation = false
       this.session.changed()
-    }
-    if (!state.invitation && !this.drag?.external && !this.drag?.tabs.length) {
-      return nothing
     }
     return html`<div class="invite" data-drop="favorite"
         @contextmenu="${(e: MouseEvent) =>
@@ -2320,6 +2347,12 @@ export class Sidebar {
       ? state.docked || this.overlay
       : !state.toolbar && (!tab || !session.developerEnabled(tab))
     const toolbar = state.toolbar && (!tab || !developer(session, tab)) && !session.peek
+    const offerFavorite =
+      this.drag &&
+      !this.drag.folder &&
+      !session.limited &&
+      !state.invitation &&
+      outline.favorites.length === 0
     const showReloadMenu = !compact && !split && tab && developer(session, tab)
     const toggleLibrary = () => {
       this.panels.showLibrary(session.incognito ? 'Downloads' : undefined)
@@ -2408,6 +2441,11 @@ export class Sidebar {
         <div class="list-area">
           <div class="outline" data-space="${session.current.id}" data-appearance="${session.current.theme.appearance}">${this.outline(session.current, outline)}</div>
         </div>
+        ${
+          offerFavorite
+            ? html`<div class="favorite-drop" data-drop="favorite" aria-hidden="true"></div>`
+            : nothing
+        }
         <span class="space-edge" aria-hidden="true">${icon('plus', 21)}</span>`
       }
       ${this.players.render()}

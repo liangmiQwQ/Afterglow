@@ -279,11 +279,25 @@ header .reload-options {
 }
 
 .list-area {
+  anchor-name: --space-list;
   position: relative;
   flex: 1;
   min-height: 0;
   margin-top: 8px;
   overflow: clip;
+}
+
+.favorite-drop {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: anchor(--space-list top);
+  height: 36px;
+  visibility: hidden;
+}
+
+.favorite-drop[data-insertion] {
+  visibility: visible;
+  outline: none;
 }
 
 .private .list-area {
@@ -1062,16 +1076,26 @@ aside > footer {
 }
 
 .lift {
+  --card-width: calc(var(--width) - 16px);
+  --card-height: 36px;
   position: fixed;
   left: 0;
   top: 0;
   z-index: 120;
-  width: calc(var(--width) - 16px);
-  height: 36px;
+  width: var(--card-width);
+  height: var(--card-height);
   border-radius: 11px;
   box-shadow: 0 8px 25px rgb(0 0 0 / 22%);
   pointer-events: none;
   animation: lifted 105ms var(--curve);
+  transition-property: width, height, left, top;
+}
+
+.lift,
+.lift-card,
+.lift-card > :is(.favicon, .placeholder) {
+  transition-duration: 140ms;
+  transition-timing-function: var(--curve);
 }
 
 @keyframes lifted {
@@ -1088,6 +1112,7 @@ aside > footer {
   gap: 10px;
   align-items: center;
   padding: 0 10px;
+  transition-property: padding-inline, gap;
   background: light-dark(#f1f1f3, var(--panel));
   color: var(--ink);
   border-radius: inherit;
@@ -1096,8 +1121,12 @@ aside > footer {
     0 1px 2px rgb(0 0 0 / 14%);
 }
 
+.lift-card > :is(.favicon, .placeholder) {
+  transition-property: width, height, font-size, margin;
+}
+
 .lift:has(b) {
-  width: calc(var(--width) - 24px);
+  --card-width: calc(var(--width) - 24px);
 }
 
 .lift:has(b) .lift-card {
@@ -1127,6 +1156,62 @@ aside > footer {
   color: white;
   display: grid;
   place-items: center;
+}
+
+.favorite-badge {
+  position: fixed;
+  z-index: 121;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  color: var(--panel);
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--panel);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+
+.lift .favorite-badge {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+}
+
+.lift-card > span:last-child {
+  transition: opacity 80ms ease-out;
+}
+
+aside:has(.favorite-drop[data-insertion]) ~ .favorite-badge,
+aside:has(.favorite-drop[data-insertion]) ~ .lift .favorite-badge {
+  opacity: 1;
+}
+
+/* Shrink around the original grab point. Pointer motion stays on transform. */
+aside:has(.favorite-drop[data-insertion]) ~ .lift {
+  --tile-size: 47px;
+  width: var(--tile-size);
+  height: var(--tile-size);
+  left: calc(var(--grab-x) * (1 - var(--tile-size) / var(--card-width)));
+  top: calc(var(--grab-y) * (1 - var(--tile-size) / var(--card-height)));
+
+  .lift-card {
+    padding-inline: 13px;
+    gap: 0;
+  }
+
+  .lift-card > span:last-child {
+    opacity: 0;
+  }
+
+  :is(.favicon, .placeholder) {
+    width: 21px;
+    height: 21px;
+    font-size: 21px;
+    margin: 0;
+  }
 }
 
 .row[data-insertion='left']::after,

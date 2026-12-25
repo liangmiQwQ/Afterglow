@@ -102,7 +102,7 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c3908005f616de 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..387a08904cc35b6b329c3877f10010950fc7814c 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 @@ -2,68 +2,161 @@
@@ -318,7 +318,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +325,3794 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +325,3876 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -1117,6 +1117,15 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
 +      shell, ".new + .row + .row[data-current=true] + .row + .row"));
 +}
 +
++void DragWorkspaceRowTo(content::WebContents* shell, const gfx::Point& point) {
++  blink::WebMouseEvent move(blink::WebInputEvent::Type::kMouseMove,
++                            blink::WebInputEvent::kLeftButtonDown,
++                            base::TimeTicks::Now());
++  move.button = blink::WebMouseEvent::Button::kLeft;
++  move.SetPositionInWidget(point.x(), point.y());
++  shell->GetPrimaryMainFrame()->GetRenderWidgetHost()->ForwardMouseEvent(move);
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, DragBackgroundRowAfterActivation) {
 +  const auto first = embedded_https_test_server().GetURL("/title1.html");
 +  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first));
@@ -1147,6 +1156,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
 +  const gfx::Point end(80, positions.ExtractList()[1].GetInt());
 +  using Type = blink::WebInputEvent::Type;
 +  constexpr auto left = blink::WebMouseEvent::Button::kLeft;
++  content::WaitForHitTestData(shell->GetPrimaryMainFrame());
 +  content::SimulateMouseEvent(shell, Type::kMouseDown, left, start);
 +  ASSERT_TRUE(
 +      WaitForWorkspaceSelector(shell, ".new + .row + .row[data-current=true]"));
@@ -1158,18 +1168,90 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
 +    window.dispatchEvent(new Event('blur'));
 +    window.dispatchEvent(new Event('focus'));
 +  )JS"));
-+  blink::WebMouseEvent move(Type::kMouseMove,
-+                            blink::WebInputEvent::kLeftButtonDown,
-+                            base::TimeTicks::Now());
-+  move.button = left;
-+  move.SetPositionInWidget(end.x(), end.y());
-+  shell->GetPrimaryMainFrame()->GetRenderWidgetHost()->ForwardMouseEvent(move);
++  DragWorkspaceRowTo(shell, end);
 +  ASSERT_TRUE(WaitForWorkspaceSelector(shell, "body.dragging .lift"));
 +  content::SimulateMouseEvent(shell, Type::kMouseUp, left, end);
 +  EXPECT_TRUE(WaitForWorkspaceSelector(
 +      shell, "body:not(.dragging) .new + .row[data-current=true] + .row"));
 +  EXPECT_EQ(original, model->GetActiveWebContents());
 +  EXPECT_EQ(2, model->count());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, DragFirstFavoriteAfterDismissal) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  OpenTransferTab();
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())
++                    ->GetWebUIBrowserUI()
++                    ->web_ui()
++                    ->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell, ".invite button"));
++  ASSERT_TRUE(content::ExecJs(
++      shell, "document.querySelector('.invite button').click()"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      shell, "body:not(:has(.invite)) .new + .row[data-current=true] + .row"));
++  ASSERT_TRUE(content::ExecJs(shell, R"JS(
++    Promise.all(document.querySelector('.outline').getAnimations({subtree: true})
++        .map(animation => animation.finished.catch(() => {})))
++  )JS"));
++  const auto row = WorkspaceCenter(shell, ".new + .row + .row");
++  const auto heading = WorkspaceCenter(shell, ".outline .heading");
++  const auto top = content::EvalJs(shell, R"JS(
++    Math.round(document.querySelector('.outline .heading').getBoundingClientRect().top)
++  )JS");
++  const gfx::Point above(heading.x(), top.ExtractInt() - 4);
++  using Type = blink::WebInputEvent::Type;
++  constexpr auto left = blink::WebMouseEvent::Button::kLeft;
++  content::WaitForHitTestData(shell->GetPrimaryMainFrame());
++  content::SimulateMouseEvent(shell, Type::kMouseDown, left, row);
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(shell, ".new + .row + .row[data-current=true]"));
++  DragWorkspaceRowTo(shell, WorkspaceCenter(shell, ".new + .row"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell, "body.dragging .lift"));
++  ASSERT_EQ(false,
++            content::EvalJs(shell, "!!document.querySelector('.invite')"));
++  EXPECT_EQ(row, WorkspaceCenter(shell, ".new + .row + .row"));
++
++  constexpr char target[] = "[data-drop=favorite][data-insertion=inside]";
++  DragWorkspaceRowTo(shell, above);
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      shell, "body.dragging:not(:has([data-insertion]))"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell, target));
++  EXPECT_EQ(heading, WorkspaceCenter(shell, ".outline .heading"));
++  ASSERT_EQ(true, content::EvalJs(shell, R"JS(
++    (async () => {
++      const card = document.querySelector('.lift');
++      await Promise.all(card.getAnimations({subtree: true}).map(a => a.finished));
++      const visible = selector =>
++          card.querySelector(selector).checkVisibility({opacityProperty: true});
++      return card.offsetWidth === card.offsetHeight && card.offsetWidth < 60 &&
++          visible('.favorite-badge') && visible('.favicon, .placeholder');
++    })()
++  )JS"));
++  // The pressed row can scale slightly. The tile must follow the exact delta.
++  const auto tile = WorkspaceCenter(shell, ".lift");
++  EXPECT_NEAR(above.x(), tile.x(), 1);
++  EXPECT_NEAR(above.y(), tile.y(), 1);
++  const gfx::Point moved(above.x() + 48, above.y());
++  DragWorkspaceRowTo(shell, moved);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return WorkspaceCenter(shell, ".lift") - tile == moved - above; }));
++  DragWorkspaceRowTo(shell, heading);
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(shell, ".heading[data-insertion=after]"));
++  EXPECT_EQ(true, content::EvalJs(shell, R"JS(
++    (async () => {
++      const card = document.querySelector('.lift');
++      await Promise.all(card.getAnimations({subtree: true}).map(a => a.finished));
++      return card.offsetWidth === document.querySelector('.new + .row').offsetWidth;
++    })()
++  )JS"));
++  DragWorkspaceRowTo(shell, above);
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell, target));
++  // The pointer stays still between the delayed reveal and release.
++  content::SimulateMouseEvent(shell, Type::kMouseUp, left, above);
++  EXPECT_TRUE(
++      WaitForWorkspaceSelector(shell, ".tiles .tile[data-current=true]"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSearchDropPosition) {
@@ -4113,7 +4195,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +4299,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +4381,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -4144,7 +4226,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +4341,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +4423,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -4169,7 +4251,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +4365,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +4447,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -4178,7 +4260,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +4374,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +4456,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -4207,7 +4289,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +4527,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4609,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -4225,7 +4307,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3ea8701e244d5037e54180f7d3c39080
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +4566,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4648,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
