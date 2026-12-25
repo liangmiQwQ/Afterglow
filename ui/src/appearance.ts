@@ -266,7 +266,12 @@ function gradient(frame: WindowMaterial, [first, second, third]: string[]) {
   }
 }
 
-export function material(saved: Theme, dark: boolean, incognito: boolean, little = false) {
+export function material(
+  saved: Theme,
+  dark: boolean,
+  incognito: boolean,
+  { little = false, onRight = false } = {}
+) {
   const theme = incognito ? saved : primaryTheme(resolveTheme(saved))
   // Little keeps the Space accent for "Open in" over plain native frost.
   const opacity = little ? 0 : glassOpacity(theme)
@@ -274,12 +279,13 @@ export function material(saved: Theme, dark: boolean, incognito: boolean, little
   const colors = (night: boolean) => (incognito ? ['#0d0f13', '#0d0f13'] : stops(theme, night))
   const lightStops = colors(false)
   const darkStops = colors(true)
+  const originX = lightStops.length === 3 ? 12 : 68
   const frame: WindowMaterial = {
     light: lightStops.map(pack),
     dark: darkStops.map(pack),
-    // Rotating the picker changes hue. Keep the primary at the top left.
-    angle: 125,
-    originX: lightStops.length === 3 ? 12 : 68,
+    // Keep the primary color behind the sidebar and the third behind its footer.
+    angle: onRight ? 235 : 125,
+    originX: onRight ? 100 - originX : originX,
     originY: lightStops.length === 3 ? 94 : 69,
     intensity: incognito ? 94 : opacity,
     appearance: incognito ? 'dark' : theme.appearance
@@ -300,9 +306,13 @@ function mixColor(from: string, to: string, progress: number) {
 
 // Resolve each Space's own appearance before blending.
 // Both variants use the mix since the window keeps its appearance until release.
-export function blendMaterial({ from, to, progress }: ThemeBlend, systemDark: boolean) {
-  const a = material(from, isDark(from, systemDark), false)
-  const b = material(to, isDark(to, systemDark), false)
+export function blendMaterial(
+  { from, to, progress }: ThemeBlend,
+  systemDark: boolean,
+  onRight = false
+) {
+  const a = material(from, isDark(from, systemDark), false, { onRight })
+  const b = material(to, isDark(to, systemDark), false, { onRight })
   const intensity = lerp(a.frame.intensity, b.frame.intensity, progress)
   const weight = (b.frame.intensity * progress) / intensity
   const colors = [

@@ -181,6 +181,11 @@ it('Sends only changed rows for 5,000 tabs and rebalances exhausted gaps safely'
   const resize = tracker.capture(state)
   assert.equal(resize.layout?.sidebar, 323)
   assert.equal(resize.tabs.length, 0)
+  assert.equal(resize.layout.sidebarOnRight, false)
+  state.sidebarOnRight = true
+  const switched = tracker.capture(state)
+  assert.equal(switched.layout?.sidebarOnRight, true)
+  assert.equal(switched.tabs.length, 0)
   state.tabs.unshift(state.tabs.pop()!)
   const move = tracker.capture(state)
   assert.equal(move.tabs.length, 1)

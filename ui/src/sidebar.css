@@ -2,7 +2,6 @@ aside {
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  left: 0;
   width: var(--width);
   z-index: 4;
   overflow: hidden;
@@ -15,7 +14,7 @@ aside input {
 }
 
 .undocked aside {
-  transform: translateX(-102%);
+  transform: translateX(calc(102% * var(--sidebar-direction)));
 }
 
 .library-open aside {
@@ -27,7 +26,6 @@ aside input {
   display: none;
   cursor: default;
   width: 9px;
-  left: 0;
   z-index: 3;
 }
 
@@ -38,8 +36,8 @@ aside input {
 }
 
 .undocked:not(.library-open) aside {
-  inset: 5px auto 5px 0;
-  transform: translateX(-100%);
+  inset-block: 5px;
+  transform: translateX(calc(100% * var(--sidebar-direction)));
   visibility: hidden;
   transition:
     transform var(--retract),
@@ -53,7 +51,7 @@ aside input {
 }
 
 .undocked.overlay:not(.library-open) aside {
-  transform: translateX(5px);
+  transform: translateX(calc(-5px * var(--sidebar-direction)));
   visibility: visible;
   transition: transform var(--reveal);
 }
@@ -62,6 +60,11 @@ aside input {
   width: 8px;
   right: 0;
   -webkit-app-region: no-drag;
+}
+
+.sidebar-right .seam {
+  left: 0;
+  right: auto;
 }
 
 /* AO shows a four-point line centered in the wider resize target. */
@@ -107,18 +110,37 @@ footer {
 
 header {
   height: 46px;
-  padding: 2px 6px 0 77px;
+  padding: 2px 6px 0 var(--controls, 77px);
   gap: 2px;
   -webkit-app-region: drag;
 }
 
+aside header {
+  /* Center the toggle between the last traffic light and navigation.
+     Cap the gap so a wider sidebar still leaves room to drag the window. */
+  --controls: clamp(84px, 50% - 28px, 96px);
+}
+
 .compact header {
   gap: 0;
-  padding-left: 72px;
+  justify-content: space-evenly;
+  --controls: 78px;
+}
+
+.compact header .spacer {
+  display: none;
 }
 
 .browser-fullscreen aside header {
-  padding-left: 13px;
+  --controls: 13px;
+}
+
+.sidebar-right aside header {
+  padding-inline: 6px var(--controls);
+}
+
+aside header button.icon {
+  flex-shrink: 1;
 }
 
 .compact header button {
@@ -1231,8 +1253,8 @@ aside:has(.favorite-drop[data-insertion]) ~ .lift {
 
 .page-drop {
   position: fixed;
-  inset: calc(var(--outer) + 4px) calc(var(--outer) + var(--side) + 4px) calc(var(--outer) + 4px)
-    calc(var(--inset) + 4px);
+  inset: calc(var(--outer) + 4px) calc(var(--stage-right) + 4px) calc(var(--outer) + 4px)
+    calc(var(--stage-left) + 4px);
   z-index: 3;
   pointer-events: none;
 }

@@ -148,7 +148,7 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1493ef598 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f3527d569 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 @@ -4,13 +4,53 @@
@@ -741,7 +741,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
      }
      std::move(callback).Run(icon_type);
    }
-@@ -174,10 +647,161 @@ class WebUIBrowserGuestHandler
+@@ -174,10 +647,162 @@ class WebUIBrowserGuestHandler
    // services, causing a raw_ptr of WebContents dangling here, so use a weak
    // ptr instead.
    base::WeakPtr<content::WebContents> web_contents_;
@@ -894,6 +894,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
 +    bool overlay,
 +    const std::string& appearance,
 +    double sidebar_width,
++    bool sidebar_on_right,
 +    bool muted,
 +    bool watch_sidebar_edge,
 +    bool allow_space_swipes,
@@ -903,7 +904,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
  // static
  void WebUIBrowserPageHandler::CreateForRenderFrameHost(
      content::RenderFrameHost& render_frame_host,
-@@ -192,19 +816,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -192,19 +817,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
      const tabs_api::NodeId& tab_id,
      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
      GetGuestIdForTabIdCallback callback) {
@@ -938,7 +939,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
      return;
    }
  
-@@ -219,6 +847,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +848,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1593,7 +1594,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1521,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1522,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -1604,7 +1605,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +1570,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +1571,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -1615,7 +1616,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +1584,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +1585,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -1662,7 +1663,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..d714cc80b31d406aab42535fdc0777d1
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +1646,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +1647,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),
@@ -1932,7 +1933,7 @@ index a334f467b158c77378e264e8a259a938651618cf..a8e63582fb35ec21616b28b210d37cd8
  
  contextual_search::ContextualSearchSessionHandle*
 diff --git a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
-index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a7934143b5fecf 100644
+index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba6e890bb0 100644
 --- a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
 +++ b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
 @@ -4,21 +4,60 @@
@@ -2017,7 +2018,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
  }
  
  void WebUIStubLocationBar::SaveStateToContents(content::WebContents* contents) {
-@@ -101,20 +143,56 @@ content::WebContents* WebUIStubLocationBar::GetWebContents() {
+@@ -101,20 +143,60 @@ content::WebContents* WebUIStubLocationBar::GetWebContents() {
  }
  
  LocationBarModel* WebUIStubLocationBar::GetLocationBarModel() {
@@ -2039,8 +2040,12 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
 +    }
 +  }
 +  if (auto* element = GetAnchorOrNull()) {
++    const bool on_right =
++        element->GetScreenBounds().CenterPoint().x() >
++        window_->widget()->GetWindowBoundsInScreen().CenterPoint().x();
 +    return {{views::BubbleAnchor(element), std::nullopt,
-+             views::BubbleBorder::TOP_LEFT}};
++             on_right ? views::BubbleBorder::TOP_RIGHT
++                      : views::BubbleBorder::TOP_LEFT}};
 +  }
 +  auto* widget = window_->widget();
 +  if (!widget || widget->IsClosed() || !widget->client_view()) {
@@ -2071,8 +2076,8 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
 +  if (!element) {
 +    return nullptr;
 +  }
-+  // The popup aligns to the icon's leading edge. During a sidebar slide or
-+  // window move its center may already be inside while that edge is outside.
++  // During a sidebar slide or window move the center may already be inside
++  // while the edge used to anchor the popup is still outside.
 +  const gfx::Rect icon = element->GetScreenBounds();
 +  return !icon.IsEmpty() && widget->GetWindowBoundsInScreen().Contains(icon)
 +             ? element
@@ -2080,7 +2085,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
  }
  
  BrowserWindowInterface* WebUIStubLocationBar::GetBrowser() {
-@@ -125,30 +203,82 @@ Profile* WebUIStubLocationBar::GetProfile() {
+@@ -125,30 +207,82 @@ Profile* WebUIStubLocationBar::GetProfile() {
    return window_->browser()->GetProfile();
  }
  
@@ -2173,7 +2178,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
  }
  
  bool WebUIStubLocationBar::IsEditingOrEmpty() const {
-@@ -171,12 +301,18 @@ void WebUIStubLocationBar::InvalidateLayout() {
+@@ -171,12 +305,18 @@ void WebUIStubLocationBar::InvalidateLayout() {
  }
  
  gfx::Rect WebUIStubLocationBar::Bounds() const {
@@ -2195,7 +2200,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
    return gfx::Rect();
  }
  
-@@ -191,7 +327,11 @@ gfx::Size WebUIStubLocationBar::PreferredSize() const {
+@@ -191,7 +331,11 @@ gfx::Size WebUIStubLocationBar::PreferredSize() const {
  }
  
  void WebUIStubLocationBar::Update(content::WebContents* contents) {
@@ -2208,7 +2213,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..a63fd689c321ce80e849bbe6e5a79341
  }
  
  void WebUIStubLocationBar::ResetTabState(content::WebContents* contents) {
-@@ -209,5 +349,9 @@ LocationBarTesting* WebUIStubLocationBar::GetLocationBarForTesting() {
+@@ -209,5 +353,9 @@ LocationBarTesting* WebUIStubLocationBar::GetLocationBarForTesting() {
  }
  
  void WebUIStubLocationBar::AnnounceAlert(const std::u16string& announcement) {

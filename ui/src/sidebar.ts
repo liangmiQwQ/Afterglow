@@ -248,6 +248,10 @@ export class Sidebar {
     return Math.min(this.session.state.sidebar, Math.max(164, innerWidth - 320))
   }
 
+  get onRight() {
+    return !this.session.little && this.session.state.sidebarOnRight
+  }
+
   // The empty canvas needs navigation even after hover, Escape or window blur.
   get overlay() {
     return !this.session.state.docked && (this.emptyCanvas || this.temporaryOverlay)
@@ -342,8 +346,8 @@ export class Sidebar {
     trackPointer(
       e,
       event => {
-        const x = initial + event.clientX - start
-        const position = sidebarPosition(x, initial)
+        const width = initial + (this.onRight ? start - event.clientX : event.clientX - start)
+        const position = sidebarPosition(width, initial)
         if (state.haptics && ((!atLimit && position.limited) || state.docked !== position.docked)) {
           browserProxyFactory.getInstance().handler.alignmentHaptic()
         }
@@ -372,7 +376,7 @@ export class Sidebar {
   }
 
   private resizeKey(e: KeyboardEvent) {
-    const step = e.shiftKey ? 1 : 10
+    const step = (e.shiftKey ? 1 : 10) * (this.onRight ? -1 : 1)
     const sizes: Record<string, number> = {
       ArrowLeft: this.width - step,
       ArrowRight: this.width + step,
@@ -2354,6 +2358,21 @@ export class Sidebar {
       !state.invitation &&
       outline.favorites.length === 0
     const showReloadMenu = !compact && !split && tab && developer(session, tab)
+    const toggle = compact
+      ? nothing
+      : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)
+    const actions = html`
+        ${split || toolbar ? nothing : navigation(session, tab, compact)}
+        ${
+          showReloadMenu
+            ? html`<button class="reload-options" title="Reload Options"
+            aria-label="Reload Options" @click="${(e: MouseEvent) => this.reloadMenu(e, tab)}">
+          ${glyph('disclosure', 13)}
+        </button>`
+            : nothing
+        }
+        ${compact && !split ? button('dots', 'More', (e: MouseEvent) => this.createMenu(e)) : nothing}
+    `
     const toggleLibrary = () => {
       this.panels.showLibrary(session.incognito ? 'Downloads' : undefined)
     }
@@ -2392,18 +2411,9 @@ export class Sidebar {
               }
         }">
       <header>
-        ${compact ? nothing : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)}
+        ${this.onRight ? actions : toggle}
         <div class="spacer"></div>
-        ${split || toolbar ? nothing : navigation(session, tab, compact)}
-        ${
-          showReloadMenu
-            ? html`<button class="reload-options" title="Reload Options"
-            aria-label="Reload Options" @click="${(e: MouseEvent) => this.reloadMenu(e, tab)}">
-          ${glyph('disclosure', 13)}
-        </button>`
-            : nothing
-        }
-        ${compact && !split ? button('dots', 'More', (e: MouseEvent) => this.createMenu(e)) : nothing}
+        ${this.onRight ? toggle : actions}
       </header>
       ${
         this.panels.draft

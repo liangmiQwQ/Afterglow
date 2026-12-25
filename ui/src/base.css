@@ -51,6 +51,11 @@
   --inset: var(--sidebar-inset);
   --side: 0px;
   --outer: 10px;
+  --stage-left: var(--inset);
+  --stage-right: calc(var(--outer) + var(--side));
+  --library-shift: max(0px, var(--inset) - var(--sidebar-inset));
+  --sidebar-direction: -1;
+  --sidebar-gradient: 90deg;
   --radius: 6px;
   --canvas: rgb(255 255 255 / calc(16% - 12% * var(--night)));
   --curve: cubic-bezier(0.19, 0.57, 0.35, 1);
@@ -80,6 +85,13 @@
   --material:
     radial-gradient(ellipse at var(--origin), var(--third), transparent 76%),
     linear-gradient(var(--angle), var(--start), var(--end));
+}
+
+:root.sidebar-right {
+  --stage-left: var(--outer);
+  --stage-right: calc(var(--inset) + var(--side));
+  --sidebar-direction: 1;
+  --sidebar-gradient: 270deg;
 }
 
 /* Each list keeps its own contrast as it crosses the shared background. */
@@ -238,6 +250,14 @@ body {
 /* Continue the frame's gradient at the floating sidebar's inset. */
 .undocked:not(.library-open) aside::before {
   background-position: -5px -5px;
+}
+
+.sidebar-right .library.departing::before {
+  background-position: right top;
+}
+
+.sidebar-right.undocked:not(.library-open) aside::before {
+  background-position: right -5px top -5px;
 }
 
 :root.ready:not(.adjusting, .space-swiping) .library.departing::before,

@@ -265,10 +265,13 @@ export class Library {
       snapshot.classList.add('departing')
       document.body.append(snapshot)
       snapshot.querySelector('.library-results')!.scrollTop = scrollTop
-      const exit = snapshot.animate([{ transform }, { transform: 'translateX(-100%)' }], {
-        duration: 125,
-        easing: 'ease-out'
-      })
+      const exit = snapshot.animate(
+        [{ transform }, { transform: 'translateX(calc(100% * var(--sidebar-direction)))' }],
+        {
+          duration: 125,
+          easing: 'ease-out'
+        }
+      )
       const remove = () => snapshot.remove()
       exit.addEventListener('finish', remove)
       exit.addEventListener('cancel', remove)
@@ -605,7 +608,7 @@ export class Library {
           <button aria-pressed="${name === this.category}" @click="${() => this.show(name)}">
           ${icon(categories[name], 24)}${name}</button>`
           )}
-        ${button('back', 'Close Library', () => {
+        ${button(this.session.state.sidebarOnRight ? 'forward' : 'back', 'Close Library', () => {
           this.hide()
           this.session.focus()
         })}

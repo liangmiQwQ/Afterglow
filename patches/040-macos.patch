@@ -897,7 +897,7 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056354276a9 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..346287021a51e5b4a7261096d658daad3c65f41b 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 @@ -5,29 +5,129 @@
@@ -1136,7 +1136,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
  bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    // |event.skip_if_unhandled| is true when it shouldn't be handled by the
    // browser if it was ignored by the renderer. See http://crbug.com/41018016.
-@@ -54,8 +253,1277 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -54,8 +253,1301 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
    return event.os_event && event.os_event.Get().type == NSEventTypeKeyDown;
  }
  
@@ -1186,8 +1186,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +  return [name stringByAppendingString:key];
 +}
 +
-+}  // namespace
-+
+ }  // namespace
+ 
 +// A previously registered action must not launch while its replacement
 +// shortcut is being entered in chrome://extensions/shortcuts.
 +@interface AfterglowCommandDispatcherDelegate : ChromeCommandDispatcherDelegate
@@ -1203,25 +1203,28 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +}
 +@end
 +
++// AppKit positions the standard buttons and the sharing indicator as a unit.
++// The group offset is independent of the space reserved for titlebar controls.
++@interface NSWindow (AfterglowWindowButtons)
++@property(nonatomic) NSSize standardWindowButtonGroupOffset;
++@end
++
 +@interface AfterglowFrameMaterial : AfterglowWindowTint
 +- (void)setControlsVisible:(BOOL)visible
 +                   overlay:(BOOL)overlay
-+              sidebarWidth:(CGFloat)sidebarWidth;
++              sidebarWidth:(CGFloat)sidebarWidth
++            sidebarOnRight:(BOOL)sidebarOnRight;
 +@end
 +
 +@implementation AfterglowFrameMaterial {
++  // Wait for the first ConfigureFrame before showing the buttons. The saved
++  // sidebar edge isn't known yet when AppKit first attaches the window.
 +  BOOL _showControls;
 +  BOOL _overlay;
 +  BOOL _configured;
 +  BOOL _retracting;
++  BOOL _sidebarOnRight;
 +  NSUInteger _slide;
-+}
-+
-+- (instancetype)initWithFrame:(NSRect)frame {
-+  if ((self = [super initWithFrame:frame])) {
-+    _showControls = YES;
-+  }
-+  return self;
 +}
 +
 +- (void)viewWillMoveToWindow:(NSWindow*)window {
@@ -1255,7 +1258,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +
 +- (void)setControlsVisible:(BOOL)visible
 +                   overlay:(BOOL)overlay
-+              sidebarWidth:(CGFloat)sidebarWidth {
++              sidebarWidth:(CGFloat)sidebarWidth
++            sidebarOnRight:(BOOL)sidebarOnRight {
 +  NSWindow* window = self.window;
 +  const BOOL changed = visible != _showControls;
 +  const BOOL floating = visible ? overlay : _overlay;
@@ -1265,7 +1269,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +      !window.inLiveResize && !(window.styleMask & NSWindowStyleMaskFullScreen);
 +  _configured = YES;
 +  _showControls = visible;
-+  _overlay = overlay;
++  _overlay = floating;
++  _sidebarOnRight = sidebarOnRight;
 +  if (!changed) {
 +    [self updateControls];
 +    return;
@@ -1275,7 +1280,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +  // A reversed slide starts at the actual presentation position.
 +  NSString* key = @"AfterglowSidebar";
 +  const CGFloat hidden =
-+      -std::clamp(sidebarWidth, 164.0, 500.0) - (floating ? 5 : 0);
++      (sidebarOnRight ? 1 : -1) *
++      (std::clamp(sidebarWidth, 164.0, 500.0) + (floating ? 5 : 0));
 +  CALayer* first = [window standardWindowButton:NSWindowCloseButton].layer;
 +  const CGFloat from = [first animationForKey:key] && first.presentationLayer
 +                           ? first.presentationLayer.transform.m41
@@ -1352,38 +1358,35 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +  [CATransaction commit];
 +}
 +
-+// Move the standard buttons with the sidebar. AppKit draws all button states
-+// and handles both positioning and visibility in full screen.
 +- (void)updateControls {
 +  NSWindow* window = self.window;
-+  if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) {
++  if (!window) {
 +    return;
 +  }
-+  const BOOL visible = _showControls || _retracting;
-+  const CGFloat offset = _overlay ? 5 : 0;
++  const bool fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
++  if ([window
++          respondsToSelector:@selector(setStandardWindowButtonGroupOffset:)]) {
++    // Reflect the group's center (43pt), preserving AppKit's button order.
++    const CGFloat inset = _overlay ? 5 : 0;
++    const CGFloat x =
++        _sidebarOnRight ? NSWidth(window.frame) - 2 * 43 - inset : inset;
++    const NSSize offset = fullscreen ? NSZeroSize : NSMakeSize(x, -inset);
++    if (!NSEqualSizes(window.standardWindowButtonGroupOffset, offset)) {
++      window.standardWindowButtonGroupOffset = offset;
++    }
++  }
++  if (fullscreen) {
++    return;
++  }
++  const BOOL hidden = !_showControls && !_retracting;
 +  [CATransaction begin];
 +  [CATransaction setDisableActions:YES];
 +  for (NSWindowButton type : kTrafficLights) {
 +    NSButton* control = [window standardWindowButton:type];
-+    if (!control) {
-+      continue;
++    if (control.hidden != hidden) {
++      control.hidden = hidden;
 +    }
-+    control.hidden = !visible;
-+    if (!visible) {
-+      continue;
-+    }
-+    NSRect bounds = control.frame;
-+    const CGFloat center_x = 20 + type * 23 + offset;
-+    const CGFloat center_y = 24 + offset;
-+    bounds.origin.x = center_x - NSWidth(bounds) / 2;
-+    bounds.origin.y = (control.superview.isFlipped
-+                           ? center_y
-+                           : NSHeight(control.superview.bounds) - center_y) -
-+                      NSHeight(bounds) / 2;
-+    if (!NSEqualRects(control.frame, bounds)) {
-+      control.frame = bounds;
-+    }
-+    if (!control.layer) {
++    if (!hidden && !control.layer) {
 +      control.wantsLayer = YES;
 +    }
 +  }
@@ -1677,8 +1680,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +      });
 +  return match && match->page() ? match : nullptr;
 +}
- }  // namespace
- 
++}  // namespace
++
 +void WebUIBrowserPageHandler::ClaimTab(const std::string& id,
 +                                       const std::string& family,
 +                                       ClaimTabCallback callback) {
@@ -1833,12 +1836,22 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +
 +namespace {
 +
++bool InSidebar(CGFloat x,
++               CGFloat width,
++               bool on_right,
++               CGFloat start,
++               CGFloat end) {
++  return on_right ? x >= width - end && x < width - start
++                  : x >= start && x < end;
++}
++
 +// A SurfaceEmbed can take the next move without a DOM pointerleave on the
 +// resize handle. Only report crossings within the docked sidebar's window.
 +base::ScopedClosureRunner ObserveDockedSidebar(
 +    NSWindow* window,
 +    base::WeakPtr<WebUIBrowserUI> controller,
-+    CGFloat width) {
++    CGFloat width,
++    bool on_right) {
 +  __weak NSWindow* target = window;
 +  __block std::optional<bool> inside;
 +  auto moved = ^NSEvent*(NSEvent* event) {
@@ -1846,8 +1859,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +    if (!owner || event.window != owner) {
 +      return event;
 +    }
-+    const CGFloat x = event.locationInWindow.x;
-+    const bool near = x >= 0 && x < width;
++    const bool near = InSidebar(event.locationInWindow.x, NSWidth(owner.frame),
++                                on_right, 0, width);
 +    if (inside != near && controller && controller->page()) {
 +      inside = near;
 +      controller->page()->SidebarEdgeChanged(near);
@@ -1870,7 +1883,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +    NSWindow* window,
 +    base::WeakPtr<WebUIBrowserUI> controller,
 +    CGFloat extent,
-+    bool overlay) {
++    bool overlay,
++    bool on_right) {
 +  __weak NSWindow* target = window;
 +  __block bool near_edge = overlay;
 +  auto update = ^{
@@ -1884,10 +1898,11 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +    // On reveal, track the full sidebar. Input over a SurfaceEmbed may
 +    // bypass the shell entirely, leaving its DOM hover state stale.
 +    const CGFloat outside = near_edge ? 24 : 16;
-+    const bool near = owner.keyWindow && !owner.inLiveResize &&
-+                      !owner.attachedSheet && !NSEvent.pressedMouseButtons &&
-+                      point.x >= -outside && point.x < extent && point.y >= 0 &&
-+                      point.y < NSHeight(owner.frame);
++    const bool near =
++        owner.keyWindow && !owner.inLiveResize && !owner.attachedSheet &&
++        !NSEvent.pressedMouseButtons &&
++        InSidebar(point.x, NSWidth(owner.frame), on_right, -outside, extent) &&
++        point.y >= 0 && point.y < NSHeight(owner.frame);
 +    if (near != near_edge) {
 +      near_edge = near;
 +      controller->page()->SidebarEdgeChanged(near);
@@ -1922,8 +1937,9 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +base::ScopedClosureRunner ObserveSpaceSwipes(
 +    NSWindow* window,
 +    base::WeakPtr<WebUIBrowserUI> controller,
-+    CGFloat left,
-+    CGFloat width) {
++    CGFloat inset,
++    CGFloat width,
++    bool on_right) {
 +  using Phase = webui_browser::mojom::SidebarSwipePhase;
 +  enum class Axis { kIgnore, kPending, kHorizontal, kReleased };
 +  __weak NSWindow* target = window;
@@ -1955,9 +1971,10 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +      constexpr auto modifiers =
 +          NSEventModifierFlagShift | NSEventModifierFlagControl |
 +          NSEventModifierFlagCommand | NSEventModifierFlagOption;
-+      const bool inside = point.x >= left && point.x < left + width &&
-+                          point.y >= left &&
-+                          point.y < NSHeight(owner.contentView.bounds) - left;
++      const NSRect bounds = owner.contentView.bounds;
++      const bool inside =
++          InSidebar(point.x, NSWidth(bounds), on_right, inset, inset + width) &&
++          point.y >= inset && point.y < NSHeight(bounds) - inset;
 +      const bool eligible = inside && !(event.modifierFlags & modifiers) &&
 +                            !owner.attachedSheet && !owner.inLiveResize &&
 +                            !NSEvent.pressedMouseButtons;
@@ -2179,6 +2196,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +    bool overlay,
 +    const std::string& appearance,
 +    double sidebar_width,
++    bool sidebar_on_right,
 +    bool muted,
 +    bool watch_sidebar_edge,
 +    bool allow_space_swipes,
@@ -2200,29 +2218,33 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +  window.appearance = style;
 +  frame->SetSpaceColorMode(mode);
 +  const double width = std::clamp(sidebar_width, 164.0, 500.0);
++  const bool side_changed = sidebar_on_right_ != sidebar_on_right;
++  sidebar_on_right_ = sidebar_on_right;
 +  const bool docked = show_controls && !overlay;
 +  const double extent = show_controls ? width + (overlay ? 5 : 0) : 9;
 +  if (!window || !watch_sidebar_edge) {
 +    remove_edge_monitors_.RunAndReset();
-+  } else if (!remove_edge_monitors_ || edge_extent_ != extent ||
++  } else if (side_changed || !remove_edge_monitors_ || edge_extent_ != extent ||
 +             edge_docked_ != docked) {
 +    remove_edge_monitors_.RunAndReset();
 +    edge_extent_ = extent;
 +    edge_docked_ = docked;
 +    remove_edge_monitors_ =
-+        docked ? ObserveDockedSidebar(window, controller_, width)
-+               : ObserveSidebarEdge(window, controller_, extent, overlay);
++        docked
++            ? ObserveDockedSidebar(window, controller_, width, sidebar_on_right)
++            : ObserveSidebarEdge(window, controller_, extent, overlay,
++                                 sidebar_on_right);
 +  }
 +  // Shortcut changes during a gesture must not discard its axis or lift.
 +  if (!window || !allow_space_swipes || !show_controls || muted) {
 +    remove_swipe_monitor_.RunAndReset();
-+  } else if (!remove_swipe_monitor_ || swipe_width_ != width ||
++  } else if (side_changed || !remove_swipe_monitor_ || swipe_width_ != width ||
 +             swipe_overlay_ != overlay) {
 +    remove_swipe_monitor_.RunAndReset();
 +    swipe_width_ = width;
 +    swipe_overlay_ = overlay;
-+    remove_swipe_monitor_ =
-+        ObserveSpaceSwipes(window, controller_, overlay ? 5 : 0, width);
++    remove_swipe_monitor_ = ObserveSpaceSwipes(
++        window, controller_, overlay ? 5 : 0, width, sidebar_on_right);
 +  }
 +  dragging_tabs_ = dragging_tabs;
 +  if (!dragging_tabs_ && drop_target_ && drop_target_->page()) {
@@ -2233,9 +2255,11 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
 +        ObserveDragEnd(window, controller_, &dragging_tabs_, &drop_target_,
 +                       &drop_point_, &dropped_on_desktop_);
 +  }
-+  [[AfterglowFrameMaterial inWindow:window] setControlsVisible:show_controls
-+                                                       overlay:overlay
-+                                                  sidebarWidth:sidebar_width];
++  [[AfterglowFrameMaterial inWindow:window]
++      setControlsVisible:show_controls
++                 overlay:overlay
++            sidebarWidth:sidebar_width
++          sidebarOnRight:sidebar_on_right];
 +
 +  // Match window-local shortcuts before the focused tab or main menu takes
 +  // them.
@@ -2414,7 +2438,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
  bool WebUIBrowserWindow::HandleKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
    if (!ShouldHandleKeyboardEvent(event)) {
-@@ -79,6 +1547,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
+@@ -79,6 +1571,25 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
  
   private:
    // views::NativeWidgetMac implementation:
@@ -2440,7 +2464,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
    void OnWidgetDestroyed(views::Widget* widget) override {
      browser_ = nullptr;
      NativeWidgetMac::OnWidgetDestroyed(widget);
-@@ -98,7 +1585,7 @@ void ValidateUserInterfaceItem(
+@@ -98,7 +1609,7 @@ void ValidateUserInterfaceItem(
    void OnWindowInitialized() override {
      if (auto* bridge = GetInProcessNSWindowBridge()) {
        bridge->SetCommandDispatcher(
@@ -2449,7 +2473,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
            [[BrowserWindowCommandHandler alloc] init]);
      } else {
        if (auto* host = GetHostForBrowser(browser_)) {
-@@ -117,9 +1604,7 @@ bool WillExecuteCommand(
+@@ -117,9 +1628,7 @@ bool WillExecuteCommand(
        // The specification for this private extensions API is incredibly vague.
        // For now, we avoid triggering chrome commands prior to giving the
        // firstResponder a chance to handle the event.
@@ -2460,7 +2484,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
          return false;
        }
  
-@@ -148,6 +1633,32 @@ bool ExecuteCommand(int32_t command,
+@@ -148,6 +1657,32 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -2493,7 +2517,7 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..46ad2fcb695664412aebe2bda6287056
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
-@@ -178,12 +1689,69 @@ void PopulateCreateWindowParams(
+@@ -178,12 +1713,69 @@ void PopulateCreateWindowParams(
    void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
                                      float* titlebar_height) override {
      *override_titlebar_height = true;

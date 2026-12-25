@@ -9,7 +9,7 @@
   pointer-events: none;
 }
 
-.profile-anchor {
+:root:not(.sidebar-right) .profile-anchor {
   right: auto;
   left: 14px;
 }

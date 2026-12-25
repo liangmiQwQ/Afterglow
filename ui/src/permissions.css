@@ -3,8 +3,8 @@
   gap: 4px;
   position: fixed;
   top: calc(var(--outer) + 5px);
-  left: calc(var(--inset) + 8px);
-  max-width: calc(100vw - var(--inset) - 24px);
+  left: calc(var(--stage-left) + 8px);
+  max-width: calc(100vw - var(--stage-left) - var(--stage-right) - 14px);
   z-index: 15;
   -webkit-app-region: no-drag;
 }
@@ -76,7 +76,7 @@ button.permission-chip[data-quiet] {
   transform: scale(0.965);
 }
 
-:root.undocked .permission-chips,
+:root.undocked:not(.sidebar-right) .permission-chips,
 :root.little .permission-chips {
   left: 92px;
   max-width: calc(100vw - 108px);

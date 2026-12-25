@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b76d5fb6d
+index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb4984a2c3
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2213 @@
+@@ -0,0 +1,2437 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1240,6 +1240,7 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +#include "chrome/test/base/ui_test_utils.h"
 +#include "components/prefs/pref_service.h"
 +#import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
++#import "components/remote_cocoa/app_shim/views_nswindow_delegate.h"
 +#include "content/public/browser/context_menu_params.h"
 +#include "content/public/browser/host_zoom_map.h"
 +#include "content/public/browser/web_contents_delegate.h"
@@ -1260,6 +1261,40 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  if (display::Screen::Get()->IsHeadless()) {
 +    [window->GetNativeWindow().GetNativeNSWindow() makeKeyWindow];
 +  }
++}
++
++void MoveSidebarToRight(WebUIBrowserWindow* window) {
++  content::WebContentsAddedObserver settings;
++  window->GetWebUIBrowserUI()->page()->Shortcut("cmd+,");
++  auto* popup = settings.GetWebContents();
++  ASSERT_EQ(true, content::EvalJs(popup, R"JS(
++    (async () => {
++      const deadline = performance.now() + 3000;
++      do {
++        await new Promise(requestAnimationFrame);
++        const position = document.querySelector('select[aria-label="Sidebar position"]');
++        if (!position) continue;
++        if (position.value !== 'left') return false;
++        position.value = 'right';
++        position.dispatchEvent(new Event('change'));
++        return true;
++      } while (performance.now() < deadline);
++      return false;
++    })()
++  )JS"));
++  popup->Close();
++  FocusVirtualWindow(window);
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, R"JS(
++      (() => {
++        const sidebar = document.querySelector('aside').getBoundingClientRect();
++        const stage = document.querySelector('#stage').getBoundingClientRect();
++        return sidebar.right === innerWidth && stage.right === sidebar.left;
++      })()
++    )JS")
++        .ExtractBool();
++  }));
 +}
 +
 +}  // namespace webui_browser::test
@@ -1339,6 +1374,15 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +- (BOOL)isOnActiveSpace {
 +  return ![self isEqual:g_other_desktop_window];
 +}
++@end
++
++// Exercise AppKit's drag constraints without moving the user's pointer.
++// Setting the frame directly would bypass the titlebar's minimum width.
++@interface NSWindow (AfterglowTestResize)
++- (NSRect)_frame:(NSRect)frame
++    resizedFromEdge:(NSWindowLiveResizeEdges)edge
++          withDelta:(NSSize)delta
++          withEvent:(NSEvent*)event;
 +@end
 +
 +@interface AfterglowTestPointer : NSObject
@@ -1423,7 +1467,7 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +           [NSApp sendAction:item.action to:item.target from:item];
 +  }
 +
-+  auto SidebarScroller(NSWindow* native) {
++  auto SidebarScroller(NSWindow* native, bool on_right = false) {
 +    // AppKit converts event coordinates using the backing window. Match the
 +    // virtual frame origin to it before TestScrollEvent offsets the location.
 +    if (display::Screen::Get()->IsHeadless()) {
@@ -1431,14 +1475,16 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +      frame.origin = [native convertRectToScreen:NSZeroRect].origin;
 +      [native setFrame:frame display:NO animate:NO];
 +    }
-+    return [native](int dx, NSEventPhase phase,
-+                    NSEventPhase momentum = NSEventPhaseNone, int dy = 0,
-+                    int x = 105) {
++    return [native, on_right](int dx, NSEventPhase phase,
++                              NSEventPhase momentum = NSEventPhaseNone,
++                              int dy = 0, int inset = 105) {
 +      // TestScrollEvent supplies its own modifiers, but AppKit still reads
 +      // live mouse buttons even when the test window is virtual.
 +      base::apple::ScopedObjCClassSwizzler released(
 +          NSEvent.class, AfterglowTestFeedback.class,
 +          @selector(pressedMouseButtons));
++      const CGFloat x =
++          on_right ? NSWidth(native.contentView.bounds) - inset : inset;
 +      [NSApp sendEvent:cocoa_test_event_utils::TestScrollEvent(
 +                           NSMakePoint(x, 180), native, dx, dy, true, phase,
 +                           momentum)];
@@ -2591,7 +2637,15 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +    // Redelivery after the frame moves must not undo the gesture.
 +    send(NSEventTypeLeftMouseUp, 2);
 +  };
-+  double_click(125, 9);  // Blank space in the sidebar header.
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  const int gap = content::EvalJs(contents, R"JS(
++    (() => {
++      const space = document.querySelector('aside header .spacer').getBoundingClientRect();
++      return Math.round(space.left + space.width / 2);
++    })()
++  )JS")
++                      .ExtractInt();
++  double_click(gap, 9);
 +  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.zoomed; }));
 +  EXPECT_GT(NSHeight(native.frame), NSHeight(original));
 +  double_click(NSMidX(native.contentView.bounds), 8);  // Above the page.
@@ -2916,7 +2970,8 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  ASSERT_TRUE(
 +      ui_test_utils::NavigateToURL(browser(), GURL("chrome://extensions/")));
 +  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
-+  auto scroll = SidebarScroller(native);
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  auto scroll = SidebarScroller(native, /*on_right=*/true);
 +  auto settled = [&](bool open) {
 +    return content::EvalJs(contents, content::JsReplace(R"JS(
 +      (async () => {
@@ -2929,9 +2984,11 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +          if (!sidebar || !sidebar.querySelector('.row[data-current=true]')) continue;
 +          if ($1) {
 +            if (library?.querySelector('input:focus') &&
-+                library.getBoundingClientRect().left === 0 &&
-+                stage.left === library.offsetWidth) return true;
-+          } else if (!library && !sidebar.inert && stage.left === sidebar.offsetWidth) {
++                library.getBoundingClientRect().right === innerWidth &&
++                stage.right === innerWidth - library.offsetWidth) return true;
++          } else if (!library && !sidebar.inert &&
++                     sidebar.getBoundingClientRect().right === innerWidth &&
++                     stage.right === innerWidth - sidebar.offsetWidth) {
 +            return true;
 +          }
 +        } while (performance.now() < deadline);
@@ -2952,10 +3009,10 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +      const library = document.querySelector('.library');
 +      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return !library;
 +      const bounds = library?.getBoundingClientRect();
-+      return !!bounds && bounds.left < 0 && bounds.right > 0 &&
++      return !!bounds && bounds.left < innerWidth && bounds.right > innerWidth &&
 +             !library.contains(document.activeElement) &&
-+             document.querySelector('#stage').getBoundingClientRect().left >
-+                 document.querySelector('aside').offsetWidth;
++             document.querySelector('#stage').getBoundingClientRect().right <
++                 innerWidth - document.querySelector('aside').offsetWidth;
 +    })()
 +  )JS"));
 +  scroll(0, NSEventPhaseCancelled);
@@ -3126,6 +3183,154 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  )JS"));
 +}
 +
++void ExpectRightTrafficLights(NSWindow* window, CGFloat offset = 0) {
++  // The headless window reports its requested frame before AppKit resizes the
++  // backing titlebar. Check the actual buttons once the two sizes agree.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return NSEqualSizes(window.contentView.superview.bounds.size,
++                        window.frame.size);
++  }));
++  auto expect_button = [window, offset](NSWindowButton type, CGFloat inset) {
++    NSButton* button = [window standardWindowButton:type];
++    ASSERT_TRUE(button);
++    EXPECT_FALSE(button.hidden);
++    const NSRect rect = [button convertRect:button.bounds toView:nil];
++    EXPECT_NEAR(NSWidth(window.frame) - inset - offset, NSMidX(rect), 1);
++    EXPECT_NEAR(NSHeight(window.frame) - 24 - offset, NSMidY(rect), 1);
++  };
++  expect_button(NSWindowCloseButton, 66);
++  expect_button(NSWindowMiniaturizeButton, 43);
++  expect_button(NSWindowZoomButton, 20);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, PRE_RestoreRightSidebar) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://downloads/")));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  content::WebContentsAddedObserver settings;
++  window->GetWebUIBrowserUI()->page()->Shortcut("cmd+,");
++  auto* popup = settings.GetWebContents();
++  ASSERT_EQ(true, content::EvalJs(popup, R"JS(
++    (async () => {
++      const deadline = performance.now() + 3000;
++      do {
++        await new Promise(requestAnimationFrame);
++        const tab = document.querySelector('#pane-Advanced');
++        if (tab?.getAttribute('aria-selected') === 'false') tab.click();
++        const toggle = [...document.querySelectorAll('label')]
++            .find(label => label.textContent.includes('Resume the last active tab'))?.control;
++        if (toggle) {
++          if (!toggle.checked) toggle.click();
++          return toggle.checked;
++        }
++      } while (performance.now() < deadline);
++      return false;
++    })()
++  )JS"));
++  popup->Close();
++  base::test::TestFuture<bool> saved;
++  window->GetWebUIBrowserUI()->page()->FlushWorkspace(saved.GetCallback());
++  ASSERT_TRUE(saved.Get());
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, RestoreRightSidebar) {
++  // Refocusing the window would reconfigure the frame and mask startup bugs.
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, R"JS(
++      !!document.querySelector('.ready') &&
++      document.querySelector('aside').getBoundingClientRect().right === innerWidth
++    )JS")
++        .ExtractBool();
++  }));
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native.contentView.superview layoutSubtreeIfNeeded];
++  [native displayIfNeeded];
++  ExpectRightTrafficLights(native);
++  EXPECT_EQ(
++      GURL("chrome://downloads/"),
++      browser()->tab_strip_model()->GetActiveWebContents()->GetVisibleURL());
++  // Keep both edges away from screen snapping and the window minimum.
++  const NSRect start = NSMakeRect(160, 140, 900, 600);
++  [native setFrame:start display:YES animate:NO];
++  ASSERT_TRUE(NSEqualRects(start, native.frame));
++  for (auto edge :
++       {NSWindowLiveResizeEdgesLeft, NSWindowLiveResizeEdgesRight}) {
++    for (CGFloat delta : {-100.0, 100.0}) {
++      SCOPED_TRACE(testing::Message() << "edge=" << edge << " delta=" << delta);
++      const NSRect before = native.frame;
++      NSRect resized = [native _frame:before
++                      resizedFromEdge:edge
++                            withDelta:NSMakeSize(delta, 0)
++                            withEvent:nil];
++      EXPECT_EQ(NSWidth(before) + delta, NSWidth(resized));
++      if (edge == NSWindowLiveResizeEdgesLeft) {
++        EXPECT_EQ(NSMaxX(before), NSMaxX(resized));
++      } else {
++        EXPECT_EQ(NSMinX(before), NSMinX(resized));
++      }
++      [native setFrame:resized display:YES animate:NO];
++      ASSERT_EQ(NSWidth(resized), NSWidth(native.frame));
++      ExpectRightTrafficLights(native);
++    }
++  }
++  const NSRect original = native.frame;
++  [native performZoom:nil];
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.zoomed; }));
++  ExpectRightTrafficLights(native);
++  [native performZoom:nil];
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return NSEqualRects(native.frame, original); }));
++  ExpectRightTrafficLights(native);
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SidebarPosition) {
++  ASSERT_TRUE(WaitForCommands());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_TRUE(window);
++  auto* contents = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  ExpectRightTrafficLights(native);
++  // Showing a single control asks AppKit to lay out all three again.
++  NSButton* close = [native standardWindowButton:NSWindowCloseButton];
++  close.hidden = YES;
++  close.hidden = NO;
++  ExpectRightTrafficLights(native);
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (async () => {
++      const sidebar = document.querySelector('aside');
++      const center = selector => {
++        const r = sidebar.querySelector(selector).getBoundingClientRect();
++        return r.left + r.width / 2;
++      };
++      const toggle = center('header [aria-label^="Toggle Sidebar"]');
++      const close = innerWidth - 66;
++      const reload = center('header .reload');
++      if (Math.abs((close - toggle) - (toggle - reload)) > 1) return false;
++      const seam = sidebar.querySelector('.seam');
++      const before = sidebar.offsetWidth;
++      if (seam.getBoundingClientRect().left !== sidebar.getBoundingClientRect().left) return false;
++      seam.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft'}));
++      await new Promise(requestAnimationFrame);
++      if (sidebar.offsetWidth !== before + 10) return false;
++      seam.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home'}));
++      await new Promise(requestAnimationFrame);
++      const buttons = sidebar.querySelectorAll('header button');
++      return buttons.length > 0 &&
++          buttons[buttons.length - 1].getBoundingClientRect().right <= close - 7;
++    })()
++  )JS"));
++}
++
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, OutsideSidebarEdge) {
 +  ASSERT_TRUE(WaitForCommands());
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
@@ -3137,9 +3342,12 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  [native makeKeyAndOrderFront:nil];
 +  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.keyWindow; }));
 +
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  const int right = NSWidth(native.contentView.bounds);
 +  // Keep the simulated location stable across AppKit animation events. The
 +  // scope is this test process only. Never reposition the user's cursor.
-+  g_sidebar_test_point = [native convertPointToScreen:NSMakePoint(320, 100)];
++  g_sidebar_test_point =
++      [native convertPointToScreen:NSMakePoint(right - 320, 100)];
 +  base::apple::ScopedObjCClassSwizzler cursor(
 +      NSEvent.class, AfterglowTestPointer.class, @selector(mouseLocation));
 +  auto move = [&](CGFloat x, CGFloat y) {
@@ -3199,9 +3407,9 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +          const duration = slide.effect.getTiming().duration;
 +          slide.pause();
 +          slide.currentTime = duration * .67;
-+          const peak = aside.getBoundingClientRect().left;
++          const peak = aside.getBoundingClientRect().right;
 +          slide.finish();
-+          const overshoot = peak - aside.getBoundingClientRect().left;
++          const overshoot = aside.getBoundingClientRect().right - peak;
 +          resolve(duration >= 210 && duration <= 245 && overshoot > 1 && overshoot < 6 ?
 +              'pass' : JSON.stringify({duration, overshoot}));
 +        });
@@ -3210,8 +3418,9 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +    })()
 +  )JS"));
 +  const CGFloat middle = NSHeight(native.frame) / 2;
-+  move(-8, middle);
++  move(right + 8, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
++  ExpectRightTrafficLights(native, 5);
 +  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
 +    window.sidebarProbe.then(result => ['pass', 'reduced'].includes(result) || result)
 +  )JS"));
@@ -3221,28 +3430,28 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +    (async () => {
 +      const aside = document.querySelector('aside');
 +      await Promise.all(aside.getAnimations().map(animation => animation.finished));
-+      return document.elementFromPoint(2, innerHeight / 2)?.matches('.edge');
++      return document.elementFromPoint(innerWidth - 2, innerHeight / 2)?.matches('.edge');
 +    })()
 +  )JS"));
 +  // The live pointer can cross from a sidebar row into a surface that
 +  // handles input directly. No DOM pointerleave is required for dismissal.
-+  move(130, middle);
++  move(right - 130, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay"));
-+  move(450, middle);
++  move(right - 450, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
-+  move(2, middle);
++  move(right - 2, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
-+  move(-8, NSHeight(native.frame) + 2);
++  move(right + 8, NSHeight(native.frame) + 2);
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
-+  move(-10, middle);
++  move(right + 10, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
-+  move(-80, middle);
++  move(right + 80, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
-+  move(-6, middle);
++  move(right + 6, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
 +  shell->page()->Shortcut("escape");
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
-+  move(320, middle);
++  move(right - 320, middle);
 +  shell->page()->Shortcut("cmd+w");
 +  ASSERT_TRUE(
 +      wait_for(":root.undocked.overlay aside:not([inert]) .address.empty"));
@@ -3261,20 +3470,20 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  )JS")
 +                    .ExtractInt();
 +  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
-+                              gfx::Point(72, y));
++                              gfx::Point(right - 72, y));
 +  ASSERT_TRUE(wait_for(".row.new:hover"));
 +  shell->page()->CommandModifierChanged(true);
 +  ASSERT_TRUE(wait_for(".command-held .row.new:hover"));
 +  EXPECT_EQ("Paste and Go", new_tab_label());
 +  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
-+                              gfx::Point(72, y + 60));
++                              gfx::Point(right - 72, y + 60));
 +  ASSERT_TRUE(wait_for("aside:hover .row.new:not(:hover)"));
 +  EXPECT_EQ("New Tab", new_tab_label());
 +  // Keep the selected label and leave Clear within reach after submission.
 +  shell->page()->Shortcut("cmd+t");
 +  ASSERT_TRUE(wait_for(".choosing #query:focus"));
 +  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
-+                              gfx::Point(72, y));
++                              gfx::Point(right - 72, y));
 +  ASSERT_TRUE(wait_for(".choosing .row.new:hover"));
 +  EXPECT_EQ("New Tab", new_tab_label());
 +  shell->page()->CommandModifierChanged(false);
@@ -3287,10 +3496,25 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  ASSERT_TRUE(
 +      wait_for(":root.undocked.overlay aside:hover:not([inert]) .clear"));
 +  content::SimulateMouseEvent(contents, blink::WebInputEvent::Type::kMouseMove,
-+                              gfx::Point(360, y));
++                              gfx::Point(right - 360, y));
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
 +  shell->page()->Shortcut("cmd+s");
 +  ASSERT_TRUE(wait_for(":root:not(.undocked) aside:not([inert])"));
++  ExpectRightTrafficLights(native);
++  auto toggle_sidebar = [&] {
++    [NSApp sendEvent:cocoa_test_event_utils::SynthesizeKeyEvent(
++                         native, true, ui::VKEY_S, NSEventModifierFlagCommand)];
++  };
++  for (int i = 0; i < 2; ++i) {
++    toggle_sidebar();
++    ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return [native standardWindowButton:NSWindowCloseButton].hidden;
++    }));
++    toggle_sidebar();
++    ASSERT_TRUE(wait_for(":root:not(.undocked) aside:not([inert])"));
++    ExpectRightTrafficLights(native);
++  }
 +
 +  // The embedded tab may receive the next move without a DOM pointerleave
 +  // on the docked sidebar. Check the painted resize handle after the fade.
@@ -3321,7 +3545,7 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +    return wait_for_handle(true);
 +  };
 +  ASSERT_TRUE(hover());
-+  move(handle_x + 64, middle);
++  move(handle_x - 64, middle);
 +  ASSERT_TRUE(wait_for_handle(false));
 +  ASSERT_TRUE(hover());
 +
@@ -3329,7 +3553,7 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  constexpr auto left = blink::WebMouseEvent::Button::kLeft;
 +  content::SimulateMouseEvent(contents, Type::kMouseDown, left, handle);
 +  ASSERT_TRUE(wait_for("body.sizing .seam:active"));
-+  move(handle_x + 64, middle);
++  move(handle_x - 64, middle);
 +  EXPECT_TRUE(wait_for_handle(true));
 +  const auto width = [&] {
 +    return content::EvalJs(contents,
@@ -3338,7 +3562,7 @@ index 0000000000000000000000000000000000000000..5a5b4e6d99aa26c1a00cc4a8643d5d1b
 +  };
 +  const int initial = width();
 +  content::SimulateMouseEvent(contents, Type::kMouseUp, left,
-+                              gfx::Point(handle_x + 64, middle));
++                              gfx::Point(handle_x - 64, middle));
 +  ASSERT_TRUE(wait_for("body:not(.sizing) .seam:not(:active)"));
 +  EXPECT_EQ(initial + 64, width());
 +}

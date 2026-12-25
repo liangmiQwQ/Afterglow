@@ -699,6 +699,16 @@ export class Preferences {
           ${this.nativeToggle(BrowserPreference.kConfirmQuit, 'Warn before quitting')}
           ${this.session.incognito ? nothing : this.toggle('previews', 'Show tab previews in the Tab Switcher')}
           ${this.toggle('toolbar', 'Always show the toolbar')}
+          <label>Sidebar position
+            <select aria-label="Sidebar position" @change="${(event: Event) => {
+              this.session.state.sidebarOnRight =
+                (event.currentTarget as HTMLSelectElement).value === 'right'
+              this.session.changed()
+            }}">
+              <option value="left" ?selected="${!this.session.state.sidebarOnRight}">Left</option>
+              <option value="right" ?selected="${this.session.state.sidebarOnRight}">Right</option>
+            </select>
+          </label>
         </div>
         ${this.links([['Default Browser', 'chrome://settings/defaultBrowser', 'globe']])}`
       }

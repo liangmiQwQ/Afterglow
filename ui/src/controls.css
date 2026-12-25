@@ -25,11 +25,16 @@
   overflow-wrap: anywhere;
 }
 
+.sidebar-right [data-sidebar-icon] {
+  scale: -1 1;
+}
+
 .toast {
   position: absolute;
   z-index: 60;
-  top: 18.5px;
-  right: 18.5px;
+  --offset: 18.5px;
+  top: var(--offset);
+  right: var(--offset);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -71,9 +76,15 @@
     transform 155ms var(--curve);
 }
 
+.sidebar-right .toast:not(.zoom) {
+  left: var(--offset);
+  right: auto;
+  transform-origin: top left;
+}
+
 .toast.zoom {
   top: calc(var(--outer) + var(--bar) + 6px);
-  right: calc(var(--outer) + var(--side));
+  right: var(--stage-right);
   min-width: 60px;
   min-height: 42px;
   padding: 6px 10px;
@@ -143,8 +154,7 @@
 }
 
 .toast[data-cleared] {
-  top: 4px;
-  right: 4px;
+  --offset: 4px;
   gap: 4px;
 }
 

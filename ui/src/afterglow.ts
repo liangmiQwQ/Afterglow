@@ -1046,6 +1046,7 @@ function bindWindow(outline: WorkspaceOutline) {
     swipes,
     draggingTabs,
     width,
+    sidebar.onRight,
     ...bindings
   ].join(',')
   if (key !== lastBindings) {
@@ -1055,6 +1056,7 @@ function bindWindow(outline: WorkspaceOutline) {
       overlay,
       panels.theme.appearance,
       width,
+      sidebar.onRight,
       muted,
       watchEdge,
       swipes,
@@ -1106,7 +1108,7 @@ function syncMaterial() {
   const blend = sidebar.swipeBlend
   const adjusting = Boolean(blend) || root.classList.contains('adjusting')
   const preview = Boolean(blend) || Boolean(panels.draft) || Boolean(session.storageError)
-  const key = JSON.stringify([theme, dark, adjusting, preview, blend, systemDark])
+  const key = JSON.stringify([theme, dark, adjusting, preview, blend, systemDark, sidebar.onRight])
   if (key === lastMaterial) {
     return
   }
@@ -1114,8 +1116,8 @@ function syncMaterial() {
   root.classList.toggle('space-swiping', Boolean(blend))
   root.classList.toggle('system-dark', systemDark)
   const surface = blend
-    ? blendMaterial(blend, systemDark)
-    : material(theme, dark, session.incognito, little)
+    ? blendMaterial(blend, systemDark, sidebar.onRight)
+    : material(theme, dark, session.incognito, { little, onRight: sidebar.onRight })
   paint(surface, dark)
   if (!session.incognito) {
     handler.setWindowMaterial(surface.frame, adjusting, preview)
@@ -1146,6 +1148,7 @@ function draw() {
   }
   root.classList.toggle('undocking', !sidebar.overlay && performance.now() < hidingUntil)
   root.classList.toggle('undocked', !state.docked)
+  root.classList.toggle('sidebar-right', sidebar.onRight)
   root.classList.toggle('overlay', sidebar.overlay)
   const insertionUntil = !command.mode && !reducedMotion() ? command.insertionUntil : 0
   root.classList.toggle(

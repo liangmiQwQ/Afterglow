@@ -38,11 +38,11 @@
   container-type: inline-size;
   padding: 0 10px 11.5px;
   border-radius: 12px;
-  --left: calc(var(--center) - var(--command-width) / 2);
-  --boundary: calc(var(--inset) - var(--left));
+  --distance: calc(var(--center) - var(--command-width) / 2);
+  --boundary: calc(var(--inset) - var(--distance));
   background:
     linear-gradient(
-      90deg,
+      var(--sidebar-gradient),
       var(--sidebar-fill) calc(var(--boundary) - 16px),
       transparent calc(var(--boundary) + 26px)
     ),
@@ -53,6 +53,10 @@
     0 0 0 0.5px rgb(0 0 0 / 28%),
     inset 0 0 0 1px light-dark(transparent, rgb(255 255 255 / 19%)),
     0 32px 90px rgb(0 0 0 / 36%);
+}
+
+.sidebar-right .command {
+  --distance: calc(100vw - var(--center) - var(--command-width) / 2);
 }
 
 :root.private .command {
@@ -81,12 +85,13 @@
 
 .adding {
   --slot: calc((var(--split-index) + 0.5) / var(--count));
-  --target-x: calc(var(--inset) + (100vw - var(--inset) - var(--side)) * var(--slot) - 5px);
+  --span: calc(100vw - var(--stage-left) - var(--stage-right) + 10px);
+  --target-x: calc(var(--stage-left) + var(--span) * var(--slot) - 5px);
   --target-y: 50%;
 }
 
 .stacked .adding {
-  --target-x: calc((100vw + var(--inset) - var(--side) - 10px) / 2);
+  --target-x: calc((100vw + var(--stage-left) - var(--stage-right)) / 2);
   --target-y: calc(5px + (100% - 10px) * var(--slot));
 }
 
@@ -94,10 +99,8 @@
   position: absolute;
   top: 10px;
   bottom: 10px;
-  left: calc(
-    var(--inset) + (100% - var(--inset) - var(--side)) * var(--split-index) / var(--count)
-  );
-  width: calc((100% - var(--inset) - var(--side)) / var(--count) - 10px);
+  left: calc(var(--stage-left) + var(--span) * var(--split-index) / var(--count));
+  width: calc(var(--span) / var(--count) - 10px);
   border-radius: var(--radius, 6px);
   background: var(--canvas);
   box-shadow: var(--shadow);
@@ -105,8 +108,8 @@
 }
 
 .stacked .split-placeholder {
-  left: var(--inset);
-  right: calc(10px + var(--side));
+  left: var(--stage-left);
+  right: var(--stage-right);
   top: calc(10px + (100% - 10px) * var(--split-index) / var(--count));
   bottom: auto;
   width: auto;
@@ -569,21 +572,25 @@
 /* Keep sidebar hit testing native, even while a chooser is open. */
 .command-layer {
   pointer-events: none;
+  --sidebar-space: var(--inset);
 }
 .command-layer::before {
   content: '';
   position: absolute;
-  inset: 0 0 0 var(--inset);
+  inset: 0 0 0 var(--sidebar-space);
   pointer-events: auto;
 }
-.overlay .command-layer::before {
-  left: calc(var(--width) + 5px);
+.sidebar-right .command-layer::before {
+  inset: 0 var(--sidebar-space) 0 0;
+}
+.overlay .command-layer {
+  --sidebar-space: calc(var(--width) + 5px);
 }
 .command {
   pointer-events: auto;
 }
 .command-layer.anchored {
-  inset: var(--outer) calc(var(--outer) + var(--side)) var(--outer) var(--inset);
+  inset: var(--outer) var(--stage-right) var(--outer) var(--stage-left);
 }
 .command-layer.anchored::before {
   inset: 0;
@@ -761,6 +768,6 @@
   background: var(--panel);
 }
 
-.little .command-layer::before {
-  left: 0;
+.little .command-layer {
+  --sidebar-space: 0px;
 }

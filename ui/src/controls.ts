@@ -139,7 +139,7 @@ export function icon(name: Icon, size = 16, system = false) {
   if (symbol && masks.has(symbol)) {
     return html`<span class="tool-symbol" style="font-size:${size}px">${symbolIcon(symbol)}</span>`
   }
-  return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24"
+  return html`<svg ?data-sidebar-icon="${name === 'sidebar'}" width="${size}" height="${size}" viewBox="0 0 24 24"
       aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round"
       stroke-linejoin="round" stroke-width="${name === 'dots' ? 3.5 : 1.85}">
     <path d="${paths[name]}" fill-rule="evenodd"

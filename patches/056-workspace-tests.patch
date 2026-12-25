@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h b/chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..332570e4c69d3bcbace1ba673e69cc775647081c
+index 0000000000000000000000000000000000000000..75a082acee85d96f7788ac286024a64c6a77f581
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/afterglow_browser_test_utils.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,21 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18,6 +18,9 @@ index 0000000000000000000000000000000000000000..332570e4c69d3bcbace1ba673e69cc77
 +// Send normal key-window notifications through ScopedFakeNSWindowFocus when
 +// the platform window is virtual. Never ask AppKit for application activation.
 +void FocusVirtualWindow(WebUIBrowserWindow* window);
++
++// Change the default through Settings and wait for the page to move.
++void MoveSidebarToRight(WebUIBrowserWindow* window);
 +
 +}  // namespace webui_browser::test
 +
@@ -56,10 +59,10 @@ index 0000000000000000000000000000000000000000..9a5968f736ee47d205869f434fb903f8
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_database_unittest.cc b/chrome/browser/ui/webui_browser/workspace_database_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d9cf1141078f0daaf1ca00bc781626f926f53a5
+index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d38a6f31d
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_database_unittest.cc
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,492 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -224,6 +227,7 @@ index 0000000000000000000000000000000000000000..0d9cf1141078f0daaf1ca00bc781626f
 +  EXPECT_EQ(kOther, blank->contents->layout->today_group);
 +  EXPECT_TRUE(blank->contents->spaces[0]->last.empty());
 +  EXPECT_EQ(240, blank->contents->layout->sidebar);
++  EXPECT_FALSE(blank->contents->layout->sidebar_on_right);
 +  auto delta = Delta::New();
 +  delta->tabs.push_back(Tab(2));
 +  EXPECT_EQ(Status::kOk, db.Commit(kOther, blank->revision, std::move(delta)));
@@ -234,6 +238,7 @@ index 0000000000000000000000000000000000000000..0d9cf1141078f0daaf1ca00bc781626f
 +TEST_F(WorkspaceDatabaseTest, WindowRestoreDoesNotForgetSavedLayouts) {
 +  WorkspaceDatabase db(path_, false);
 +  auto original = Layout();
++  original->layout->sidebar_on_right = true;
 +  original->layout->alternate_keys.emplace("cmd+l", "cmd+ctrl+u");
 +  ASSERT_EQ(Status::kOk, Import(db, std::move(original))->status);
 +  ASSERT_EQ(Status::kOk, db.Load(kOther, "")->status);
@@ -242,6 +247,7 @@ index 0000000000000000000000000000000000000000..0d9cf1141078f0daaf1ca00bc781626f
 +  EXPECT_EQ(std::vector<std::string>{kOther}, saved->others);
 +  auto delta = Delta::New();
 +  delta->layout = saved->contents->layout.Clone();
++  EXPECT_TRUE(delta->layout->sidebar_on_right);
 +  EXPECT_EQ("cmd+ctrl+u", delta->layout->alternate_keys.at("cmd+l"));
 +  delta->layout->restore_windows = false;
 +  ASSERT_EQ(Status::kOk, db.Commit("", 1, delta.Clone()));

@@ -6,11 +6,26 @@ aside,
   bottom: 0;
 }
 
+aside,
+.edge,
+.library {
+  left: 0;
+}
+
+.sidebar-right :is(aside, .edge, .library) {
+  left: auto;
+  right: 0;
+}
+
 .window-grip {
   position: fixed;
   inset: 0 0 auto var(--inset);
   height: var(--outer);
   -webkit-app-region: drag;
+}
+
+.sidebar-right .window-grip {
+  inset-inline: 0 var(--inset);
 }
 
 #stage {
@@ -36,12 +51,17 @@ aside,
     left var(--resize), top var(--resize), width var(--resize), height var(--resize),
     transform 180ms var(--curve), opacity 160ms ease;
   --focus-stroke: color-mix(in srgb, var(--accent) 18%, #292dff);
-  left: var(--inset);
   /* Slide the page with Library without reflowing it on every swipe sample. */
-  right: calc(var(--outer) + var(--side) - max(0px, var(--inset) - var(--sidebar-inset)));
+  left: var(--stage-left);
+  right: calc(var(--stage-right) - var(--library-shift));
   top: var(--outer);
   bottom: var(--outer);
   isolation: isolate;
+}
+
+.sidebar-right #stage {
+  left: calc(var(--stage-left) - var(--library-shift));
+  right: var(--stage-right);
 }
 
 #stage.equalizing {
@@ -502,7 +522,7 @@ cr-tab-webview.inspected {
 side-panel {
   position: fixed;
   top: 10px;
-  right: 10px;
+  right: calc(var(--stage-right) - var(--side));
   bottom: 10px;
   width: calc(var(--side) - 10px);
   overflow: hidden;

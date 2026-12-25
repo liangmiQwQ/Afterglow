@@ -1,6 +1,4 @@
 .library {
-  position: fixed;
-  inset: 0 auto 0 0;
   display: flex;
   width: var(--library-width);
   z-index: 5;
@@ -8,7 +6,7 @@
   transition: transform 145ms var(--curve);
 
   @starting-style {
-    transform: translateX(-100%);
+    transform: translateX(calc(100% * var(--sidebar-direction)));
   }
 }
 
@@ -18,7 +16,11 @@
 }
 
 .library-swiping .library {
-  transform: translateX(calc((var(--library-progress) - 1) * 100%));
+  transform: translateX(calc((1 - var(--library-progress)) * 100% * var(--sidebar-direction)));
+}
+
+.sidebar-right .library {
+  flex-direction: row-reverse;
 }
 
 :root.library-swiping aside {
@@ -56,6 +58,10 @@
   font-weight: 580;
   color: var(--secondary);
   transition: background 100ms;
+}
+
+.sidebar-right .categories {
+  box-shadow: -8px 0 26px #0001;
 }
 
 .categories button[aria-pressed='true'],

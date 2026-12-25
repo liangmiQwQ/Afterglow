@@ -101,6 +101,7 @@ export interface Workspace {
   developer: string[]
   developerDisabled: string[]
   sidebar: number
+  sidebarOnRight: boolean
   docked: boolean
   toolbar: boolean
   fullURL: boolean
@@ -140,6 +141,7 @@ export function fresh(privateWindow = false): Workspace {
     developer: [],
     developerDisabled: [],
     sidebar: 248,
+    sidebarOnRight: false,
     docked: true,
     toolbar: false,
     fullURL: false,

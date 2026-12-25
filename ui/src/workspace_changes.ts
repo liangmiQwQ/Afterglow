@@ -18,6 +18,7 @@ function layout(state: Workspace): WorkspaceLayout {
   return {
     current: state.current,
     sidebar: state.sidebar,
+    sidebarOnRight: state.sidebarOnRight,
     docked: state.docked,
     toolbar: state.toolbar,
     fullUrl: state.fullURL,

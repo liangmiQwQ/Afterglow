@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/webui_browser/workspace_database.cc b/chrome/browser/ui/webui_browser/workspace_database.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..87ae835ecd6f515dc6dd1ee18520171c4f43386f
+index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d962aaeb6be
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_database.cc
-@@ -0,0 +1,1087 @@
+@@ -0,0 +1,1089 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -208,6 +208,7 @@ index 0000000000000000000000000000000000000000..87ae835ecd6f515dc6dd1ee18520171c
 +    alternates.Set(key, value);
 +  }
 +  options.Set("alternates", std::move(alternates));
++  options.Set("sidebarOnRight", l.sidebar_on_right);
 +  options.Set("restoreWindows", l.restore_windows);
 +  options.Set("globalLittle", l.global_little);
 +  options.Set("littleLinks", l.little_links);
@@ -242,6 +243,7 @@ index 0000000000000000000000000000000000000000..87ae835ecd6f515dc6dd1ee18520171c
 +    }
 +    l.shortcut_mode.emplace(k, v.GetString());
 +  }
++  l.sidebar_on_right = options->FindBool("sidebarOnRight").value_or(false);
 +  // Older layouts always opened the saved windows and had no alternate keys.
 +  l.restore_windows = options->FindBool("restoreWindows").value_or(true);
 +  l.global_little = options->FindBool("globalLittle").value_or(false);

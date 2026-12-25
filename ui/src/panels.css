@@ -115,7 +115,6 @@
 
 .floating {
   top: 50%;
-  left: min(var(--width), calc(100vw - 360px));
   translate: 0 -50%;
   max-height: calc(100% - 24px);
   overflow-y: auto;
@@ -207,7 +206,8 @@
 }
 
 .theme-editor {
-  left: clamp(8px, calc(var(--width) + 13px), 100vw - 364px);
+  --offset: clamp(8px, calc(var(--width) + 13px), 100vw - 364px);
+  left: var(--offset);
   background: light-dark(rgb(252 252 252 / 74%), rgb(15 13 26 / 65%));
   box-shadow:
     0 4px 19px #0004,
@@ -217,6 +217,12 @@
   --reveal-ease: cubic-bezier(0.2, 1.55, 0.35, 1);
   transform-origin: left center;
   animation: theme-in 475ms both;
+}
+
+.sidebar-right .theme-editor {
+  left: auto;
+  right: var(--offset);
+  transform-origin: right center;
 }
 
 @keyframes theme-in {
@@ -244,7 +250,7 @@
 }
 
 .theme-editor.anchored {
-  left: min(var(--width), calc(100% - 364px));
+  --offset: min(var(--width), calc(100% - 364px));
 }
 
 @media (min-height: 536px) {
@@ -263,6 +269,11 @@
     rotate: 45deg;
     border-radius: 5px;
     z-index: -1;
+  }
+
+  .sidebar-right .theme-editor.anchored::before {
+    left: auto;
+    right: -8px;
   }
 }
 

@@ -1488,7 +1488,7 @@ index 0a5e9cce40424b65d14d006a59c8d22b7f130e46..bfbc99d38cf5911f3922a7d550fe940a
    RecordOpenedAction(controls_state_);
  }
 diff --git a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
-index eaa797c6a1f61441a763c06ab20ca9136fa64a39..0aa1bd39240fb89cf21f8307b0981955503c402b 100644
+index eaa797c6a1f61441a763c06ab20ca9136fa64a39..07d90b11d8c74b4f43a2a3da2f0f809ce85adf38 100644
 --- a/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 +++ b/chrome/browser/ui/views/passwords/password_bubble_view_base.cc
 @@ -63,13 +63,11 @@ void PasswordBubbleViewBase::ShowBubble(content::WebContents* web_contents,
@@ -1508,13 +1508,15 @@ index eaa797c6a1f61441a763c06ab20ca9136fa64a39..0aa1bd39240fb89cf21f8307b0981955
  
    PasswordBubbleViewBase* bubble = CreateBubble(web_contents, anchor, reason);
    CHECK(bubble, base::NotFatalUntil::M162);
-@@ -246,7 +244,28 @@ PasswordBubbleViewBase::PasswordBubbleViewBase(
+@@ -246,7 +244,33 @@ PasswordBubbleViewBase::PasswordBubbleViewBase(
    if (tabs::TabInterface* const tab =
            tabs::TabInterface::MaybeGetFromContents(web_contents)) {
      browser_ = tab->GetBrowserWindowInterface();
 +    sidebar_anchor_ = browser_ && !ToolbarButtonProvider::From(browser_);
 +    if (sidebar_anchor_) {
-+      SetArrowWithoutResizing(views::BubbleBorder::TOP_LEFT);
++      SetArrowWithoutResizing(
++          bubble_anchor_util::GetPageInfoAnchorConfiguration(browser_)
++              .bubble_arrow);
 +    }
 +  }
 +}
@@ -1531,7 +1533,10 @@ index eaa797c6a1f61441a763c06ab20ca9136fa64a39..0aa1bd39240fb89cf21f8307b0981955
 +  const gfx::Rect bounds = anchor_widget()->GetWindowBoundsInScreen();
 +  if (anchor.IsEmpty() || !bounds.Contains(anchor) ||
 +      anchor.bottom() >= bounds.CenterPoint().y()) {
-+    return gfx::Rect(bounds.x() + 36, bounds.y() + 16, 1, 1);
++    const int x = arrow() == views::BubbleBorder::TOP_RIGHT
++                      ? bounds.right() - 36
++                      : bounds.x() + 36;
++    return gfx::Rect(x, bounds.y() + 16, 1, 1);
    }
 +  return anchor;
  }
@@ -1552,23 +1557,20 @@ index 5dfb50d6209a1f60bfbbcbd0b555aa1919f879fb..e8cce179995e80c6f5c31cfac881d21b
    raw_ptr<BrowserWindowInterface> browser_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/profiles/profile_menu_view_base.cc b/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
-index 4a3d9746005e64a49138af819aaeac56efa77254..ee2f850348c4087013bfa92309e909851bb147c5 100644
+index 4a3d9746005e64a49138af819aaeac56efa77254..c29e2e926d1e1942e3897d68629120bcb0d8fc8d 100644
 --- a/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
 +++ b/chrome/browser/ui/views/profiles/profile_menu_view_base.cc
-@@ -418,7 +418,12 @@ class ProfileMenuViewBase::AXMenuWidgetObserver : public views::WidgetObserver {
- 
- ProfileMenuViewBase::ProfileMenuViewBase(views::BubbleAnchor anchor_element,
-                                          BrowserWindowInterface* browser)
--    : BubbleDialogDelegateView(anchor_element, views::BubbleBorder::TOP_RIGHT),
-+    : BubbleDialogDelegateView(anchor_element,
-+                               anchor_element.GetIfElement() &&
-+                                       !anchor_element.GetIfElement()
-+                                            ->IsA<views::TrackedElementViews>()
-+                                   ? views::BubbleBorder::TOP_LEFT
-+                                   : views::BubbleBorder::TOP_RIGHT),
-       profile_(raw_ref<Profile>::from_ptr(browser->GetProfile())),
-       close_bubble_helper_(this, browser->GetTabStripModel()) {
-   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+@@ -431,6 +431,10 @@ ProfileMenuViewBase::ProfileMenuViewBase(views::BubbleAnchor anchor_element,
+         tracked_element->AsA<views::TrackedElementViews>()->view());
+   } else if (views::View* anchor_view = anchor_element.GetIfView()) {
+     anchor_view_.SetView(anchor_view);
++  } else if (anchor_widget() &&
++             GetAnchorRect().CenterPoint().x() <
++                 anchor_widget()->GetWindowBoundsInScreen().CenterPoint().x()) {
++    SetArrowWithoutResizing(views::BubbleBorder::TOP_LEFT);
+   }
+   if (views::View* view = anchor_view_.view()) {
+     views::InkDrop::Get(view)->AnimateToState(views::InkDropState::ACTIVATED,
 diff --git a/chrome/browser/ui/views/qrcode_generator/BUILD.gn b/chrome/browser/ui/views/qrcode_generator/BUILD.gn
 index 37f64f073b9eea76f8f7d594accb83a82f6db5c8..baa11a583e52d2ece80b02ee68b5c35d85eb3261 100644
 --- a/chrome/browser/ui/views/qrcode_generator/BUILD.gn

@@ -176,7 +176,7 @@ it('Little keeps the selected Space accent without tinting or texturing the nati
   theme.noise = 100
   for (const dark of [false, true]) {
     for (const intensity of [12, 65, 100]) {
-      const surface = material({ ...theme, intensity }, dark, false, true)
+      const surface = material({ ...theme, intensity }, dark, false, { little: true })
       assert.equal(surface.frame.intensity, 0)
       assert.equal(surface['--noise'], '0')
       assert.equal(surface['--tint'], '#00cc77')
