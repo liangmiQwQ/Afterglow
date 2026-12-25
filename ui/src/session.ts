@@ -1584,13 +1584,6 @@ export class Session {
     return null
   }
 
-  get resumeTarget() {
-    if (this.active || this.incognito || !this.current.last) {
-      return null
-    }
-    return destinations(this.state).find(tab => tab.id === this.current.last)
-  }
-
   get clearable() {
     const keep = this.incognito ? this.panes : []
     return destinations(this.state).filter(tab => tab.section === 'today' && !keep.includes(tab))

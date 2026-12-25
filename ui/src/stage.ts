@@ -920,7 +920,6 @@ export class Stage {
     const session = this.session
     const peek = !this.fullscreen && session.peek
     const confirmingPeek = Boolean(peek && peek === confirming)
-    const resume = session.resumeTarget
     const closeTitle = confirmingPeek ? 'Confirm Close Peek  Esc' : 'Close Peek  Esc'
     return html`
       ${
@@ -934,13 +933,6 @@ export class Stage {
             ${button('settings', 'Site Controls', null)}
             ${button('split', 'New Split', null)}
           </div>`
-            : nothing
-        }
-        ${
-          resume
-            ? html`<button class="resume" @click="${() => session.activate(resume)}">
-          Return to ${label(resume)}
-        </button>`
             : nothing
         }
       </div>`
