@@ -815,6 +815,159 @@ index 68cdf66ff57846f307dc58f7755e08655a6313e0..9fddf617b394dd0d5ded9a1fb8ae9693
  TEST(CodeSignCloneManagerTest, IsFileOpenMoreThanOnceSameProcess) {
    base::ScopedTempFile temp_file;
    ASSERT_TRUE(temp_file.Create());
+diff --git a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
+index efab23b3475d2c0472369893477858a63721e124..725241bbabb297f8748481f2e634ac2b66d438d8 100644
+--- a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
++++ b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
+@@ -6,6 +6,7 @@
+ 
+ #include <cmath>
+ 
++#include "base/memory/weak_ptr.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "chrome/browser/actor/ui/actor_overlay_ui.h"
+ #include "chrome/browser/glic/host/guest_util.h"
+@@ -16,6 +17,7 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/tabs/inactive_window_mouse_event_controller.h"
+ #include "chrome/common/url_constants.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "chrome/common/webui_url_utils.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/spellcheck/browser/pref_names.h"
+@@ -36,9 +38,27 @@
+ #include "services/service_manager/public/cpp/interface_provider.h"
+ #include "ui/base/mojom/window_open_disposition.mojom.h"
+ 
++namespace {
++
++content::WebContents* ContentsForWidget(content::RenderWidgetHost* widget) {
++  if (!widget) {
++    return nullptr;
++  }
++  return content::WebContents::FromRenderViewHost(
++      content::RenderViewHost::From(widget));
++}
++
++bool IsBrowserShell(content::WebContents* contents) {
++  return contents && contents->GetLastCommittedURL().spec() ==
++                         chrome::kChromeUIWebuiBrowserURL;
++}
++
++}  // namespace
++
+ @interface ChromeRenderWidgetHostViewMacDelegate () <HistorySwiperDelegate>
+ 
+ @property(readonly) content::WebContents* webContents;
++@property(readonly) content::WebContents* historyWebContents;
+ @property(readonly) NSView* nsView;
+ @property(readonly) PrefService* spellCheckPrefService;
+ 
+@@ -51,6 +71,7 @@ @implementation ChromeRenderWidgetHostViewMacDelegate {
+ 
+   // Responsible for 2-finger swipes history navigation.
+   HistorySwiper* __strong _historySwiper;
++  base::WeakPtr<content::WebContents> _swipeTab;
+ }
+ 
+ - (instancetype)initWithRenderWidgetHost:
+@@ -72,19 +93,8 @@ - (void)dealloc {
+ }
+ 
+ - (content::WebContents*)webContents {
+-  content::RenderWidgetHost* renderWidgetHost =
+-      content::RenderWidgetHost::FromID(_widgetProcessId, _widgetRoutingId);
+-  if (!renderWidgetHost) {
+-    return nullptr;
+-  }
+-
+-  content::RenderViewHost* renderViewHost =
+-      content::RenderViewHost::From(renderWidgetHost);
+-  if (!renderViewHost) {
+-    return nullptr;
+-  }
+-
+-  return content::WebContents::FromRenderViewHost(renderViewHost);
++  return ContentsForWidget(
++      content::RenderWidgetHost::FromID(_widgetProcessId, _widgetRoutingId));
+ }
+ 
+ - (BOOL)shouldRefuseBecomingKeyView {
+@@ -131,6 +141,22 @@ - (PrefService*)spellCheckPrefService {
+ // delegate method if implemented. Return YES if the event is fully handled, or
+ // NO if normal processing should take place.
+ - (BOOL)handleEvent:(NSEvent*)event {
++  if (event.type == NSEventTypeScrollWheel &&
++      event.phase == NSEventPhaseBegan) {
++    // Tabs and the sidebar share one NSView. Keep the swipe on the tab
++    // under the first event, even if the pointer crosses a split.
++    _swipeTab.reset();
++    auto* shell = self.webContents;
++    if (IsBrowserShell(shell) && shell->GetRenderWidgetHostView()) {
++      NSView* view = self.nsView;
++      NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
++      auto* page = ContentsForWidget(shell->FindWidgetAtPoint(
++          gfx::PointF(point.x, NSHeight(view.frame) - point.y)));
++      if (page && tabs::TabInterface::MaybeGetFromContents(page)) {
++        _swipeTab = page->GetWeakPtr();
++      }
++    }
++  }
+   return [_historySwiper handleEvent:event];
+ }
+ 
+@@ -157,8 +183,23 @@ - (void)touchesEndedWithEvent:(NSEvent*)event {
+ 
+ // HistorySwiperDelegate methods
+ 
++- (content::WebContents*)historyWebContents {
++  auto* shell = self.webContents;
++  if (!IsBrowserShell(shell)) {
++    return shell;
++  }
++  // The original tab can be closed, hidden or moved before fingers lift.
++  if (!_swipeTab || _swipeTab->GetVisibility() == content::Visibility::HIDDEN ||
++      !shell->GetRenderWidgetHostView() ||
++      _swipeTab->GetTopLevelRenderWidgetHostView() !=
++          shell->GetRenderWidgetHostView()) {
++    return nullptr;
++  }
++  return _swipeTab.get();
++}
++
+ - (BOOL)shouldAllowHistorySwiping {
+-  content::WebContents* webContents = self.webContents;
++  content::WebContents* webContents = self.historyWebContents;
+   if (!webContents) {
+     return NO;
+   }
+@@ -173,7 +214,7 @@ - (NSView*)viewThatWantsHistoryOverlay {
+ 
+ - (BOOL)canNavigateInDirection:(history_swiper::NavigationDirection)direction
+                       onWindow:(NSWindow*)window {
+-  content::WebContents* webContents = self.webContents;
++  content::WebContents* webContents = self.historyWebContents;
+   if (!webContents) {
+     return NO;
+   }
+@@ -187,7 +228,7 @@ - (BOOL)canNavigateInDirection:(history_swiper::NavigationDirection)direction
+ 
+ - (void)navigateInDirection:(history_swiper::NavigationDirection)direction
+                    onWindow:(NSWindow*)window {
+-  content::WebContents* webContents = self.webContents;
++  content::WebContents* webContents = self.historyWebContents;
+   if (!webContents) {
+     return;
+   }
+@@ -200,7 +241,7 @@ - (void)navigateInDirection:(history_swiper::NavigationDirection)direction
+ }
+ 
+ - (void)backwardsSwipeNavigationLikely {
+-  content::WebContents* webContents = self.webContents;
++  content::WebContents* webContents = self.historyWebContents;
+   if (!webContents) {
+     return;
+   }
 diff --git a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm b/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
 index 60c640e2fe9d84fab6f0789b1c888eb3fd244661..0e4e147c71156d3512a51acda30cfdf72ddc7a70 100644
 --- a/chrome/browser/ui/cocoa/javascript_app_modal_dialog_cocoa.mm
@@ -3526,6 +3679,37 @@ index 4ab8a9cf166665a3dee3069e237d36788c15447a..58fb70085824df248f1e618cb6318771
  }
  
  void BrowserCompositorMac::SetBackgroundColor(SkColor background_color) {
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+index 031d41c19c84c4af95f701b56a6c1f4dd7dfa05b..5f3060aaf3efc8baa28e7672e601a14271965bcd 100644
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -2352,15 +2352,12 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+     return;
+   }
+ 
+-  // With zoom-for-dsf, RenderWidgetHost coordinate system is physical points,
+-  // which means we have to scale the point by device scale factor.
+-  gfx::PointF root_point = root_point_in_dips;
+-  root_point.Scale(GetDeviceScaleFactor());
+-
++  // Hit testing and the transform into an embedded view both use DIPs.
++  // Only Blink's word lookup expects physical pixels in the target view.
+   gfx::PointF transformed_point;
+   auto* view =
+       host()->GetInputEventRouter()->GetRenderWidgetHostViewInputAtPoint(
+-          this, root_point, &transformed_point);
++          this, root_point_in_dips, &transformed_point);
+   if (!view) {
+     return;
+   }
+@@ -2377,6 +2374,7 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+   int32_t target_widget_process_id =
+       widget_host->GetProcess()->GetDeprecatedID();
+   int32_t target_widget_routing_id = widget_host->GetRoutingID();
++  transformed_point.Scale(view->GetDeviceScaleFactor());
+   TextInputClientMac::GetInstance()->GetStringAtPoint(
+       widget_host, gfx::ToFlooredPoint(transformed_point),
+       base::BindOnce(&RenderWidgetHostViewMac::OnGotStringForDictionaryOverlay,
 diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
 index 7c80852a48dea720e8dc6a4f9903202ac841d992..d38324e7d631b232b7bd8410de356f9bea29bf1b 100644
 --- a/third_party/blink/renderer/modules/webgl/BUILD.gn

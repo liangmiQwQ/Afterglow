@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb4984a2c3
+index 0000000000000000000000000000000000000000..fbb2bed576478829f029c6962c52951177bb8f79
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2437 @@
+@@ -0,0 +1,2728 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1218,8 +1218,10 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +#include <optional>
 +
 +#include "base/apple/scoped_objc_class_swizzler.h"
++#include "base/auto_reset.h"
 +#include "base/functional/bind.h"
 +#include "base/functional/callback_helpers.h"
++#include "base/strings/sys_string_conversions.h"
 +#include "base/test/run_until.h"
 +#include "base/test/scoped_feature_list.h"
 +#include "base/test/test_future.h"
@@ -1243,10 +1245,12 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +#import "components/remote_cocoa/app_shim/views_nswindow_delegate.h"
 +#include "content/public/browser/context_menu_params.h"
 +#include "content/public/browser/host_zoom_map.h"
++#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents_delegate.h"
 +#include "content/public/common/page_zoom.h"
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
++#include "content/public/test/hit_test_region_observer.h"
 +#include "mojo/public/cpp/bindings/remote.h"
 +#include "net/base/apple/url_conversions.h"
 +#include "net/test/embedded_test_server/controllable_http_response.h"
@@ -1304,6 +1308,7 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +__weak NSWindow* g_other_desktop_window;
 +int g_haptic_count = 0;
 +int g_share_count = 0;
++base::test::TestFuture<std::string, NSPoint>* g_definition = nullptr;
 +
 +class TestLittleListener : public ui::GlobalAcceleratorListener {
 + public:
@@ -1325,7 +1330,55 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +    EXPECT_EQ(key, accelerator);
 +  }
 +};
++}  // namespace
++
++// AppKit does not expose constructors for pressure, magnify or touch events.
++@interface AfterglowTouch : NSTouch
++@property NSPoint normalizedPosition;
++@end
++
++@implementation AfterglowTouch
++@synthesize normalizedPosition;
++@end
++
++@interface AfterglowTrackpadEvent : NSEvent
++@property NSPoint locationInWindow;
++@property NSInteger stage;
++@property NSEventType type;
++@property NSEventPhase phase;
++@property CGFloat magnification;
++@property CGFloat deltaX;
++@property CGFloat deltaY;
++@property NSTimeInterval timestamp;
++@property NSEventModifierFlags modifierFlags;
++@property CGFloat fingerX;
++@end
++
++@implementation AfterglowTrackpadEvent
++@synthesize locationInWindow, stage, type, phase, magnification, deltaX, deltaY;
++@synthesize timestamp, modifierFlags, fingerX;
+++ (BOOL)isSwipeTrackingFromScrollEventsEnabled {
++  return YES;
 +}
++- (NSSet<NSTouch*>*)touchesMatchingPhase:(NSTouchPhase)phase
++                                  inView:(NSView*)view {
++  AfterglowTouch* a = [[AfterglowTouch alloc] init];
++  AfterglowTouch* b = [[AfterglowTouch alloc] init];
++  a.normalizedPosition = NSMakePoint(self.fingerX, 0.4);
++  b.normalizedPosition = NSMakePoint(self.fingerX, 0.6);
++  return [NSSet setWithObjects:a, b, nil];
++}
++@end
++
++@interface AfterglowTestDictionary : NSObject
++@end
++
++@implementation AfterglowTestDictionary
++- (void)showDefinitionForAttributedString:(NSAttributedString*)word
++                                  atPoint:(NSPoint)point {
++  g_definition->SetValue(base::SysNSStringToUTF8(word.string), point);
++}
++@end
 +
 +@interface AfterglowTestPicker : NSObject
 +- (void)showRelativeToRect:(NSRect)rect
@@ -1436,6 +1489,30 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +
 +namespace {
 +
++base::ScopedClosureRunner OverrideDefault(NSString* key, id value) {
++  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
++  NSDictionary* saved = [defaults volatileDomainForName:NSArgumentDomain];
++  NSMutableDictionary* options = [(saved ?: @{}) mutableCopy];
++  options[key] = value;
++  [defaults setVolatileDomain:options forName:NSArgumentDomain];
++  return base::ScopedClosureRunner(base::BindOnce(^{
++    if (saved) {
++      [defaults setVolatileDomain:saved forName:NSArgumentDomain];
++    } else {
++      [defaults removeVolatileDomainForName:NSArgumentDomain];
++    }
++  }));
++}
++
++NSPoint PagePointInWindow(content::RenderWidgetHostView* view,
++                          gfx::PointF point) {
++  NSView* root = view->GetNativeView().GetNativeNSView();
++  const auto hit = view->TransformPointToRootCoordSpaceF(point);
++  return
++      [root convertPoint:NSMakePoint(hit.x(), NSHeight(root.bounds) - hit.y())
++                  toView:nil];
++}
++
 +CAGradientLayer* WindowTint(WebUIBrowserWindow* window) {
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
 +  return (CAGradientLayer*)[AfterglowWindowTint inWindow:native]
@@ -1462,12 +1539,27 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +    });
 +  }
 +
++  void LoadTrackpadPage() {
++    ASSERT_TRUE(WaitForCommands());
++    ASSERT_TRUE(embedded_test_server()->Start());
++    ASSERT_TRUE(ui_test_utils::NavigateToURL(
++        browser(), embedded_test_server()->GetURL("/title1.html")));
++    auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++    // Embedding replaces the standalone view created during navigation.
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return page->GetSurfaceEmbedConnector() || page->GetOuterWebContents();
++    }));
++    content::WaitForHitTestData(page->GetPrimaryMainFrame());
++    webui_browser::test::FocusVirtualWindow(
++        WebUIBrowserWindow::FromBrowser(browser()));
++  }
++
 +  bool Invoke(NSMenuItem* item) {
 +    return item && item.enabled && item.target &&
 +           [NSApp sendAction:item.action to:item.target from:item];
 +  }
 +
-+  auto SidebarScroller(NSWindow* native, bool on_right = false) {
++  void AlignScrollWindow(NSWindow* native) {
 +    // AppKit converts event coordinates using the backing window. Match the
 +    // virtual frame origin to it before TestScrollEvent offsets the location.
 +    if (display::Screen::Get()->IsHeadless()) {
@@ -1475,6 +1567,10 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +      frame.origin = [native convertRectToScreen:NSZeroRect].origin;
 +      [native setFrame:frame display:NO animate:NO];
 +    }
++  }
++
++  auto SidebarScroller(NSWindow* native, bool on_right = false) {
++    AlignScrollWindow(native);
 +    return [native, on_right](int dx, NSEventPhase phase,
 +                              NSEventPhase momentum = NSEventPhaseNone,
 +                              int dy = 0, int inset = 105) {
@@ -1494,6 +1590,212 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 + private:
 +  base::test::ScopedFeatureList features_;
 +};
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ForceClickDictionary) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(content::ExecJs(page, R"(
++    document.body.style = 'margin:0; padding:100px; font:32px/40px serif';
++    document.body.innerHTML = 'Dictionary<br>Gesture';
++  )"));
++  auto* view = page->GetRenderWidgetHostView();
++  NSView* root = view->GetNativeView().GetNativeNSView();
++
++  // Intercept only the final AppKit presentation, including its anchor.
++  auto restore = OverrideDefault(@"com.apple.trackpad.forceClick", @1);
++  base::test::TestFuture<std::string, NSPoint> result;
++  base::AutoReset observer(&g_definition, &result);
++  base::apple::ScopedObjCClassSwizzler dictionary(
++      root.class, AfterglowTestDictionary.class,
++      @selector(showDefinitionForAttributedString:atPoint:));
++  AfterglowTrackpadEvent* press = [[AfterglowTrackpadEvent alloc] init];
++  press.locationInWindow = PagePointInWindow(view, {140, 120});
++  press.stage = 2;
++  [root pressureChangeWithEvent:press];
++  ASSERT_TRUE(result.Wait());
++  const auto [word, baseline] = result.Take();
++  EXPECT_EQ("Dictionary", word);
++  const auto start = view->TransformPointToRootCoordSpaceF({100, 100});
++  EXPECT_NEAR(start.x(), baseline.x, 1);
++  EXPECT_NEAR(start.y() + 20, NSHeight(root.bounds) - baseline.y, 20);
++
++  // AppKit sends a three-finger tap directly to Quick Look.
++  press.locationInWindow = PagePointInWindow(view, {140, 160});
++  [root quickLookWithEvent:press];
++  ASSERT_TRUE(result.Wait());
++  EXPECT_EQ("Gesture", result.Get<0>());
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TrackpadPageZoom) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())
++                    ->GetWebUIBrowserUI()
++                    ->web_ui()
++                    ->GetWebContents();
++  ASSERT_TRUE(content::ExecJs(page, R"(
++    document.body.style = 'margin:0;width:240px;height:3000px;font:12px serif';
++    document.body.textContent = 'Small print. '.repeat(500);
++  )"));
++  auto* view = page->GetRenderWidgetHostView();
++  NSView* root = view->GetNativeView().GetNativeNSView();
++  AfterglowTrackpadEvent* event = [[AfterglowTrackpadEvent alloc] init];
++  event.locationInWindow = PagePointInWindow(view, {120, 120});
++  auto zoom = [&](CGFloat amount) {
++    content::InputEventAckWaiter end(
++        view->GetRenderWidgetHost(),
++        blink::WebInputEvent::Type::kGesturePinchEnd);
++    event.type = NSEventTypeMagnify;
++    for (auto phase :
++         {NSEventPhaseBegan, NSEventPhaseChanged, NSEventPhaseEnded}) {
++      event.phase = phase;
++      event.magnification = phase == NSEventPhaseChanged ? amount : 0;
++      event.timestamp =
++          cocoa_test_event_utils::TimeIntervalSinceSystemStartup();
++      [root magnifyWithEvent:event];
++    }
++    end.Wait();
++    content::MainThreadFrameObserver(view->GetRenderWidgetHost()).Wait();
++  };
++  auto scale = [](content::WebContents* contents) {
++    return content::EvalJs(contents, "visualViewport.scale").ExtractDouble();
++  };
++  zoom(1);
++  ASSERT_TRUE(base::test::RunUntil([&] { return scale(page) > 1.5; }));
++  EXPECT_EQ(1, scale(shell));
++  zoom(-0.6);
++  ASSERT_TRUE(base::test::RunUntil([&] { return scale(page) < 1.01; }))
++      << scale(page);
++  event.type = NSEventTypeSmartMagnify;
++  event.timestamp = cocoa_test_event_utils::TimeIntervalSinceSystemStartup();
++  [root smartMagnifyWithEvent:event];
++  EXPECT_TRUE(base::test::RunUntil([&] { return scale(page) > 1; }));
++  EXPECT_EQ(1, scale(shell));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TrackpadPageScroll) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(content::ExecJs(page, R"(
++    document.body.style = 'margin:0;width:3000px;height:3000px';
++  )"));
++  auto* view = page->GetRenderWidgetHostView();
++  NSView* root = view->GetNativeView().GetNativeNSView();
++  AlignScrollWindow(root.window);
++  content::MainThreadFrameObserver(view->GetRenderWidgetHost()).Wait();
++  const NSPoint point = PagePointInWindow(view, {140, 120});
++  auto scroll = [&](int x, int y, NSEventPhase phase,
++                    NSEventPhase momentum = NSEventPhaseNone) {
++    [root scrollWheel:cocoa_test_event_utils::TestScrollEvent(
++                          point, root.window, x, y, true, phase, momentum)];
++  };
++  scroll(0, -60, NSEventPhaseBegan);
++  scroll(0, -60, NSEventPhaseChanged);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(page, "scrollY > 0").ExtractBool();
++  })) << content::EvalJs(page, "scrollY");
++  scroll(0, 0, NSEventPhaseEnded);
++  scroll(0, -60, NSEventPhaseNone, NSEventPhaseBegan);
++  scroll(0, -60, NSEventPhaseNone, NSEventPhaseChanged);
++  scroll(0, 0, NSEventPhaseNone, NSEventPhaseEnded);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(page, "scrollY > 120").ExtractBool();
++  })) << content::EvalJs(page, "scrollY");
++  scroll(-60, 0, NSEventPhaseBegan);
++  scroll(-60, 0, NSEventPhaseChanged);
++  scroll(0, 0, NSEventPhaseEnded);
++  EXPECT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(page, "scrollX > 60").ExtractBool();
++  })) << content::EvalJs(page, "scrollX");
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TrackpadSecondaryClick) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(content::ExecJs(page, R"(
++    window.context = null;
++    document.addEventListener('contextmenu', e => {
++      e.preventDefault();
++      window.context = [e.button, e.clientX, e.clientY];
++    });
++  )"));
++  auto* view = page->GetRenderWidgetHostView();
++  NSView* root = view->GetNativeView().GetNativeNSView();
++  const NSPoint point = PagePointInWindow(view, {140, 120});
++  [root rightMouseDown:cocoa_test_event_utils::RightMouseDownAtPointInWindow(
++                           point, root.window)];
++  [root rightMouseUp:cocoa_test_event_utils::MouseEventAtPointInWindow(
++                         point, NSEventTypeRightMouseUp, root.window, 1)];
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return content::EvalJs(page, "!!window.context").ExtractBool(); }));
++  EXPECT_EQ("[2,140,120]",
++            content::EvalJs(page, "JSON.stringify(window.context)"));
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TrackpadPageHistory) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
++  const auto first = page->GetLastCommittedURL();
++  const auto second = embedded_test_server()->GetURL("/title2.html");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), second));
++  ASSERT_TRUE(chrome::CanGoBack(page));
++  content::WaitForHitTestData(page->GetPrimaryMainFrame());
++  NSView* root =
++      page->GetRenderWidgetHostView()->GetNativeView().GetNativeNSView();
++  AlignScrollWindow(root.window);
++  base::apple::ScopedObjCClassSwizzler enabled(
++      NSEvent.class, AfterglowTrackpadEvent.class,
++      @selector(isSwipeTrackingFromScrollEventsEnabled));
++  const auto swipe = [&](int dx, content::RenderWidgetHostView* receiver) {
++    auto* view = page->GetRenderWidgetHostView();
++    const NSPoint point = PagePointInWindow(view, {140, 120});
++    const auto wheel = [&](NSEventPhase phase) {
++      return cocoa_test_event_utils::TestScrollEvent(
++          point, root.window, phase == NSEventPhaseEnded ? 0 : dx, 0, true,
++          phase, NSEventPhaseNone);
++    };
++    AfterglowTrackpadEvent* touch = [[AfterglowTrackpadEvent alloc] init];
++    touch.fingerX = 0.5;
++    [root touchesBeganWithEvent:touch];
++    NSEvent* begin = wheel(NSEventPhaseBegan);
++    // Before the next motion, give the page a chance to consume the scroll
++    // or let it bubble to the native host.
++    content::InputEventAckWaiter update(
++        receiver->GetRenderWidgetHost(),
++        blink::WebInputEvent::Type::kGestureScrollUpdate);
++    [root scrollWheel:begin];
++    update.Wait();
++    for (int step = 0; step < 5; ++step) {
++      touch.fingerX += (begin.directionInvertedFromDevice ? dx : -dx) * 0.001;
++      [root touchesMovedWithEvent:touch];
++      [root scrollWheel:wheel(NSEventPhaseChanged)];
++    }
++    [root touchesEndedWithEvent:touch];
++    [root scrollWheel:wheel(NSEventPhaseEnded)];
++  };
++  // A scrolled document should handle the same motion itself.
++  ASSERT_TRUE(content::ExecJs(page, R"(
++    document.body.style = 'width:3000px;height:3000px';
++    scrollTo(400, 0);
++  )"));
++  auto* widget = page->GetRenderWidgetHostView()->GetRenderWidgetHost();
++  content::MainThreadFrameObserver(widget).Wait();
++  ASSERT_EQ(400, content::EvalJs(page, "scrollX"));
++  swipe(24, page->GetRenderWidgetHostView());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return content::EvalJs(page, "scrollX < 400").ExtractBool(); }));
++  EXPECT_EQ(second, page->GetLastCommittedURL());
++
++  ASSERT_TRUE(content::ExecJs(page, "document.body.style.width = 'auto'"));
++  content::MainThreadFrameObserver(widget).Wait();
++  swipe(24, page->GetTopLevelRenderWidgetHostView());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return page->GetLastCommittedURL() == first; }));
++  content::WaitForHitTestData(page->GetPrimaryMainFrame());
++  swipe(-24, page->GetTopLevelRenderWidgetHostView());
++  EXPECT_TRUE(base::test::RunUntil(
++      [&] { return page->GetLastCommittedURL() == second; }));
++}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ShareLinks) {
 +  ASSERT_TRUE(WaitForCommands());
@@ -2581,18 +2883,7 @@ index 0000000000000000000000000000000000000000..229a8a8bba1f210cd07f77bf75f38adb
 +  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.keyWindow; }));
 +
 +  // Request Zoom only in this test process. Leave the user's preference alone.
-+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
-+  NSDictionary* saved = [defaults volatileDomainForName:NSArgumentDomain];
-+  NSMutableDictionary* options = [(saved ?: @{}) mutableCopy];
-+  options[@"AppleActionOnDoubleClick"] = @"Maximize";
-+  [defaults setVolatileDomain:options forName:NSArgumentDomain];
-+  base::ScopedClosureRunner restore(base::BindOnce(^{
-+    if (saved) {
-+      [defaults setVolatileDomain:saved forName:NSArgumentDomain];
-+    } else {
-+      [defaults removeVolatileDomainForName:NSArgumentDomain];
-+    }
-+  }));
++  auto restore = OverrideDefault(@"AppleActionOnDoubleClick", @"Maximize");
 +
 +  // With the window against the menu bar the pointer remains over the
 +  // title bar in screen coordinates after zooming.
