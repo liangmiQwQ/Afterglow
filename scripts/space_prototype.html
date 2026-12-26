@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Afterglow · Space</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 16px/1.65 system-ui, sans-serif;
+    color: light-dark(#212231, #eeeff5);
+    background: light-dark(#fafafc, #18191e);
+  }
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    background: radial-gradient(ellipse at 45% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%);
+  }
+  main { width: min(520px, 80vw); padding: 46px 0 }
+  small { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .09em }
+  small::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--accent) }
+  h1 { margin: 18px 0 0; font-size: clamp(36px, 5vw, 58px); letter-spacing: -.045em; line-height: 1.18 }
+  p { margin: 12px 0 26px; opacity: .8 }
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 140px;
+    padding: 18px;
+    border-radius: 15px;
+    border: 1px solid #8884;
+    outline-color: var(--accent);
+    resize: vertical;
+    font: inherit;
+    background: light-dark(white, #24252a);
+    box-shadow: 0 8px 30px #00000007;
+  }
+  footer { font-size: 14px; opacity: .72; margin-top: 12px }
+</style>
+<main>
+  <small>AFTERGLOW　/　同窗多 Profile 原型</small>
+  <h1></h1>
+  <p>写一行字，再从侧栏切换。Development 和 Homework 共用一份便签，Private 有独立的一份。第四个 Space 留空，方便检查空白页。</p>
+  <textarea placeholder="输入测试文字…" aria-label="测试便签"></textarea>
+  <footer>在侧栏上左右滑动，或按 ⌃ 1 到 ⌃ 4。这里只使用临时数据。</footer>
+</main>
+<script>
+  const space = location.hash.slice(1) || 'Development'
+  const colors = { Development: '#6289f5', Homework: '#39b999', Private: '#f38478' }
+  document.title = space + ' · 便签'
+  document.querySelector('h1').textContent = space
+  document.documentElement.style.setProperty('--accent', colors[space] || colors.Development)
+  const note = document.querySelector('textarea')
+  function read() {
+    const value = localStorage.getItem('note') || ''
+    if (note.value !== value) note.value = value
+  }
+  note.oninput = () => localStorage.setItem('note', note.value)
+  window.onstorage = read
+  document.onvisibilitychange = read
+  read()
+</script>
+</html>

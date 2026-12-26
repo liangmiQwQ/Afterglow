@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
-index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76ac546efb3 100644
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..ac5fa23209ce0ee2fbdaf55815b294e18a9f8149 100644
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
 @@ -3,11 +3,12 @@
@@ -25,7 +25,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "find_bar_owner_webui_browser.cc",
      "webui_browser.cc",
      "webui_browser_client_view.cc",
-@@ -76,37 +79,69 @@ source_set("impl") {
+@@ -76,37 +79,70 @@ source_set("impl") {
      "webui_browser_web_contents_delegate.h",
      "webui_browser_window.cc",
      "webui_stub_location_bar.cc",
@@ -73,6 +73,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "//chrome/browser/resources/webui_browser:resources",
      "//chrome/browser/resources/webui_toolbar_shared:resources",
 +    "//chrome/browser/search_engines",
++    "//chrome/browser/signin",
 +    "//chrome/browser/sessions",
      "//chrome/browser/themes",
      "//chrome/browser/ui:accelerator_table",
@@ -96,7 +97,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "//chrome/browser/ui/extensions",
      "//chrome/browser/ui/find_bar",
      "//chrome/browser/ui/fullscreen",
-@@ -114,16 +149,22 @@ source_set("impl") {
+@@ -114,16 +150,22 @@ source_set("impl") {
      "//chrome/browser/ui/side_panel",
      "//chrome/browser/ui/side_panel:side_panel_views_dependent",
      "//chrome/browser/ui/tabs:tabs_public",
@@ -119,7 +120,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
      "//chrome/browser/ui/views/toolbar",
      "//chrome/browser/ui/views/translate",
-@@ -139,16 +180,39 @@ source_set("impl") {
+@@ -139,16 +181,39 @@ source_set("impl") {
      "//chrome/common:chrome_features",
      "//components/browser_apis/tab_strip/resources",
      "//components/browser_apis/ui_controllers/toolbar:mojom",
@@ -159,7 +160,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "//ui/views",
      "//ui/views/controls/webview",
      "//ui/webui/tracked_element",
-@@ -159,12 +223,16 @@ source_set("impl") {
+@@ -159,12 +224,16 @@ source_set("impl") {
    }
  
    if (is_mac) {
@@ -176,7 +177,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      ]
    }
  }
-@@ -201,7 +269,9 @@ source_set("browser_tests") {
+@@ -201,7 +270,9 @@ source_set("browser_tests") {
      "//build:branding_buildflags",
      "//chrome/browser/devtools",
      "//chrome/browser/ui:browser_commands",
@@ -186,7 +187,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
      "//chrome/browser/ui/webui:webui_util",
      "//chrome/browser/ui/webui/searchbox",
      "//chrome/common:chrome_features",
-@@ -211,13 +281,113 @@ source_set("browser_tests") {
+@@ -211,13 +282,113 @@ source_set("browser_tests") {
      "//components/viz/common",
      "//content/public/browser",
      "//content/test:test_support",
@@ -301,10 +302,10 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..55de278c5633c524e98c2d92d1b3b76a
  
  source_set("interactive_ui_tests") {
 diff --git a/chrome/browser/ui/webui_browser/browser.mojom b/chrome/browser/ui/webui_browser/browser.mojom
-index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c1e420a9d 100644
+index 7e0800ab6d0e1ceca02418e9edb59df211874235..af371f47c906db7ecf5fd430e2931e9ec3468901 100644
 --- a/chrome/browser/ui/webui_browser/browser.mojom
 +++ b/chrome/browser/ui/webui_browser/browser.mojom
-@@ -28,6 +28,47 @@ enum FullscreenContext {
+@@ -28,6 +28,48 @@ enum FullscreenContext {
  
  // Requests from the browser to WebUI ui for it.
  interface Page {
@@ -334,6 +335,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
 +  SidebarSwipe(SidebarSwipePhase phase, double delta_x, double time_ms);
 +  CreateProfileSpace(SpaceDesign design) => (bool created);
 +  ReceiveProfileSpace(SpaceDesign design, SpacePackage transfer) => (bool created);
++  SpacePageChanged(string key, string url, string title, bool loading);
 +  HandOffTab(string id, string family, string destination) => (bool moved);
 +  PromotedTab(tabs_api.mojom.NodeId id, string destination);
 +  // Only links routed to a workspace reach its renderer.
@@ -352,7 +354,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
    // Requests the location box be focused. `is_user_initiated` is true if the
    // user has asked for it explicitly (e.g. by pressing Ctrl-L) rather than this
    // being done automatically.
-@@ -50,15 +91,490 @@ interface Page {
+@@ -50,15 +92,498 @@ interface Page {
  
    // Notifies the WebUI that the window's paint-as-active state has changed.
    OnPaintAsActiveChanged(bool active);
@@ -598,6 +600,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
 +struct BrowserPreferences {
 +  string profile;
 +  array<WorkspaceDestination> profiles;
++  bool can_create_profile;
 +  string search_engine;
 +  string version;
 +  bool search_suggestions;
@@ -763,8 +766,15 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
 +  ImportLegacyWorkspaces(array<LegacyWorkspace> windows) => (WorkspaceLoad result);
 +  CommitWorkspace(uint32 revision, WorkspaceDelta changes) => (WorkspaceStatus status);
 +  GetBrowserPreferences() => (BrowserPreferences preferences);
++  CreateWorkspaceProfile(string name) => (WorkspaceDestination? profile);
 +  OpenProfileDownloads(string id) => (bool opened);
 +  OpenWorkspaceProfile(string id, SpaceDesign? design, SpacePackage? transfer) => (bool opened);
++  // Isolated pages for the opt-in, single-shell Space prototype.
++  GetSpacePrototype() => (string primary, string secondary, string start_url);
++  OpenSpacePage(string key, string profile, string url,
++                pending_receiver<GuestHandler> handler)
++      => (mojo_base.mojom.UnguessableToken? guest_id);
++  CloseSpacePage(string key);
 +  ListenForLittle(bool enabled) => (bool success);
 +  ClaimTab(string id, string family) => (bool moved);
 +  HandOffToWindow(string destination, string move_id, array<WorkspaceMoveTab> tabs)
@@ -844,7 +854,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
  
    // Load TabSearch in a guest contents and returns the guest id.
    LoadTabSearch() => (mojo_base.mojom.UnguessableToken guest_id);
-@@ -90,6 +606,8 @@ interface PageHandler {
+@@ -90,6 +615,8 @@ interface PageHandler {
    // Shows the back or forward navigation history context menu.
    // `is_back` is true for the back button menu, false for forward.
    ShowBackForwardMenu(bool is_back);
@@ -853,7 +863,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
  
    // How far to offset tab strip to avoid overlapping with the caption buttons.
    GetTabStripInset() => (int32 width);
-@@ -111,6 +629,22 @@ enum SecurityIcon {
+@@ -111,6 +638,22 @@ enum SecurityIcon {
  
  // Browser-side handler for requests from a GuestContents.
  interface GuestHandler {
@@ -877,10 +887,10 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..b08fc92f976b7c3734bcc150d3f7508c
    Navigate(url.mojom.Url src);
  
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
-index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1af8600e8f 100644
+index 4f02bc07a50f51e65de8eaaabdb63f998012123d..b3c871684a6b974a3765f76da1bfc992ce1a09ad 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
-@@ -5,15 +5,32 @@
+@@ -5,15 +5,33 @@
  #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_
  #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_
  
@@ -888,6 +898,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
 +#include <vector>
 +
 +#include "base/callback_list.h"
++#include "base/files/file_path.h"
 +#include "base/functional/callback_helpers.h"
  #include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
@@ -913,7 +924,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
  
  class AppMenu;
  class AppMenuModel;
-@@ -21,14 +38,19 @@ class BackForwardMenuModel;
+@@ -21,14 +39,19 @@ class BackForwardMenuModel;
  class BrowserWindowInterface;
  
  namespace views {
@@ -935,7 +946,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
   public:
    WebUIBrowserPageHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -48,6 +70,157 @@ class WebUIBrowserPageHandler
+@@ -48,6 +71,167 @@ class WebUIBrowserPageHandler
        const tabs_api::NodeId& tab_id,
        mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
        GetGuestIdForTabIdCallback callback) override;
@@ -989,12 +1000,22 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
 +                       webui_browser::mojom::WorkspaceDeltaPtr changes,
 +                       CommitWorkspaceCallback callback) override;
 +  void GetBrowserPreferences(GetBrowserPreferencesCallback callback) override;
++  void CreateWorkspaceProfile(const std::string& name,
++                              CreateWorkspaceProfileCallback callback) override;
 +  void OpenProfileDownloads(const std::string& id,
 +                            OpenProfileDownloadsCallback callback) override;
 +  void OpenWorkspaceProfile(const std::string& id,
 +                            webui_browser::mojom::SpaceDesignPtr design,
 +                            webui_browser::mojom::SpacePackagePtr transfer,
 +                            OpenWorkspaceProfileCallback callback) override;
++  void GetSpacePrototype(GetSpacePrototypeCallback callback) override;
++  void OpenSpacePage(
++      const std::string& key,
++      const std::string& profile,
++      const std::string& url,
++      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
++      OpenSpacePageCallback callback) override;
++  void CloseSpacePage(const std::string& key) override;
 +  void WorkspaceReady() override;
 +  void GetIdleTabs(const std::vector<tabs_api::NodeId>& ids,
 +                   GetIdleTabsCallback callback) override;
@@ -1093,7 +1114,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
    void LoadTabSearch(LoadTabSearchCallback callback) override;
    void ShowTabSearchBubble(const std::string& anchor_name) override;
    void OpenAppMenu() override;
-@@ -59,21 +232,41 @@ class WebUIBrowserPageHandler
+@@ -59,21 +243,42 @@ class WebUIBrowserPageHandler
    void Restore() override;
    void Close() override;
    void ShowBackForwardMenu(bool is_back) override;
@@ -1114,6 +1135,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
  
    BrowserWindowInterface* GetBrowser();
    WebUIBrowserWindow* GetBrowserWindow();
++  bool CanCreateWorkspaceProfile();
 +  void RunHistoryMenu(bool is_back, const gfx::Rect& bounds);
 +  void SwitchToWorkspaceProfile(const std::string& id,
 +                                webui_browser::mojom::SpaceDesignPtr design,
@@ -1136,7 +1158,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
    std::unique_ptr<views::MenuRunner> back_forward_menu_runner_;
  
    std::unique_ptr<content::WebContents> tab_search_contents_;
-@@ -81,10 +274,48 @@ class WebUIBrowserPageHandler
+@@ -81,10 +286,52 @@ class WebUIBrowserPageHandler
  
    std::unique_ptr<content::WebContents> glic_contents_;
  
@@ -1152,6 +1174,9 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
    // instead.
    base::WeakPtr<WebUIBrowserUI> controller_;
 +  base::CallbackListSubscription browser_closed_;
++  class SpacePage;
++  std::map<std::string, base::FilePath> created_space_profiles_;
++  std::map<std::string, std::unique_ptr<SpacePage>> space_pages_;
 +#if BUILDFLAG(IS_MAC)
 +  static void MoveToReadyWorkspace(
 +      base::WeakPtr<WebUIBrowserUI> controller,
@@ -1182,6 +1207,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..ab9c1f0aac3ef604eb9d2d8bc8137b1a
 +  base::WeakPtrFactory<WebUIBrowserPageHandler> menu_weak_factory_{this};
 +#endif
 +  base::WeakPtrFactory<WebUIBrowserPageHandler> history_requests_{this};
++  base::WeakPtrFactory<WebUIBrowserPageHandler> profile_requests_{this};
  };
  
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_PAGE_HANDLER_H_

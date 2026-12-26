@@ -88,7 +88,7 @@ export function developer(session: Session, tab: Entry) {
 function historyButton(session: Session, page: LivePage | undefined, back: boolean) {
   const title = back ? 'Back  ⌘[' : 'Forward  ⌘]'
   const show = async (target: HTMLButtonElement) => {
-    if (!page?.visible || target.disabled) {
+    if (!page?.visible || target.disabled || session.spaceProfiles) {
       return
     }
     if (session.focused !== page.tab) {

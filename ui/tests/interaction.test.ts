@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict'
 
-import { it } from 'vite-plus/test'
+import { it, vi } from 'vite-plus/test'
 
 import {
   blendMaterial,
   material,
   movePoint,
+  outlinePalette,
+  paint,
   pointAt,
   setColorCount,
   setSwatch,
+  sidebarPalette,
   swatches
 } from '../src/appearance'
 import { fromDesign, spaceDesign } from '../src/profile_spaces'
 import { dropBeside, duplicateFolder } from '../src/sidebar_order'
+import { createSpaceProfiles } from '../src/space_profiles'
 import {
   afterClose,
   closeResolver,
@@ -27,7 +31,8 @@ import {
   members,
   navigationRows,
   sidebarPosition,
-  space
+  space,
+  workspaceOutline
 } from '../src/workspace'
 
 function setup() {
@@ -38,6 +43,45 @@ function setup() {
   state.tabs.push(a, b, c)
   return { state, a, b, c }
 }
+
+it('Only configured or newly created profiles can host pages in this window', () => {
+  const state = fresh()
+  const bindings = createSpaceProfiles(state, {
+    primary: 'Default',
+    secondary: 'Profile 1',
+    startUrl: ''
+  })
+  const owner = state.spaces[0]!
+  const unrelated = { id: 'Profile 2', title: 'Other', current: false }
+  const created = { id: 'Profile 3', title: 'Study', current: false }
+  assert.equal(bindings.accepts(unrelated.id), false)
+  assert.equal(bindings.accepts(created.id), false)
+  bindings.register(created)
+  owner.profile = created.id
+  assert.equal(bindings.accepts(created.id), true)
+  assert.deepEqual(bindings.choices(owner, [unrelated]).slice(2), [{ ...created, current: true }])
+})
+
+it('Favorites stay within a profile when switching Spaces, dragging a page or creating a split', () => {
+  const state = fresh()
+  createSpaceProfiles(state, {
+    primary: 'Work',
+    secondary: 'Personal',
+    startUrl: 'https://example.org/'
+  })
+  const favorite = state.tabs[0]!
+  const other = state.tabs[2]!
+  place(state, favorite, 'favorite')
+  state.current = state.spaces[1]!.id
+  assert.deepEqual(workspaceOutline(state).favorites, [favorite])
+  state.current = other.space
+  assert.deepEqual(workspaceOutline(state).favorites, [])
+  place(state, favorite, 'today')
+  assert.equal(combine(state, [other, favorite]), false)
+  assert.equal(favorite.space, state.spaces[0]!.id)
+  assert.equal(favorite.section, 'favorite')
+  assert.deepEqual(workspaceOutline(state).tabs, [other])
+})
 
 it('Dragging past the compact stop hides the sidebar without losing its previous width', () => {
   assert.deepEqual(sidebarPosition(81, 444), { width: 444, docked: false, limited: true })
@@ -233,6 +277,46 @@ it('A swipe between light and dark Spaces reaches each gradient without an extra
     assert.equal(start['--third'], dark['--third'])
     assert.equal(end['--third'], 'transparent')
   }
+})
+
+it('Dragging a dark blue Space toward a bright one keeps each list readable until release', () => {
+  const from = space('Development', '#274369').theme
+  const to = space('Homework', '#38e197').theme
+  from.appearance = 'dark'
+  from.intensity = 100
+  to.intensity = 100
+  const blue = material(from, true, false)
+  const classes = new Map<string, boolean>()
+  const styles = new Map<string, string>()
+  vi.stubGlobal('document', {
+    documentElement: {
+      classList: { toggle: classes.set.bind(classes) },
+      style: { getPropertyValue: styles.get.bind(styles), setProperty: styles.set.bind(styles) }
+    }
+  })
+  try {
+    // Cross the contrast threshold, reverse the swipe, then commit.
+    for (const progress of [0, 0.75, 0.25, 1]) {
+      const glass = blendMaterial({ from, to, progress }, true)
+      paint(glass, true, blue)
+      assert.equal(styles.get('--start'), glass['--start'])
+      assert.equal(classes.get('dark-sidebar'), true)
+      assert.equal(styles.get('--tint'), '#274369')
+    }
+    assert.equal(styles.get('--start'), '#38e197')
+    assert.deepEqual(outlinePalette(to), { appearance: 'light', tint: '#38e197' })
+    paint(material(to, true, false), true)
+    assert.equal(classes.get('dark-sidebar'), false)
+    assert.equal(styles.get('--tint'), '#38e197')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+
+  // At lower opacity the same preview must adapt to the system backing.
+  to.intensity = 25
+  assert.equal(outlinePalette(to).appearance, 'auto')
+  assert.equal(sidebarPalette(to, true).dark, true)
+  assert.equal(sidebarPalette(to, false).dark, false)
 })
 
 it('Incomplete theme snapshots cannot expose unscaled noise at startup', () => {

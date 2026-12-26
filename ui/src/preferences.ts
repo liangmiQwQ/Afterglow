@@ -3,18 +3,20 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
+import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
-import type { BrowserPreferences } from './browser.mojom-webui.js'
+import type { BrowserPreferences, WorkspaceDestination } from './browser.mojom-webui.js'
 import { BrowserPreference, browserProxyFactory } from './browser.mojom-webui.js'
 import type { Icon } from './controls.js'
-import { button, icon, loadSymbols, paneIcon, symbolIcon, wrapDialogFocus } from './controls.js'
+import { button, icon, loadSymbols, paneIcon, wrapDialogFocus } from './controls.js'
 import type { Extensions } from './extensions.js'
 import { frameTask } from './frame_task.js'
+import { profileEditor, profileSettings, settingsWindow } from './profile_settings.js'
 import type { Session } from './session.js'
 import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
 import type { Shortcut } from './shortcuts.js'
-import type { Route } from './workspace.js'
+import type { Route, Space } from './workspace.js'
 
 const panes = [
   ['General', 'gear'],
@@ -53,12 +55,16 @@ export class Preferences {
   private essentials = false
   private presented = ''
   private browser?: BrowserPreferences
+  private selectedSpace?: Space
+  private editor?: ReturnType<typeof profileEditor>
+  profileMessage = ''
+  review?: { render: () => TemplateResult; cancel: () => void }
   private readonly handler = browserProxyFactory.getInstance().handler
 
   constructor(
     private readonly session: Session,
-    private readonly profile: () => void,
-    private readonly extensions: Extensions
+    private readonly extensions: Extensions,
+    private readonly moveSpace: (space: Space, profile: WorkspaceDestination) => void
   ) {}
 
   showShortcuts(chord = 'ctrl+shift+=') {
@@ -68,10 +74,15 @@ export class Preferences {
     this.show('Shortcuts')
   }
 
-  show(pane?: SettingsPane) {
+  show(pane?: SettingsPane, space = this.session.current) {
     if (pane) {
       this.pane = pane
       this.routing = pane === 'Links'
+    }
+    if (pane === 'Profiles' || !this.popup || this.popup.closed) {
+      this.editor = undefined
+      this.selectedSpace = space
+      this.profileMessage = ''
     }
     if (this.popup && !this.popup.closed) {
       this.popup.focus()
@@ -79,8 +90,7 @@ export class Preferences {
       return
     }
 
-    // Keep the initial same-origin document so the shell owns the workspace.
-    const win = globalThis.open('', '_blank', 'popup,width=684,height=650')
+    const win = settingsWindow()
     if (!win) {
       return
     }
@@ -96,13 +106,6 @@ export class Preferences {
     this.extensions.clearSearch()
     this.routing = pane === 'Links'
     const doc = win.document
-    doc.documentElement.lang = document.documentElement.lang
-    doc.documentElement.dir = document.documentElement.dir
-    doc.documentElement.classList.add('settings-window')
-    const styles = doc.createElement('link')
-    styles.rel = 'stylesheet'
-    styles.href = new URL('afterglow.css', document.baseURI).href
-    doc.head.append(styles)
     win.addEventListener('focus', () => {
       void this.readPreferences()
       if (this.pane === 'Extensions') {
@@ -111,6 +114,8 @@ export class Preferences {
     })
     win.addEventListener('pagehide', () => {
       if (this.popup === win) {
+        this.editor = undefined
+        this.review?.cancel()
         this.frame?.cancel()
         this.frame = undefined
         this.popup = undefined
@@ -125,7 +130,11 @@ export class Preferences {
         (event.metaKey && event.key === '[' && (this.profileDetail || this.routing))
       ) {
         event.preventDefault()
-        if (this.routing) {
+        if (this.review) {
+          this.review.cancel()
+        } else if (this.editor) {
+          this.editor.cancel()
+        } else if (this.routing) {
           this.routing = false
           this.refresh()
         } else if (this.profileDetail) {
@@ -147,6 +156,7 @@ export class Preferences {
   }
 
   private showProfilePage(pane: 'Profiles' | 'Security' | 'Extensions') {
+    this.editor = undefined
     this.pane = pane
     this.refresh()
   }
@@ -167,11 +177,46 @@ export class Preferences {
     this.refresh()
   }
 
+  private newProfile(space: Space) {
+    this.profileMessage = ''
+    const editor = profileEditor(
+      this.session,
+      () => this.refresh(),
+      profile => {
+        if (this.editor !== editor) {
+          return
+        }
+        this.editor = undefined
+        if (profile) {
+          if (this.session.spaceProfiles) {
+            this.session.assignProfile(space, profile.id)
+          }
+          if (space.profile !== profile.id) {
+            this.profileMessage = `${profile.title} created. Select it to use it for this Space.`
+          }
+          void this.readPreferences()
+        }
+        this.refresh()
+      }
+    )
+    this.editor = editor
+    this.refresh()
+  }
+
   private draw(doc: Document) {
     const root = doc.documentElement
     root.classList.toggle('dark', document.documentElement.classList.contains('dark'))
     root.style.setProperty('--tint', document.documentElement.style.getPropertyValue('--tint'))
-    render(this.render(), doc.body)
+    const reviewing = Boolean(doc.querySelector('.migration'))
+    const editing = Boolean(doc.querySelector('#profile-name'))
+    render(html`${this.render()}${this.review?.render()}`, doc.body)
+    if (editing !== Boolean(this.editor)) {
+      doc.querySelector<HTMLElement>(this.editor ? '#profile-name' : '.new-profile')?.focus()
+    }
+    if (reviewing !== Boolean(this.review)) {
+      const focus = this.review ? '.migration button' : '.profile-assignment select'
+      doc.querySelector<HTMLElement>(focus)?.focus()
+    }
     const next = this.routing ? 'Air Traffic Control' : this.pane
     if (this.presented === next) {
       return
@@ -579,68 +624,60 @@ export class Preferences {
         ])}`
       }
       case 'Profiles': {
-        const name = this.session.incognito
-          ? 'Incognito'
-          : (this.browser?.profile ?? 'Current Profile')
-        const profiles = this.browser?.profiles.filter(profile => !profile.current) ?? []
-        return html`<div class="profile-layout">
-          <div>
-            <h3>${name}</h3>
-            <div class="option-group profile-spaces">
-              ${this.session.state.spaces.map(
-                space => html`
-                <button @click="${() => {
-                  this.close()
-                  void this.session.switchSpace(space)
-                }}" aria-current="${this.session.current === space}">
-                  <span class="space-mark" style="--swatch:${space.theme.colors[0]}">${symbolIcon(space.icon)}</span>
-                  <span class="title">${space.name}</span>
-                  ${space === this.session.current ? icon('check', 14) : nothing}
-                </button>`
-              )}
-              <button @click="${() => {
-                this.close()
-                this.profile()
-              }}">${icon('user', 15)} Manage Profiles</button>
-            </div>
-            ${
-              this.session.incognito
-                ? html`<p>This window keeps its own temporary workspace.</p>`
-                : html`
-              <p>Spaces in this profile share cookies, extensions and history. Choose a different profile when creating a Space to keep them separate.</p>
-              ${
-                profiles.length > 0
-                  ? html`
-                <h3>Other Profiles</h3>
-                <div class="option-group profile-spaces">
-                  ${profiles.map(
-                    profile => html`
-                    <button @click="${async () => {
-                      const { opened } = await this.handler.openWorkspaceProfile(
-                        profile.id,
-                        null,
-                        null
-                      )
-                      if (opened) {
-                        this.close()
-                      } else {
-                        void this.readPreferences()
-                      }
-                    }}">
-                      ${icon('user', 15)}
-                      <span class="title">${profile.title}</span>
-                      ${icon('next', 14)}
-                    </button>
-                  `
-                  )}
-                </div>
-              `
-                  : nothing
-              }
-            `
-            }
-          </div>
-          <div>
+        const { spaces } = this.session.state
+        const selected =
+          this.selectedSpace && spaces.includes(this.selectedSpace)
+            ? this.selectedSpace
+            : this.session.current
+        const available = this.browser?.profiles ?? []
+        const bindings = this.session.spaceProfiles
+        const profiles = bindings?.choices(selected, available) ?? available
+        const locked = this.session.profileLocked(selected)
+        if (locked || (this.selectedSpace && selected !== this.selectedSpace)) {
+          this.editor = undefined
+        }
+        const others = bindings ? [] : profiles.filter(profile => !profile.current)
+        let hint =
+          'Spaces in the same profile share sign-ins, extensions and history. You can review the move to another window before confirming.'
+        if (this.session.incognito) {
+          hint = 'This window keeps its own temporary workspace.'
+        } else if (bindings) {
+          hint = locked
+            ? 'Close the tabs in this Space to change its profile.'
+            : 'Spaces in the same profile share sign-ins.'
+        } else if (others.length === 0) {
+          hint = 'Each profile keeps its own sign-ins, extensions and history.'
+        }
+        return profileSettings({
+          spaces,
+          selected,
+          select: space => {
+            this.editor = undefined
+            this.selectedSpace = space
+            this.profileMessage = ''
+            this.refresh()
+          },
+          profiles:
+            profiles.length > 0
+              ? profiles
+              : [
+                  {
+                    id: '',
+                    title: this.session.incognito ? 'Incognito' : 'Current Profile',
+                    current: true
+                  }
+                ],
+          change: profile => {
+            this.profileMessage = ''
+            this.moveSpace(selected, profile)
+          },
+          status: this.profileMessage,
+          hint,
+          locked,
+          editor: this.editor,
+          create:
+            this.browser?.canCreateProfile && !locked ? () => this.newProfile(selected) : undefined,
+          more: html`
             <h3>Search</h3>
             <div class="option-group">
               <button @click="${() => {
@@ -668,8 +705,37 @@ export class Preferences {
               ['Payment Methods', 'chrome://settings/payments', 'library', '#2bb86a'],
               ['Clear Browsing Data', 'chrome://settings/clearBrowserData', 'history', '#9b67cb']
             ])}
-          </div>
-        </div>`
+              ${
+                others.length > 0
+                  ? html`
+                <h3>Open Another Profile</h3>
+                <div class="option-group profile-spaces">
+                  ${others.map(
+                    profile => html`
+                    <button @click="${async () => {
+                      const { opened } = await this.handler.openWorkspaceProfile(
+                        profile.id,
+                        null,
+                        null
+                      )
+                      if (opened) {
+                        this.close()
+                      } else {
+                        void this.readPreferences()
+                      }
+                    }}">
+                      ${icon('user', 15)}
+                      <span class="title">${profile.title}</span>
+                      ${icon('next', 14)}
+                    </button>
+                  `
+                  )}
+                </div>
+              `
+                  : nothing
+              }
+          `
+        })
       }
       case 'Advanced': {
         return html`<div class="option-group">
@@ -717,7 +783,7 @@ export class Preferences {
 
   private render() {
     const active = this.profileDetail ? 'Profiles' : this.pane
-    return html`<section class="preferences" aria-label="Settings"
+    return html`<section class="preferences" aria-label="Settings" ?inert=${Boolean(this.review)}
         @keydown="${(event: KeyboardEvent) => Preferences.key(event)}">
       ${
         this.routing
@@ -729,6 +795,7 @@ export class Preferences {
               aria-controls="preferences-content" aria-selected="${active === name}"
               tabindex="${active === name ? 0 : -1}"
               @click="${() => {
+                this.editor = undefined
                 this.pane = name
                 this.refresh()
               }}">

@@ -10,6 +10,10 @@ setup:
 build:
     @python3 scripts/afterglow.py build
 
+# Try the single-window, two-profile prototype with fresh data.
+prototype mode="": build
+    @python3 scripts/space_prototype.py {{ if mode == "" { "" } else { quote(mode) } }}
+
 # Build the standalone app with ThinLTO and Mac ARM64 PGO in out/Release.
 release:
     @python3 scripts/afterglow.py release

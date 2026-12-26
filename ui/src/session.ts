@@ -10,7 +10,7 @@ import { TabStripService } from 'chrome://webui-browser/tab_strip_api/tab_strip_
 import type {
   Container,
   LinkPreview,
-  Tab
+  Tab as NativeTab
 } from 'chrome://webui-browser/tab_strip_api/tab_strip_api_data_model.mojom-webui.js'
 import { TabStripObservation } from 'chrome://webui-browser/tab_strip_api/tab_strip_observation.js'
 import {
@@ -26,6 +26,8 @@ import { archivedTab, existingTab, recoveryPlan, switcherTabs } from './session_
 import type { TodayUpdate } from './shared_today.js'
 import { SharedToday } from './shared_today.js'
 import { dropTabs, duplicateTab, insertLink, pinTabs, placeTabs } from './sidebar_order.js'
+import type { PrototypeProfiles } from './space_profiles.js'
+import { createSpaceProfiles } from './space_profiles.js'
 import { paneExtent, splitLayout } from './split_layout.js'
 import {
   archiveCandidates,
@@ -50,6 +52,7 @@ import {
   navigationRows,
   place,
   routeFor,
+  sameProfile,
   updatePage
 } from './workspace.js'
 import { fromDatabase } from './workspace_changes.js'
@@ -61,6 +64,12 @@ const sharedDesign = (owner: Workspace) =>
     owner.littleExpiry,
     owner.spaces.map(({ id, name, icon, theme }) => ({ id, name, icon, theme }))
   ])
+
+// Both kinds of pages provide the same display fields to the shell.
+type Tab = Pick<
+  NativeTab,
+  'id' | 'title' | 'url' | 'favicon' | 'alertStates' | 'networkState' | 'isActive' | 'isBlocked'
+>
 
 export class LivePage {
   readonly view = document.createElement('cr-tab-webview')
@@ -84,9 +93,10 @@ export class LivePage {
 
   constructor(
     public tab: Entry,
-    public data: Tab
+    public data: Tab,
+    readonly profile?: string
   ) {
-    this.view.attachTabContents(data.id)
+    this.view.attachTabContents(data.id, profile ? { profile, url: tab.url } : undefined)
   }
 
   get loading() {
@@ -143,6 +153,7 @@ export class Session {
   private readonly nativePages = new Map<string, LivePage>()
   private developerModes = new WeakMap<Entry, { url: string; enabled: boolean }>()
   readonly state: Workspace
+  spaceProfiles?: ReturnType<typeof createSpaceProfiles>
   readonly selected = new Set<Entry>()
   recent: Entry[] = []
   active?: Entry
@@ -236,8 +247,12 @@ export class Session {
   }
 
   // Report whether the window loaded a saved workspace, including legacy tabs.
-  async load(little: boolean, windowId: string | null) {
+  async load(little: boolean, windowId: string | null, profiles: PrototypeProfiles) {
     this.little = little
+    if (profiles.primary && profiles.secondary && !this.incognito && !little) {
+      this.spaceProfiles = createSpaceProfiles(this.state, profiles)
+      return false
+    }
     if (this.incognito) {
       const gestures = await browserProxyFactory.getInstance().handler.getPrivateShiftPeek()
       this.state.shiftPeek = gestures.shiftPeek
@@ -436,6 +451,10 @@ export class Session {
   }
 
   async start(littleUrl: string | null) {
+    if (this.spaceProfiles) {
+      this.startSpacePages()
+      return
+    }
     const previous = this.current.last
     const snapshot = await this.service.getTabs()
     const existing: Tab[] = []
@@ -489,6 +508,74 @@ export class Session {
     void this.expire()
     globalThis.setInterval(() => void this.expire(), 60_000)
     this.refresh()
+  }
+
+  private startSpacePages() {
+    browserProxyFactory
+      .getInstance()
+      .callbackRouter.spacePageChanged.addListener((key, url, title, loading) => {
+        const page = this.byNative(key)
+        if (page?.profile) {
+          this.update({
+            ...page.data,
+            url,
+            title,
+            networkState: loading ? TabNetworkState.kLoading : TabNetworkState.kNone
+          })
+        }
+      })
+    for (const tab of this.state.tabs) {
+      this.openSpacePage(tab)
+    }
+    const first = this.state.tabs.find(tab => tab.id === this.current.last)
+    if (first) {
+      this.select(first)
+    }
+    this.started = true
+  }
+
+  private openSpacePage(tab: Entry) {
+    const profile = this.state.spaces.find(space => space.id === tab.space)?.profile
+    if (!profile || !this.spaceProfiles?.accepts(profile)) {
+      return
+    }
+    // A new key rejects late events from a previous instance of this row.
+    this.add(
+      {
+        id: crypto.randomUUID(),
+        url: tab.url,
+        title: tab.title,
+        favicon: { dataUrl: tab.icon },
+        isActive: false,
+        isBlocked: false,
+        alertStates: [],
+        networkState: TabNetworkState.kWaiting
+      },
+      false,
+      tab,
+      undefined,
+      profile
+    )
+  }
+
+  profileLocked(space: Space) {
+    return Boolean(
+      this.spaceProfiles &&
+      (this.peek?.space === space.id || this.state.tabs.some(tab => tab.space === space.id))
+    )
+  }
+
+  assignProfile(space: Space, id: string) {
+    // A menu can outlive the empty Space which originally opened it.
+    if (
+      this.spaceProfiles?.accepts(id) &&
+      this.state.spaces.includes(space) &&
+      !this.profileLocked(space)
+    ) {
+      space.profile = id
+      space.last = ''
+      this.changed()
+    }
   }
 
   private publishToday(update: TodayUpdate | undefined) {
@@ -567,7 +654,7 @@ export class Session {
   }
 
   private async sessionId(id: string, closed = false) {
-    if (this.incognito || (!this.writer && !closed)) {
+    if (this.spaceProfiles || this.incognito || (!this.writer && !closed)) {
       return 0
     }
     try {
@@ -676,7 +763,7 @@ export class Session {
     this.add(data)
   }
 
-  private add(data: Tab, initial = false, requested?: Entry, sessionId?: number) {
+  private add(data: Tab, initial = false, requested?: Entry, sessionId?: number, profile?: string) {
     if (this.byNative(data.id) || data.id === this.blankId) {
       this.linkSources.delete(data.id)
       return
@@ -735,7 +822,7 @@ export class Session {
       }
     }
     this.retainMoved.delete(tab)
-    const page = new LivePage(tab, data)
+    const page = new LivePage(tab, data, profile)
     // Hidden embeds also send bounds. Match the initial size used by AddRestoredTab.
     if (this.dormant.has(tab)) {
       this.sizeDormantPage(page)
@@ -753,6 +840,9 @@ export class Session {
       'guest-unavailable',
       () => {
         if (this.byNative(data.id) === page) {
+          if (page.profile) {
+            this.notice('Couldn’t open this page in the selected profile')
+          }
           this.remove(data.id)
         }
       },
@@ -1007,6 +1097,9 @@ export class Session {
   }
 
   async transfer(tabs: Entry[], destination?: string) {
+    if (this.spaceProfiles) {
+      return false
+    }
     const ids: WorkspaceMoveTab[] = []
     for (const tab of tabs) {
       if (!destination && !this.live(tab) && tab.original && !this.closingTabs.has(tab)) {
@@ -1242,6 +1335,10 @@ export class Session {
     ) {
       return
     }
+    if (this.spaceProfiles) {
+      this.openSpacePage(tab)
+      return
+    }
     if (
       this.started &&
       this.shared?.has(tab) &&
@@ -1340,6 +1437,26 @@ export class Session {
     }
   }
 
+  // Stage presents Space pages directly. TabStripService only accepts native IDs.
+  private async activatePage(id: string) {
+    if (this.spaceProfiles) {
+      this.foreground = id
+      return
+    }
+    await this.service.activateTab(id)
+  }
+
+  private async closePages(ids: string[]) {
+    if (!this.spaceProfiles) {
+      await this.service.closeNodes(ids)
+      return
+    }
+    for (const id of ids) {
+      browserProxyFactory.getInstance().handler.closeSpacePage(id)
+      this.remove(id)
+    }
+  }
+
   private select(tab: Entry) {
     this.closeRun = undefined
     if (tab !== this.active) {
@@ -1350,7 +1467,7 @@ export class Session {
     this.selected.clear()
     delete tab.unread
     this.active = tab
-    if (tab.section !== 'favorite' && tab.space !== this.state.current) {
+    if (tab.section !== 'favorite' || !sameProfile(this.state, tab.space, this.state.current)) {
       this.state.current = tab.space
     }
     this.current.last = tab.id
@@ -1403,7 +1520,7 @@ export class Session {
       }
       this.select(tab)
       if (inFlight || page.data.id !== this.foreground) {
-        await this.service.activateTab(page.data.id)
+        await this.activatePage(page.data.id)
       }
       if (request === this.selection) {
         this.focus()
@@ -1430,6 +1547,10 @@ export class Session {
   async open(url: string, mode: 'new' | 'edit' | 'split' | 'peek' = 'new', request?: PeekRequest) {
     if (this.little && !this.active) {
       await browserProxyFactory.getInstance().handler.expandLittleWindow()
+    }
+    if (this.spaceProfiles && !/^https?:/.test(url)) {
+      this.notice('This prototype supports HTTP and HTTPS pages')
+      return
     }
     const focused = this.live(this.focused)
     if (mode === 'edit' && focused) {
@@ -1494,13 +1615,11 @@ export class Session {
     // Select the source before removing Peek to keep background links hidden.
     const source = this.live(this.active)
     if (source) {
-      await this.service.activateTab(source.data.id)
+      await this.activatePage(source.data.id)
     }
-    const canceled = await this.closures.request([page.data.id], ids =>
-      this.service.closeNodes(ids)
-    )
+    const canceled = await this.closures.request([page.data.id], ids => this.closePages(ids))
     if (canceled.length > 0 && this.live(page.tab) === page) {
-      await this.service.activateTab(page.data.id)
+      await this.activatePage(page.data.id)
       page.view.setPresented(true)
       page.view.classList.remove('dismissing')
       this.focus()
@@ -1680,6 +1799,7 @@ export class Session {
       // Chromium closes the window when its last native tab disappears.
       // Reserve a canvas without selecting a successor during beforeunload.
       if (
+        !this.spaceProfiles &&
         !this.blankId &&
         ids.length > 0 &&
         [...this.pages.values()].every(p => this.closingTabs.has(p.tab))
@@ -1690,7 +1810,7 @@ export class Session {
       }
       const canceled = await this.closures.request(
         ids.filter(id => this.byNative(id)),
-        targets => this.service.closeNodes(targets)
+        targets => this.closePages(targets)
       )
       if (resolve && selection === this.selection) {
         const closed = new Set(this.closingTabs)
@@ -1718,7 +1838,7 @@ export class Session {
       this.selected.clear()
       const page = this.live(focusAfterClose)
       if (page && page.data.id !== this.foreground) {
-        await this.service.activateTab(page.data.id)
+        await this.activatePage(page.data.id)
       }
     } else if (focusAfterClose) {
       await this.activate(focusAfterClose)
@@ -1846,6 +1966,10 @@ export class Session {
   // Keep keyboard focus, title, and Chromium commands off the previous Space.
   private async showCanvas() {
     const request = ++this.selection
+    if (this.spaceProfiles) {
+      this.foreground = ''
+      return
+    }
     const id = await this.ensureCanvas()
     if (!id || request !== this.selection) {
       return
@@ -1855,6 +1979,9 @@ export class Session {
   }
 
   async addSpace(space: Space) {
+    if (this.spaceProfiles) {
+      space.profile ??= this.current.profile
+    }
     this.state.spaces.splice(this.state.spaces.indexOf(this.current) + 1, 0, space)
     await this.switchSpace(space)
     await this.flush()
@@ -1872,6 +1999,7 @@ export class Session {
     const last = tabs.find(t => t.id === space.last)
     // The visible page still belongs to its source Space until another row opens.
     if (
+      !this.spaceProfiles &&
       !last &&
       this.active &&
       (this.active.original || this.active.split) &&

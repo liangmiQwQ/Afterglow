@@ -33,6 +33,8 @@ export function primaryTheme(theme: Theme): Theme {
 
 export interface Space {
   id: string
+  // Only set for the opt-in, in-memory multi-profile workspace.
+  profile?: string
   name: string
   icon: string
   theme: Theme
@@ -599,6 +601,15 @@ export function separate(state: Workspace, tab: Entry) {
   }
 }
 
+// A live page remains attached to the profile it started in.
+export function sameProfile(state: Workspace, source: string, target: string) {
+  if (source === target || !state.spaces[0]?.profile) {
+    return true
+  }
+  const profile = (id: string) => state.spaces.find(space => space.id === id)?.profile
+  return profile(source) === profile(target)
+}
+
 // A split lives in Today. Retain a saved source independently of the comparison.
 export function combine(state: Workspace, tabs: Entry[], at?: number) {
   const group = [...new Set(tabs.flatMap(tab => members(state, tab)))]
@@ -617,6 +628,9 @@ export function combine(state: Workspace, tabs: Entry[], at?: number) {
   const keepPosition = anchor.section === 'today' && state.tabs.includes(anchor)
   // A split retained on an empty Space still belongs to its original sidebar.
   const owner = keepPosition && anchor.split ? anchor.space : state.current
+  if (group.some(item => !sameProfile(state, item.space, owner))) {
+    return false
+  }
   // Leave the dormant copy in the same folder and visual slot.
   state.tabs = state.tabs.flatMap(item => {
     if (!group.includes(item)) {
@@ -652,7 +666,7 @@ export function place(
   folder = '',
   before?: Entry
 ) {
-  if (tab === before) {
+  if (tab === before || !sameProfile(state, tab.space, owner)) {
     return
   }
   separate(state, tab)
@@ -736,7 +750,9 @@ export function workspaceOutline(state: Workspace, spaceId = state.current) {
       grouped.push(tab)
     }
     if (tab.section === 'favorite') {
-      favorites.push(tab)
+      if (sameProfile(state, tab.space, spaceId)) {
+        favorites.push(tab)
+      }
     } else if (tab.space === spaceId) {
       if (tab.section === 'today') {
         today.push(tab)
