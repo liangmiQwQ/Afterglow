@@ -91,6 +91,10 @@ export class SiteControls {
 
   async clearAndReload(cookies: boolean) {
     const page = this.session.live(this.session.focused)
+    if (page?.profile) {
+      this.notify('Open this profile in its own window to clear site data')
+      return
+    }
     if (!page || !/^https?:/.test(page.tab.url)) {
       return
     }
@@ -145,7 +149,7 @@ export class SiteControls {
       shareAction(url),
       {
         title: 'Capture Page',
-        disabled: !this.session.live(tab),
+        disabled: !this.session.live(tab) || Boolean(this.session.live(tab)?.profile),
         run: () => this.session.focused === tab && tab.url === url && this.capture()
       }
     ]
@@ -169,7 +173,7 @@ export class SiteControls {
     await new Promise(resolve => {
       requestAnimationFrame(resolve)
     })
-    if (this.session.focused !== target) {
+    if (this.session.focused !== target || this.session.live(target)?.profile) {
       return
     }
     const { success } = await this.handler.developerAction(full ? 'capture-full' : 'capture')
@@ -212,12 +216,11 @@ export class SiteControls {
               21,
               true
             )}
-            ${button('theme', 'New Boost', () => this.studio.create('Boosts'), !origin || !this.studio.available, 20, true)}
-            ${button('capture', 'Capture Visible Page', () => this.capture(), false, 21, true)}
-            ${button('scan', 'Capture Full Page', () => this.capture(true), !/^https?:/.test(page.tab.url), 21, true)}
+            ${button('theme', 'New Boost', () => this.studio.create('Boosts'), Boolean(page.profile) || !origin || !this.studio.available, 20, true)}
+            ${button('capture', 'Capture Visible Page', () => this.capture(), Boolean(page.profile), 21, true)}
+            ${button('scan', 'Capture Full Page', () => this.capture(true), Boolean(page.profile) || !origin, 21, true)}
           </div>
-          <h2>Extensions</h2>
-          ${this.extensions.tiles()}
+          ${page.profile ? nothing : html`<h2>Extensions</h2>${this.extensions.tiles()}`}
           <h2>Settings</h2>
           <button class="tool-row" aria-pressed="${developer}" @click="${() => session.toggleDeveloper(page.tab)}">
             <span>${icon('hammer', 17, true)}</span>
@@ -243,13 +246,13 @@ export class SiteControls {
               : nothing
           }
           <div class="site-foot">
-            <button title="Show Site Information" @click="${() => {
+            <button title="Show Site Information" ?disabled=${Boolean(page.profile)} @click="${() => {
               this.hide()
               page.view.openPageInfoMenu()
             }}">
               ${this.connection()}
             </button>
-            <button class="more-site" aria-label="More Site Settings" aria-haspopup="menu"
+            <button class="more-site" aria-label="More Site Settings" aria-haspopup="menu" ?disabled=${Boolean(page.profile)}
                 @click="${(e: MouseEvent) => this.more(e, origin)}">${icon('dots', 18)}</button>
           </div>
         </div>

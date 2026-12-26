@@ -664,7 +664,7 @@ function showSwitcher() {
 async function loadPreview(tab: Entry, current: Map<Entry, string>) {
   const page = session.live(tab)
   const url = tab.url
-  if (!page || session.spaceProfiles || !/^https?:/.test(url)) {
+  if (!page || page.profile || !/^https?:/.test(url)) {
     return
   }
   const { image } = await handler.getTabPreview(page.data.id)
@@ -1480,10 +1480,7 @@ callbackRouter.downloadStarted.addListener((url: string) => {
 })
 
 async function start() {
-  const [result, profiles] = await Promise.all([
-    handler.getWorkspaceWindow(),
-    handler.getSpacePrototype()
-  ])
+  const result = await handler.getWorkspaceWindow()
   if (result.systemDark === null) {
     const appearance = matchMedia('(prefers-color-scheme: dark)')
     systemDark = appearance.matches
@@ -1494,7 +1491,7 @@ async function start() {
   little = result.little
   root.classList.toggle('little', little)
   const libraryReady = !little && !session.incognito ? panels.studio.load() : undefined
-  const saved = await session.load(little, result.windowId, profiles)
+  const saved = await session.load(little, result.windowId)
   // A new window can inherit another window's rows without being a relaunch.
   const reopening = saved && result.sourceId === null && !state.resumeTab
   phase = 'restoring'

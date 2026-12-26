@@ -88,7 +88,7 @@ export function developer(session: Session, tab: Entry) {
 function historyButton(session: Session, page: LivePage | undefined, back: boolean) {
   const title = back ? 'Back  ⌘[' : 'Forward  ⌘]'
   const show = async (target: HTMLButtonElement) => {
-    if (!page?.visible || target.disabled || session.spaceProfiles) {
+    if (!page?.visible || target.disabled || page.profile) {
       return
     }
     if (session.focused !== page.tab) {
@@ -636,6 +636,10 @@ export class Stage {
       | 'console'
       | 'network'
   ) {
+    if (this.session.live(this.session.focused)?.profile && action !== 'task-manager') {
+      this.notify('This action is unavailable in another profile')
+      return
+    }
     const { success } = await this.handler.developerAction(action)
     if (action.startsWith('capture')) {
       this.notify(success ? 'Copied Capture to Clipboard' : 'Couldn’t capture this page')

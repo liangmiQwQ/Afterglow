@@ -59,10 +59,10 @@ index 0000000000000000000000000000000000000000..9a5968f736ee47d205869f434fb903f8
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_database_unittest.cc b/chrome/browser/ui/webui_browser/workspace_database_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d38a6f31d
+index 0000000000000000000000000000000000000000..ffbece125204e19466839f298dbfbdc2c428cd45
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_database_unittest.cc
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,496 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -110,7 +110,7 @@ index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d
 +  design->appearance = "auto";
 +  design->colors = {"#112233"};
 +  d->spaces.push_back(
-+      api::WorkspaceSpace::New("home", 1, "tab1", std::move(design)));
++      api::WorkspaceSpace::New("home", 1, "tab1", std::move(design), ""));
 +  d->tabs.push_back(Tab(1));
 +  d->tabs[0]->session_id = 99;
 +  return d;
@@ -435,7 +435,7 @@ index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d
 +  {
 +    sql::Database db("AfterglowWorkspace");
 +    ASSERT_TRUE(db.Open(path_));
-+    ASSERT_TRUE(db.Execute("UPDATE meta SET value=3 WHERE key='version'"));
++    ASSERT_TRUE(db.Execute("UPDATE meta SET value=4 WHERE key='version'"));
 +    EXPECT_EQ(1, db.GetLastChangeCount());
 +    ASSERT_TRUE(db.Execute("UPDATE windows SET options='{'"));
 +  }
@@ -451,6 +451,8 @@ index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d
 +  {
 +    sql::Database db("AfterglowWorkspace");
 +    ASSERT_TRUE(db.Open(path_));
++    ASSERT_TRUE(db.Execute("ALTER TABLE spaces DROP COLUMN profile"));
++    ASSERT_TRUE(db.Execute("ALTER TABLE tabs DROP COLUMN archived_profile"));
 +    ASSERT_TRUE(db.Execute("ALTER TABLE tabs DROP COLUMN created"));
 +    ASSERT_TRUE(db.Execute("ALTER TABLE tabs DROP COLUMN previous_tab"));
 +    ASSERT_TRUE(db.Execute("ALTER TABLE tabs DROP COLUMN next_tab"));
@@ -468,6 +470,8 @@ index 0000000000000000000000000000000000000000..34453b9fe1c5733c3850c44bf871f15d
 +    ASSERT_EQ(Status::kOk, data->status);
 +    ASSERT_EQ(1u, data->contents->tabs.size());
 +    EXPECT_EQ(150, data->contents->tabs[0]->created);
++    EXPECT_TRUE(data->contents->spaces[0]->profile.empty());
++    EXPECT_TRUE(data->contents->tabs[0]->archived_profile.empty());
 +  }
 +}
 +

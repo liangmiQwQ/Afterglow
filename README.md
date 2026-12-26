@@ -43,7 +43,6 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 | `just` | List available commands. |
 | `just setup` | Fetch the pinned Chromium version, apply Afterglow patches and sync dependencies. |
 | `just build` | Build the development app incrementally in `chromium/src/out/Local`. |
-| `just prototype` | Launch four Spaces in one window with two temporary Profiles. |
 | `just release` | Build the standalone app with PGO and ThinLTO in `chromium/src/out/Release`. |
 | `just ui` | Build the interface, check Chromium bindings and run UI tests. |
 | `just native` | Build and run native browser regression tests. |

@@ -12,7 +12,7 @@ import type {
 } from './browser.mojom-webui.js'
 import { fromDesign, spaceDesign } from './profile_spaces.js'
 import type { Entry, Route, Section, Workspace } from './workspace.js'
-import { cachedFavicon, withoutCredentials } from './workspace.js'
+import { cachedFavicon, sameProfile, withoutCredentials } from './workspace.js'
 
 function layout(state: Workspace): WorkspaceLayout {
   return {
@@ -50,7 +50,7 @@ function layout(state: Workspace): WorkspaceLayout {
   }
 }
 
-function toEntry(row: WorkspaceEntry): Entry {
+function toEntry(row: WorkspaceEntry, otherProfile: boolean): Entry {
   const {
     position: _position,
     closed,
@@ -58,15 +58,18 @@ function toEntry(row: WorkspaceEntry): Entry {
     previousTab,
     nextTab,
     todayIndex,
+    archivedProfile,
     ...entry
   } = row
   return {
     ...entry,
-    ...(closed ? { restoreAt: { previousTab, nextTab, todayIndex } } : {}),
+    ...(closed
+      ? { restoreAt: { previousTab, nextTab, todayIndex, profile: archivedProfile || undefined } }
+      : {}),
     section: row.section as Section,
-    icon: cachedFavicon(row.url),
+    icon: cachedFavicon(row.url, otherProfile),
     originalPage: originalTitle
-      ? { title: originalTitle, icon: cachedFavicon(row.original) }
+      ? { title: originalTitle, icon: cachedFavicon(row.original, otherProfile) }
       : undefined,
     customIcon: row.customIcon || undefined,
     closedId: row.closedId || undefined,
@@ -79,6 +82,7 @@ export function fromDatabase(data: WorkspaceDelta): Workspace {
     throw new Error('Incomplete workspace')
   }
   const { fullUrl, routes, ...options } = data.layout
+  const guests = new Set(data.spaces.filter(item => item.profile).map(item => item.id))
   return {
     ...options,
     fullURL: fullUrl,
@@ -87,10 +91,17 @@ export function fromDatabase(data: WorkspaceDelta): Workspace {
       pattern,
       destination
     })),
-    spaces: data.spaces.map(s => ({ ...fromDesign(s.design), id: s.id, last: s.last })),
+    spaces: data.spaces.map(s => ({
+      ...fromDesign(s.design),
+      id: s.id,
+      last: s.last,
+      profile: s.profile || undefined
+    })),
     folders: data.folders.map(({ position: _position, ...folder }) => folder),
-    tabs: data.tabs.filter(t => !t.closed).map(toEntry),
-    archive: data.tabs.filter(t => t.closed).map(t => ({ tab: toEntry(t), closed: t.closed }))
+    tabs: data.tabs.filter(t => !t.closed).map(t => toEntry(t, guests.has(t.space))),
+    archive: data.tabs
+      .filter(t => t.closed)
+      .map(t => ({ tab: toEntry(t, Boolean(t.archivedProfile)), closed: t.closed }))
   }
 }
 
@@ -136,6 +147,7 @@ function record(t: Entry, position: number, closed: number): WorkspaceEntry {
     previousTab: t.restoreAt?.previousTab ?? '',
     nextTab: t.restoreAt?.nextTab ?? '',
     todayIndex: t.restoreAt?.todayIndex ?? 0,
+    archivedProfile: t.restoreAt?.profile ?? '',
     closed
   }
 }
@@ -165,6 +177,7 @@ function same(t: Entry, row: WorkspaceEntry, position: number, closed: number) {
     (t.restoreAt?.previousTab ?? '') === row.previousTab &&
     (t.restoreAt?.nextTab ?? '') === row.nextTab &&
     (t.restoreAt?.todayIndex ?? 0) === row.todayIndex &&
+    (t.restoreAt?.profile ?? '') === row.archivedProfile &&
     (t.closedId ?? 0) === row.closedId
   )
 }
@@ -331,11 +344,15 @@ export class WorkspaceChanges {
     for (const [i, space] of state.spaces.entries()) {
       const last = this.tabs.get(space.last)
       const selected =
-        last && !last.closed && (last.space === space.id || last.section === 'favorite')
+        last &&
+        !last.closed &&
+        (last.space === space.id ||
+          (last.section === 'favorite' && sameProfile(state, last.space, space.id)))
       const next = {
         id: space.id,
         position: spaces[i]!,
         last: selected ? space.last : '',
+        profile: space.profile ?? '',
         design: spaceDesign(space)
       }
       const old = this.spaces.get(space.id)
@@ -343,6 +360,7 @@ export class WorkspaceChanges {
         !old ||
         old.position !== next.position ||
         old.last !== next.last ||
+        old.profile !== next.profile ||
         JSON.stringify(next.design) !== JSON.stringify(old.design)
       ) {
         this.spaces.set(space.id, next)

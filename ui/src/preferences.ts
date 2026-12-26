@@ -3,10 +3,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
-import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
-import type { BrowserPreferences, WorkspaceDestination } from './browser.mojom-webui.js'
+import type { BrowserPreferences } from './browser.mojom-webui.js'
 import { BrowserPreference, browserProxyFactory } from './browser.mojom-webui.js'
 import type { Icon } from './controls.js'
 import { button, icon, loadSymbols, paneIcon, wrapDialogFocus } from './controls.js'
@@ -16,6 +15,7 @@ import { profileEditor, profileSettings, settingsWindow } from './profile_settin
 import type { Session } from './session.js'
 import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
 import type { Shortcut } from './shortcuts.js'
+import { profileChoices } from './space_profiles.js'
 import type { Route, Space } from './workspace.js'
 
 const panes = [
@@ -58,13 +58,11 @@ export class Preferences {
   private selectedSpace?: Space
   private editor?: ReturnType<typeof profileEditor>
   profileMessage = ''
-  review?: { render: () => TemplateResult; cancel: () => void }
   private readonly handler = browserProxyFactory.getInstance().handler
 
   constructor(
     private readonly session: Session,
-    private readonly extensions: Extensions,
-    private readonly moveSpace: (space: Space, profile: WorkspaceDestination) => void
+    private readonly extensions: Extensions
   ) {}
 
   showShortcuts(chord = 'ctrl+shift+=') {
@@ -115,7 +113,6 @@ export class Preferences {
     win.addEventListener('pagehide', () => {
       if (this.popup === win) {
         this.editor = undefined
-        this.review?.cancel()
         this.frame?.cancel()
         this.frame = undefined
         this.popup = undefined
@@ -130,9 +127,7 @@ export class Preferences {
         (event.metaKey && event.key === '[' && (this.profileDetail || this.routing))
       ) {
         event.preventDefault()
-        if (this.review) {
-          this.review.cancel()
-        } else if (this.editor) {
+        if (this.editor) {
           this.editor.cancel()
         } else if (this.routing) {
           this.routing = false
@@ -180,7 +175,6 @@ export class Preferences {
   private newProfile(space: Space) {
     this.profileMessage = ''
     const editor = profileEditor(
-      this.session,
       () => this.refresh(),
       profile => {
         if (this.editor !== editor) {
@@ -188,9 +182,7 @@ export class Preferences {
         }
         this.editor = undefined
         if (profile) {
-          if (this.session.spaceProfiles) {
-            this.session.assignProfile(space, profile.id)
-          }
+          this.session.assignProfile(space, profile.id)
           if (space.profile !== profile.id) {
             this.profileMessage = `${profile.title} created. Select it to use it for this Space.`
           }
@@ -207,15 +199,10 @@ export class Preferences {
     const root = doc.documentElement
     root.classList.toggle('dark', document.documentElement.classList.contains('dark'))
     root.style.setProperty('--tint', document.documentElement.style.getPropertyValue('--tint'))
-    const reviewing = Boolean(doc.querySelector('.migration'))
     const editing = Boolean(doc.querySelector('#profile-name'))
-    render(html`${this.render()}${this.review?.render()}`, doc.body)
+    render(this.render(), doc.body)
     if (editing !== Boolean(this.editor)) {
       doc.querySelector<HTMLElement>(this.editor ? '#profile-name' : '.new-profile')?.focus()
-    }
-    if (reviewing !== Boolean(this.review)) {
-      const focus = this.review ? '.migration button' : '.profile-assignment select'
-      doc.querySelector<HTMLElement>(focus)?.focus()
     }
     const next = this.routing ? 'Air Traffic Control' : this.pane
     if (this.presented === next) {
@@ -630,23 +617,18 @@ export class Preferences {
             ? this.selectedSpace
             : this.session.current
         const available = this.browser?.profiles ?? []
-        const bindings = this.session.spaceProfiles
-        const profiles = bindings?.choices(selected, available) ?? available
+        const profiles = profileChoices(selected, available)
         const locked = this.session.profileLocked(selected)
         if (locked || (this.selectedSpace && selected !== this.selectedSpace)) {
           this.editor = undefined
         }
-        const others = bindings ? [] : profiles.filter(profile => !profile.current)
-        let hint =
-          'Spaces in the same profile share sign-ins, extensions and history. You can review the move to another window before confirming.'
+        const others = available.filter(profile => !profile.current)
+        let hint = 'Spaces in the same profile share sign-ins and site data.'
         if (this.session.incognito) {
           hint = 'This window keeps its own temporary workspace.'
-        } else if (bindings) {
-          hint = locked
-            ? 'Close the tabs in this Space to change its profile.'
-            : 'Spaces in the same profile share sign-ins.'
-        } else if (others.length === 0) {
-          hint = 'Each profile keeps its own sign-ins, extensions and history.'
+        } else if (locked) {
+          hint =
+            'Close or move all tabs, including pins and favorites, to change this Space’s profile.'
         }
         return profileSettings({
           spaces,
@@ -669,7 +651,8 @@ export class Preferences {
                 ],
           change: profile => {
             this.profileMessage = ''
-            this.moveSpace(selected, profile)
+            this.session.assignProfile(selected, profile.id)
+            this.refresh()
           },
           status: this.profileMessage,
           hint,
@@ -783,7 +766,7 @@ export class Preferences {
 
   private render() {
     const active = this.profileDetail ? 'Profiles' : this.pane
-    return html`<section class="preferences" aria-label="Settings" ?inert=${Boolean(this.review)}
+    return html`<section class="preferences" aria-label="Settings"
         @keydown="${(event: KeyboardEvent) => Preferences.key(event)}">
       ${
         this.routing

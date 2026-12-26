@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
+import { profileSpaceIds } from './space_profiles.js'
 import type { Entry, Workspace } from './workspace.js'
 import { entry, updatePage, withoutCredentials } from './workspace.js'
 
@@ -31,9 +32,14 @@ export interface TodayUpdate {
   order?: string[]
 }
 
+// Only the window's native tabs can be handed off to another window.
+// Two windows can independently reassign Spaces with the same ID.
 function snapshot(state: Workspace) {
+  const spaces = profileSpaceIds(state)
   return new Map(
-    state.tabs.filter(t => t.section === 'today' && shareable(t.url)).map(t => [t.id, row(t)])
+    state.tabs
+      .filter(t => spaces.has(t.space) && t.section === 'today' && shareable(t.url))
+      .map(t => [t.id, row(t)])
   )
 }
 
@@ -132,7 +138,7 @@ export class SharedToday {
     const { version, removed, changed, order } = update
     this.last = Math.max(this.last, Number(version.split('/')[0]))
     const tabs = new Map(state.tabs.map(tab => [tab.id, tab]))
-    const spaces = new Set(state.spaces.map(space => space.id))
+    const spaces = profileSpaceIds(state)
     const close: Entry[] = []
     const accept = (id: string) => {
       if ((this.versions.get(id) ?? '') >= version) {
@@ -143,7 +149,7 @@ export class SharedToday {
     }
     for (const id of removed) {
       const tab = tabs.get(id)
-      if (accept(id) && tab?.section === 'today' && shareable(tab.url)) {
+      if (accept(id) && tab?.section === 'today' && spaces.has(tab.space) && shareable(tab.url)) {
         close.push(tab)
       }
     }
@@ -152,7 +158,7 @@ export class SharedToday {
         continue
       }
       let tab = tabs.get(item.id)
-      if (tab && tab.section !== 'today') {
+      if (tab && (tab.section !== 'today' || !spaces.has(tab.space))) {
         continue
       }
       if (!tab) {
@@ -177,7 +183,7 @@ export class SharedToday {
     if (order) {
       const { ranks } = this
       const sorted = state.tabs
-        .filter(t => t.section === 'today' && shareable(t.url))
+        .filter(t => spaces.has(t.space) && t.section === 'today' && shareable(t.url))
         .toSorted(
           (a, b) =>
             (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity) ||
@@ -185,7 +191,7 @@ export class SharedToday {
         )
       let i = 0
       state.tabs = state.tabs.map(t =>
-        t.section === 'today' && shareable(t.url) ? sorted[i++]! : t
+        spaces.has(t.space) && t.section === 'today' && shareable(t.url) ? sorted[i++]! : t
       )
     }
     // Set the baseline before closing. If beforeunload refuses, the survivor
