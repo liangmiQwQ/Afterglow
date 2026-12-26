@@ -122,17 +122,22 @@ export class LivePage {
 }
 
 async function idlePages(pages: LivePage[]) {
-  const ids = pages
-    .filter(page => !page.profile && !page.loading && page.data.alertStates.length === 0)
-    .map(page => page.data.id)
-  if (ids.length === 0) {
+  const ids: string[] = []
+  const keys: string[] = []
+  for (const page of pages) {
+    if (!page.loading && page.data.alertStates.length === 0) {
+      const targets = page.profile ? keys : ids
+      targets.push(page.data.id)
+    }
+  }
+  if (ids.length === 0 && keys.length === 0) {
     return new Set<string>()
   }
-  const { idle } = await browserProxyFactory
+  const { idle, idleSpaceKeys } = await browserProxyFactory
     .getInstance()
-    .handler.getIdleTabs(ids)
-    .catch(() => ({ idle: [] }))
-  return new Set(idle)
+    .handler.getIdleTabs(ids, keys)
+    .catch(() => ({ idle: [], idleSpaceKeys: [] }))
+  return new Set([...idle, ...idleSpaceKeys])
 }
 
 function hasBrowserEditor() {
@@ -298,6 +303,8 @@ export class Session {
         this.incoming.push(event.data)
         void this.receiveToday()
       })
+      const profiles = () => this.state.spaces.flatMap(space => space.profile ?? [])
+      handler.retainSpaceProfiles(profiles())
       this.writer = new WorkspaceWriter(
         this.state,
         result.contents,
@@ -307,8 +314,13 @@ export class Session {
             delta.tabs.length > 0 || delta.removedTabs.length > 0
               ? this.shared?.capture(this.state)
               : undefined
+          const bindings =
+            delta.spaces.length > 0 || delta.removedSpaces.length > 0 ? profiles() : undefined
           const { status } = await handler.commitWorkspace(revision, delta)
           if (status === WorkspaceStatus.kOk) {
+            if (bindings) {
+              handler.retainSpaceProfiles(bindings)
+            }
             this.publishToday(update)
             return 'ok'
           }
@@ -831,7 +843,8 @@ export class Session {
       'guest-unavailable',
       () => {
         if (this.byNative(data.id) === page) {
-          if (!page.profile) {
+          // A close can cancel a pending profile load before it has a guest ID.
+          if (!page.profile || this.closingTabs.has(tab)) {
             this.remove(data.id)
             return
           }
@@ -1461,8 +1474,12 @@ export class Session {
     const native = []
     for (const id of ids) {
       if (this.byNative(id)?.profile) {
-        browserProxyFactory.getInstance().handler.closeSpacePage(id)
-        this.remove(id)
+        const { closed } = await browserProxyFactory.getInstance().handler.closeSpacePage(id)
+        if (closed) {
+          this.remove(id)
+        } else {
+          this.closeCancelled(id)
+        }
       } else {
         native.push(id)
       }

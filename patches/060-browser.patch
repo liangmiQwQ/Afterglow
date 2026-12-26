@@ -148,10 +148,10 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bff97295f4 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f360d4aee0 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-@@ -4,13 +4,61 @@
+@@ -4,13 +4,62 @@
  
  #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
  
@@ -196,6 +196,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +#include "components/history/core/browser/history_backend.h"
 +#include "components/history/core/browser/history_service.h"
 +#include "components/history/core/browser/url_database.h"
++#include "components/javascript_dialogs/app_modal_dialog_manager.h"
 +#include "components/page_content_annotations/content/page_content_screenshot_service.h"
 +#include "components/search_engines/template_url_service.h"
 +#include "content/public/browser/render_widget_host_view.h"
@@ -213,7 +214,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-@@ -18,6 +66,7 @@
+@@ -18,6 +67,7 @@
  #include "chrome/browser/ui/interaction/browser_elements.h"
  #include "chrome/browser/ui/location_bar/location_bar.h"
  #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -221,7 +222,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/toolbar/app_menu_model.h"
  #include "chrome/browser/ui/toolbar/back_forward_menu_model.h"
-@@ -27,26 +76,110 @@
+@@ -27,26 +77,120 @@
  #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
  #include "chrome/browser/ui/views/tab_search_bubble_host.h"
  #include "chrome/browser/ui/views/toolbar/app_menu.h"
@@ -324,6 +325,16 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +  return {};
 +}
 +
++// Replace the first-window keepalive even when the requesting page or
++// command was dismissed during a cold load. The scoped hold then expires.
++std::unique_ptr<ScopedProfileKeepAlive> AcquireSpaceProfile(Profile* profile) {
++  if (!profile || !profile->IsRegularProfile() || profile->ShutdownStarted()) {
++    return nullptr;
++  }
++  return ScopedProfileKeepAlive::TryAcquire(
++      profile, ProfileKeepAliveOrigin::kBrowserWindow);
++}
++
 +}  // namespace
 +
  class WebUIBrowserGuestHandler
@@ -334,7 +345,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
   public:
    WebUIBrowserGuestHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -58,16 +191,454 @@ class WebUIBrowserGuestHandler
+@@ -58,16 +202,454 @@ class WebUIBrowserGuestHandler
              render_frame_host,
              std::move(receiver),
              key),
@@ -790,7 +801,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
      content::NavigationController::LoadURLParams load_url_params(src);
      web_contents_->GetController().LoadURLWithParams(load_url_params);
    }
-@@ -81,7 +652,7 @@ class WebUIBrowserGuestHandler
+@@ -81,7 +663,7 @@ class WebUIBrowserGuestHandler
    }
  
    void GoBack() override {
@@ -799,7 +810,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
        web_contents_->GetController().GoBack();
      }
    }
-@@ -95,18 +666,28 @@ class WebUIBrowserGuestHandler
+@@ -95,18 +677,28 @@ class WebUIBrowserGuestHandler
    }
  
    void GoForward() override {
@@ -831,7 +842,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
      std::unique_ptr<PageInfoBubbleSpecification> specification =
          PageInfoBubbleSpecification::Builder(
              window_->GetLocationBar()->GetChipAnchor()->anchor,
-@@ -120,6 +701,17 @@ class WebUIBrowserGuestHandler
+@@ -120,6 +712,17 @@ class WebUIBrowserGuestHandler
    }
  
    void GetSecurityIcon(GetSecurityIconCallback callback) override {
@@ -849,7 +860,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
      auto* icon = &LocationBarModel::From(window_->browser())->GetVectorIcon();
      webui_browser::mojom::SecurityIcon icon_type;
      if (icon == &(features::IsRoundedIconsEnabled()
-@@ -162,8 +754,8 @@ class WebUIBrowserGuestHandler
+@@ -162,8 +765,8 @@ class WebUIBrowserGuestHandler
                               : omnibox::kOfflinePinOldIcon)) {
        icon_type = webui_browser::mojom::SecurityIcon::OfflinePin;
      } else {
@@ -860,15 +871,15 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
      }
      std::move(callback).Run(icon_type);
    }
-@@ -174,10 +766,344 @@ class WebUIBrowserGuestHandler
+@@ -174,10 +777,474 @@ class WebUIBrowserGuestHandler
    // services, causing a raw_ptr of WebContents dangling here, so use a weak
    // ptr instead.
    base::WeakPtr<content::WebContents> web_contents_;
 +  const bool space_page_;
 +  base::CallbackListSubscription tab_detaching_;
 +  base::WeakPtrFactory<WebUIBrowserGuestHandler> weak_factory_{this};
- };
- 
++};
++
 +void webui_browser::MaybeRestrictSpacePage(
 +    content::NavigationThrottleRegistry& registry) {
 +  auto& handle = registry.GetNavigationHandle();
@@ -898,32 +909,87 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +  ~SpacePage() override {
 +    if (contents_) {
 +      contents_->SetDelegate(nullptr);
++      // WebContents can no longer reach the dialog manager via the delegate.
++      javascript_dialogs::AppModalDialogManager::GetInstance()->CancelDialogs(
++          contents_.get(), /*reset_state=*/true);
 +    }
 +  }
 +
 +  void Open(const GURL& url) {
 +    g_browser_process->profile_manager()->LoadProfileByPath(
 +        path_, /*incognito=*/false,
-+        base::BindOnce(&SpacePage::Loaded, weak_factory_.GetWeakPtr(), url));
++        base::BindOnce(&AcquireSpaceProfile)
++            .Then(base::BindOnce(&SpacePage::Loaded, weak_factory_.GetWeakPtr(),
++                                 url)));
 +  }
 +
++  content::WebContents* contents() const { return contents_.get(); }
++
++  void RequestClose(CloseSpacePageCallback callback) {
++    if (close_reply_ || window_check_) {
++      std::move(callback).Run(false);
++      return;
++    }
++    close_reply_ =
++        mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false);
++    if (!contents_ || !contents_->NeedToFireBeforeUnloadOrUnloadEvents()) {
++      FinishClose();
++      return;
++    }
++    contents_->DispatchBeforeUnload(/*auto_cancel=*/false);
++  }
++
++  void CheckWindowClose(base::OnceCallback<void(bool)> callback) {
++    window_check_ = std::move(callback);
++    contents_->DispatchBeforeUnload(/*auto_cancel=*/false);
++  }
++
++  bool closing() const { return !!close_reply_; }
++
 + private:
++  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
++      content::WebContents*) override {
++    return javascript_dialogs::AppModalDialogManager::GetInstance();
++  }
++
++  void BeforeUnloadFired(content::WebContents*,
++                         bool proceed,
++                         bool* fire_unload) override {
++    // A window close must keep every page intact until all prompts agree.
++    *fire_unload = proceed && !!close_reply_;
++    if (window_check_) {
++      std::move(window_check_).Run(proceed);
++    } else if (close_reply_ && !proceed) {
++      std::move(close_reply_).Run(false);
++    }
++  }
++
++  void CloseContents(content::WebContents*) override {
++    if (close_reply_) {
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE,
++          base::BindOnce(&SpacePage::FinishClose, weak_factory_.GetWeakPtr()));
++    }
++  }
++
++  void FinishClose() {
++    auto done = std::move(close_reply_);
++    owner_->space_pages_.erase(key_);
++    std::move(done).Run(true);
++  }
++
 +  bool Allowed() const {
 +    return owner_->ResolveSpaceProfile(path_.BaseName().AsUTF8Unsafe()) ==
 +           path_;
 +  }
 +
-+  void Loaded(const GURL& url, Profile* profile) {
-+    if (!profile || !profile->IsRegularProfile() ||
-+        profile->ShutdownStarted() || profile->GetPath() != path_ ||
-+        !Allowed()) {
++  void Loaded(const GURL& url, std::unique_ptr<ScopedProfileKeepAlive> lease) {
++    auto* profile = lease ? lease->profile() : nullptr;
++    if (!profile || profile->GetPath() != path_ || !Allowed()) {
 +      owner_->space_pages_.erase(key_);
 +      return;
 +    }
-+    if (!owner_->GetBrowserWindow()->KeepSpaceProfileAlive(profile)) {
-+      owner_->space_pages_.erase(key_);
-+      return;
-+    }
++    owner_->GetBrowserWindow()->KeepSpaceProfileAlive(std::move(lease));
 +    // The window now owns the profile. Drop any speculative hold.
 +    owner_->space_profile_lease_.Stop();
 +    content::WebContents::CreateParams params(profile);
@@ -982,10 +1048,12 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +  const base::FilePath path_;
 +  mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver_;
 +  OpenSpacePageCallback reply_;
++  CloseSpacePageCallback close_reply_;
++  base::OnceCallback<void(bool)> window_check_;
 +  std::unique_ptr<content::WebContents> contents_;
 +  base::WeakPtrFactory<SpacePage> weak_factory_{this};
-+};
-+
+ };
+ 
 +base::FilePath WebUIBrowserPageHandler::ResolveSpaceProfile(
 +    const std::string& profile) {
 +  return SpaceProfile(GetBrowserWindow(), render_frame_host(), profile);
@@ -1004,15 +1072,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +      base::BindOnce(
 +          [](base::WeakPtr<WebUIBrowserPageHandler> owner,
 +             const std::string& id, Profile* loaded) {
-+            if (!loaded || !loaded->IsRegularProfile() ||
-+                loaded->ShutdownStarted()) {
-+              return;
-+            }
-+            // Replace the first-window keepalive even if the requesting
-+            // document went away during the load. An abandoned command must
-+            // not pin a profile for the rest of the browser session.
-+            auto lease = ScopedProfileKeepAlive::TryAcquire(
-+                loaded, ProfileKeepAliveOrigin::kBrowserWindow);
++            auto lease = AcquireSpaceProfile(loaded);
 +            if (!lease || !owner ||
 +                owner->ResolveSpaceProfile(id) != loaded->GetPath()) {
 +              return;
@@ -1038,6 +1098,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +    std::move(callback).Run(std::nullopt);
 +    return;
 +  }
++  GetBrowserWindow()->SetSpacePageHandler(space_requests_.GetWeakPtr());
 +  auto page = std::make_unique<SpacePage>(*this, key, path, std::move(receiver),
 +                                          std::move(callback));
 +  auto* pending = page.get();
@@ -1045,8 +1106,88 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
 +  pending->Open(address);
 +}
 +
-+void WebUIBrowserPageHandler::CloseSpacePage(const std::string& key) {
-+  space_pages_.erase(key);
++content::WebContents* WebUIBrowserPageHandler::FindSpaceContents(
++    const std::string& key) {
++  auto it = space_pages_.find(key);
++  return it == space_pages_.end() ? nullptr : it->second->contents();
++}
++
++void WebUIBrowserPageHandler::CloseSpacePage(const std::string& key,
++                                             CloseSpacePageCallback callback) {
++  auto it = space_pages_.find(key);
++  if (it == space_pages_.end()) {
++    std::move(callback).Run(true);
++    return;
++  }
++  if (checking_space_pages_) {
++    std::move(callback).Run(false);
++    return;
++  }
++  it->second->RequestClose(std::move(callback));
++}
++
++bool WebUIBrowserPageHandler::CanCloseSpacePages() {
++  if (checking_space_pages_) {
++    return false;
++  }
++  if (std::exchange(space_pages_confirmed_, false)) {
++    return true;
++  }
++  std::vector<std::string> keys;
++  for (const auto& [key, page] : space_pages_) {
++    if (page->closing()) {
++      return false;
++    }
++    if (page->contents() && page->contents()->NeedToFireBeforeUnload()) {
++      keys.push_back(key);
++    }
++  }
++  if (keys.empty()) {
++    return true;
++  }
++  checking_space_pages_ = true;
++  ContinueWindowClose(std::move(keys), true);
++  return false;
++}
++
++void WebUIBrowserPageHandler::ContinueWindowClose(std::vector<std::string> keys,
++                                                  bool proceed) {
++  if (!proceed) {
++    checking_space_pages_ = false;
++    return;
++  }
++  while (!keys.empty()) {
++    auto it = space_pages_.find(keys.back());
++    keys.pop_back();
++    if (it != space_pages_.end()) {
++      it->second->CheckWindowClose(base::BindPostTaskToCurrentDefault(
++          base::BindOnce(&WebUIBrowserPageHandler::ContinueWindowClose,
++                         space_requests_.GetWeakPtr(), std::move(keys))));
++      return;
++    }
++  }
++  checking_space_pages_ = false;
++  space_pages_confirmed_ = true;
++  if (auto* window = GetBrowserWindow()) {
++    window->Close();
++  }
++}
++
++void WebUIBrowserPageHandler::RetainSpaceProfiles(
++    const std::vector<std::string>& profiles) {
++  auto* window = GetBrowserWindow();
++  if (!window) {
++    return;
++  }
++  std::set<std::string> retained(profiles.begin(), profiles.end());
++  // A workspace commit can race a navigation or a pending close.
++  for (const auto& [key, page] : space_pages_) {
++    if (auto* contents = page->contents()) {
++      retained.insert(
++          contents->GetBrowserContext()->GetPath().BaseName().AsUTF8Unsafe());
++    }
++  }
++  window->RetainSpaceProfiles(retained);
 +}
 +
  WebUIBrowserPageHandler::~WebUIBrowserPageHandler() = default;
@@ -1205,7 +1346,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
  // static
  void WebUIBrowserPageHandler::CreateForRenderFrameHost(
      content::RenderFrameHost& render_frame_host,
-@@ -192,19 +1118,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -192,19 +1259,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
      const tabs_api::NodeId& tab_id,
      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
      GetGuestIdForTabIdCallback callback) {
@@ -1240,7 +1381,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
      return;
    }
  
-@@ -219,6 +1149,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +1290,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1895,7 +2036,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1823,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1964,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -1906,7 +2047,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +1872,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +2013,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -1917,7 +2058,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +1886,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +2027,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -1964,7 +2105,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6b700d48bc92085f856730f050b048bf
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +1948,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +2089,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),
