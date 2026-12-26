@@ -1202,6 +1202,11 @@ aside > footer {
   top: -4px;
 }
 
+.sidebar-right .lift .favorite-badge {
+  left: -4px;
+  right: auto;
+}
+
 .lift-card > span:last-child {
   transition: opacity 80ms ease-out;
 }
@@ -1252,11 +1257,8 @@ aside:has(.favorite-drop[data-insertion]) ~ .lift {
 }
 
 .page-drop {
-  position: fixed;
-  inset: calc(var(--outer) + 4px) calc(var(--stage-right) + 4px) calc(var(--outer) + 4px)
-    calc(var(--stage-left) + 4px);
+  margin: 4px;
   z-index: 3;
-  pointer-events: none;
 }
 
 .page-drop::before {

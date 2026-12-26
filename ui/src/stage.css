@@ -162,15 +162,49 @@ cr-tab-webview.positioned {
 
 .pane {
   container: pane / inline-size;
+  anchor-name: --pane;
+  anchor-scope: --pane;
   transition: var(--pane-motion);
   overflow: visible;
   z-index: 2;
+}
+
+/* Library slides the stage offscreen and a floating sidebar covers one edge.
+   Use the exposed area for split drops, Find, and link previews. */
+.stage-viewport,
+.page-drop {
+  position: fixed;
+  inset: var(--outer) var(--stage-right) var(--outer) var(--stage-left);
+  pointer-events: none;
+}
+
+.stage-viewport {
+  anchor-name: --visible-stage;
+}
+
+.little .stage-viewport {
+  inset: 0;
+}
+
+.overlay:not(.sidebar-right, .library-open) :is(.stage-viewport, .page-drop) {
+  left: calc(var(--width) + 5px);
+}
+
+.overlay.sidebar-right:not(.library-open) :is(.stage-viewport, .page-drop, .toast.zoom) {
+  right: max(var(--stage-right), var(--width) + 5px);
 }
 
 .page-bounds {
   position: absolute;
   inset: var(--bar, 0px) 0 0;
   pointer-events: none;
+}
+
+:is(.library-open, .library-swiping, .overlay) .pane:not(.dimmed) .page-bounds {
+  position: fixed;
+  position-anchor: --pane;
+  inset: calc(anchor(top) + var(--bar)) max(anchor(right), anchor(--visible-stage right))
+    anchor(bottom) max(anchor(left), anchor(--visible-stage left));
 }
 
 .pane::after {
@@ -606,7 +640,7 @@ side-panel {
   height: 24px;
   padding: 0 9px;
   gap: 0;
-  --available: calc(100% - var(--tools, 0px) - 20px);
+  --available: calc(min(100%, var(--page-width, 100%)) - 20px);
   max-width: min(400px, var(--available));
   border-radius: 12px;
   font-size: 13px;

@@ -270,7 +270,8 @@ export class Stage {
     const split = panes.length > 1 || this.adding
     const axis = this.vertical ? 'top' : 'left'
     const extent = this.vertical ? 'height' : 'width'
-    return splitLayout(panes, insertion).map(({ tab, start, size, inset, gaps }) => {
+    return splitLayout(panes, insertion).map(layout => {
+      const { tab, start, size, inset, gaps } = layout
       const area = `(100% - ${gaps}px)`
       const origin = (fraction: number) => `${axis}:calc(${area} * ${fraction} + ${inset}px);`
       const bounds = `${origin(start)}${extent}:calc(${area} * ${size});`
@@ -279,9 +280,9 @@ export class Stage {
         !this.fullscreen && (dev || split || Boolean(this.expanded) || session.state.toolbar)
       return {
         tab,
+        layout,
         bounds,
         editor: this.vertical ? `${origin(start)}max-height:calc(${area} * ${size});` : bounds,
-        width: this.vertical ? '100%' : `(${area} * ${size})`,
         divider: origin(start + size),
         bar: visible ? (dev ? 40 : 32) : 0,
         dev,
@@ -296,18 +297,22 @@ export class Stage {
       : (slots.find(slot => slot.tab === this.session.focused)?.bar ?? 0)
   }
 
-  get paneCenter() {
-    const { session } = this
-    if (!session.active?.split || this.expanded || session.peek) {
+  editorLayout(slots: Stage['slots']) {
+    const slot = slots.find(item => item.tab === this.session.focused)
+    if (slot?.dev && slot.bar) {
+      return { bounds: slot.editor }
+    }
+    if (!slot?.split) {
       return null
     }
-    const rect = session.live(session.focused)?.view.getBoundingClientRect()
-    return rect ? `${rect.left + rect.width / 2}px` : undefined
-  }
 
-  get editorBounds() {
-    const slot = this.slots.find(item => item.dev && item.bar && item.tab === this.session.focused)
-    return slot?.editor
+    // The live view can still be moving when the sidebar changes sides or hides.
+    const { start, size, inset, gaps } = slot.layout
+    const span = '(100vw - var(--stage-left) - var(--stage-right))'
+    const offset = this.vertical
+      ? `${span} / 2`
+      : `(${span} - ${gaps}px) * ${start + size / 2} + ${inset}px`
+    return { center: `calc(var(--stage-left) + ${offset})` }
   }
 
   // Only the foreground tab has a security verdict from the location bar model.
@@ -899,9 +904,10 @@ export class Stage {
     const tail = text.length > 48 ? text.slice(-28) : ''
     return html`
       <div class="load-meter ${page?.loading ? 'loading' : ''}"></div>
+      <div class="page-bounds" ?data-active="${tab === this.session.focused}">
       ${
         destination
-          ? html`<div class="destination" ?data-leaving="${hint.leaving}" dir="ltr" style="${tools && page ? `--tools:calc(100% - ${page.view.clientWidth}px)` : ''}">
+          ? html`<div class="destination" ?data-leaving="${hint.leaving}" dir="ltr" style="${tools && page ? `--page-width:${page.view.clientWidth}px` : ''}">
         ${
           destination.startsWith('mailto:')
             ? html`<svg width="15" height="15" viewBox="0 0 24 24"
@@ -913,7 +919,8 @@ export class Stage {
         <span>${text.slice(0, text.length - tail.length)}</span>${tail ? html`<bdi>${tail}</bdi>` : nothing}
       </div>`
           : nothing
-      }`
+      }
+      </div>`
   }
 
   render(slots: Stage['slots'], confirming?: Entry) {
@@ -922,6 +929,7 @@ export class Stage {
     const confirmingPeek = Boolean(peek && peek === confirming)
     const closeTitle = confirmingPeek ? 'Confirm Close Peek  Esc' : 'Close Peek  Esc'
     return html`
+      <div class="stage-viewport" aria-hidden="true"></div>
       ${
         slots.length === 0
           ? html`<div class="canvas">
@@ -947,7 +955,6 @@ export class Stage {
         <div class="pane ${split && !this.adding && tab === session.active ? 'focused' : ''} ${peek ? 'dimmed' : ''}"
             ?inert="${Boolean(peek)}" style="${bounds}--bar:${bar}px">
           ${bar ? this.header(tab, dev, split) : nothing}
-          ${tab === session.focused ? html`<span class="page-bounds" aria-hidden="true"></span>` : nothing}
           ${this.pageStatus(tab)}
         </div>
         ${
@@ -982,7 +989,6 @@ export class Stage {
             ${button('expand', `Open in ${session.current.name}  ⌘O`, () => session.promote(false), false, 19)}
             ${button('split', 'Open in Split View', () => session.promote(true), slots.length >= 4, 18)}
           </div>
-          <span class="page-bounds" aria-hidden="true"></span>
           ${this.pageStatus(peek)}
         </div>`
           : nothing

@@ -1933,7 +1933,7 @@ index a334f467b158c77378e264e8a259a938651618cf..a8e63582fb35ec21616b28b210d37cd8
  
  contextual_search::ContextualSearchSessionHandle*
 diff --git a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
-index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba6e890bb0 100644
+index 4d17c35698f8c3921e52c4045106f4f181d55f54..ed0aa0619ff56c70735d16ce771688cccb9ba963 100644
 --- a/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
 +++ b/chrome/browser/ui/webui_browser/webui_stub_location_bar.cc
 @@ -4,21 +4,60 @@
@@ -2018,7 +2018,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
  }
  
  void WebUIStubLocationBar::SaveStateToContents(content::WebContents* contents) {
-@@ -101,20 +143,60 @@ content::WebContents* WebUIStubLocationBar::GetWebContents() {
+@@ -101,20 +143,61 @@ content::WebContents* WebUIStubLocationBar::GetWebContents() {
  }
  
  LocationBarModel* WebUIStubLocationBar::GetLocationBarModel() {
@@ -2031,6 +2031,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
  WebUIStubLocationBar::GetChipAnchor() {
 -  ui::TrackedElement* location_button = GetAnchorOrNull();
 -  return {{views::BubbleAnchor(location_button), std::nullopt,
+-           views::BubbleBorder::TOP_LEFT}};
 +  if (permission_dashboard_->GetVisible() &&
 +      permission_dashboard_->request_chip()->GetVisible() &&
 +      GetElementContext()) {
@@ -2039,20 +2040,21 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
 +      return {{views::BubbleAnchor(chip), id, views::BubbleBorder::TOP_LEFT}};
 +    }
 +  }
-+  if (auto* element = GetAnchorOrNull()) {
-+    const bool on_right =
-+        element->GetScreenBounds().CenterPoint().x() >
-+        window_->widget()->GetWindowBoundsInScreen().CenterPoint().x();
-+    return {{views::BubbleAnchor(element), std::nullopt,
-+             on_right ? views::BubbleBorder::TOP_RIGHT
-+                      : views::BubbleBorder::TOP_LEFT}};
-+  }
 +  auto* widget = window_->widget();
 +  if (!widget || widget->IsClosed() || !widget->client_view()) {
 +    return std::nullopt;
 +  }
-+  return {{views::BubbleAnchor(widget->client_view()), std::nullopt,
-            views::BubbleBorder::TOP_LEFT}};
++  // The visible icon may belong to a pane toolbar instead of the sidebar.
++  auto* icon = GetAnchorOrNull();
++  const bool on_right =
++      icon ? icon->GetScreenBounds().CenterPoint().x() >
++                 widget->GetWindowBoundsInScreen().CenterPoint().x()
++           : window_->sidebar_on_right();
++  return {{icon ? views::BubbleAnchor(icon)
++                : views::BubbleAnchor(widget->client_view()),
++           std::nullopt,
++           on_right ? views::BubbleBorder::TOP_RIGHT
++                    : views::BubbleBorder::TOP_LEFT}};
  }
  
  ui::TrackedElement* WebUIStubLocationBar::GetAnchorOrNull() {
@@ -2085,7 +2087,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
  }
  
  BrowserWindowInterface* WebUIStubLocationBar::GetBrowser() {
-@@ -125,30 +207,82 @@ Profile* WebUIStubLocationBar::GetProfile() {
+@@ -125,30 +208,82 @@ Profile* WebUIStubLocationBar::GetProfile() {
    return window_->browser()->GetProfile();
  }
  
@@ -2178,7 +2180,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
  }
  
  bool WebUIStubLocationBar::IsEditingOrEmpty() const {
-@@ -171,12 +305,18 @@ void WebUIStubLocationBar::InvalidateLayout() {
+@@ -171,12 +306,18 @@ void WebUIStubLocationBar::InvalidateLayout() {
  }
  
  gfx::Rect WebUIStubLocationBar::Bounds() const {
@@ -2200,7 +2202,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
    return gfx::Rect();
  }
  
-@@ -191,7 +331,11 @@ gfx::Size WebUIStubLocationBar::PreferredSize() const {
+@@ -191,7 +332,11 @@ gfx::Size WebUIStubLocationBar::PreferredSize() const {
  }
  
  void WebUIStubLocationBar::Update(content::WebContents* contents) {
@@ -2213,7 +2215,7 @@ index 4d17c35698f8c3921e52c4045106f4f181d55f54..f72e02d5853c1ec6c25342f9f19f9bba
  }
  
  void WebUIStubLocationBar::ResetTabState(content::WebContents* contents) {
-@@ -209,5 +353,9 @@ LocationBarTesting* WebUIStubLocationBar::GetLocationBarForTesting() {
+@@ -209,5 +354,9 @@ LocationBarTesting* WebUIStubLocationBar::GetLocationBarForTesting() {
  }
  
  void WebUIStubLocationBar::AnnounceAlert(const std::u16string& announcement) {

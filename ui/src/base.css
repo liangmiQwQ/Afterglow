@@ -47,7 +47,7 @@
 :root {
   --width: 248px;
   --sidebar-inset: var(--width);
-  --library-width: min(416px, max(300px, 56vw), 100vw);
+  --library-width: min(100vw, max(var(--sidebar-inset), clamp(300px, 56vw, 416px)));
   --inset: var(--sidebar-inset);
   --side: 0px;
   --outer: 10px;
@@ -179,10 +179,6 @@
   --inset: calc(
     var(--sidebar-inset) + (var(--library-width) - var(--sidebar-inset)) * var(--library-progress)
   );
-}
-
-:root.panel-open {
-  --side: min(370px, 38vw);
 }
 
 :root.fullscreen {

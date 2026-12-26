@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_client_view.cc b/chrome/browser/ui/webui_browser/webui_browser_client_view.cc
-index f880c6c91dbf03ae39e1c8333ab7b735cca9f1aa..fee1d9b5f6b7b960a74197b29cad3464e89d924d 100644
+index f880c6c91dbf03ae39e1c8333ab7b735cca9f1aa..b29ad65333c9b6b4771f77cdb93edc148db1be26 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_client_view.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_client_view.cc
 @@ -4,8 +4,12 @@
@@ -44,13 +44,13 @@ index f880c6c91dbf03ae39e1c8333ab7b735cca9f1aa..fee1d9b5f6b7b960a74197b29cad3464
  }
  
 +gfx::Rect WebUIBrowserClientView::GetAnchorBoundsInScreen() const {
-+  // In an undocked window the address bar can be entirely off screen.
-+  // Match the location of Chromium's fallback for a hidden toolbar and
-+  // keep the anchor attached to this window as it moves between displays.
++  // Keep the hidden address bar's anchor on the sidebar edge during resizes.
 +  const auto bounds = GetBoundsInScreen();
-+  return gfx::Rect(
-+      bounds.x() + GetMirroredXInView(bubble_anchor_util::kNoToolbarLeftOffset),
-+      bounds.y() + 10, 1, 1);
++  constexpr int kInset = bubble_anchor_util::kNoToolbarLeftOffset;
++  const int x = web_contents_delegate_->window()->sidebar_on_right()
++                    ? bounds.right() - kInset
++                    : bounds.x() + kInset;
++  return gfx::Rect(x, bounds.y() + 10, 1, 1);
 +}
 +
  void WebUIBrowserClientView::OnLocationIconMoved(ui::TrackedElement* element) {
@@ -746,7 +746,7 @@ index f62a8f30e551dc4fb94c5cfa252053c1c7467137..f77982b5c761328e0e7b35848d7e89e5
  
  WebUIBrowserSidePanelUI* WebUIBrowserWindow::GetWebUIBrowserSidePanelUI() {
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/browser/ui/webui_browser/webui_browser_window.h
-index e2491b11d4cd630e45ebac619029999c665bc700..beaa8a2b5cd5306947fa267ed6bb8eb6ab4e365a 100644
+index e2491b11d4cd630e45ebac619029999c665bc700..b6975b7029a88e4906a6509736d54444e362ffd2 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
 @@ -6,15 +6,21 @@
@@ -797,13 +797,15 @@ index e2491b11d4cd630e45ebac619029999c665bc700..beaa8a2b5cd5306947fa267ed6bb8eb6
    void OnWidgetBoundsChanged(views::Widget* widget,
                               const gfx::Rect& new_bounds) override;
  
-@@ -227,6 +238,37 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -227,6 +238,39 @@ class WebUIBrowserWindow : public BrowserWindow,
  
    BrowserWindowInterface* browser() { return browser_.get(); }
    views::Widget* widget() { return widget_.get(); }
 +  views::Widget* GetActiveSettingsWidget() const;
 +
 +  void SetSpaceColorMode(std::optional<ui::ColorProviderKey::ColorMode> mode);
++  bool sidebar_on_right() const { return sidebar_on_right_; }
++  void SetSidebarOnRight(bool on_right) { sidebar_on_right_ = on_right; }
 +
 +  // Little remains temporary even when its workspace closes or never existed.
 +  bool is_little() const { return little_.has_value(); }
@@ -835,7 +837,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..beaa8a2b5cd5306947fa267ed6bb8eb6
  
    void PaintAsActiveChangedForTesting() { PaintAsActiveChanged(); }
  
-@@ -282,19 +324,36 @@ class WebUIBrowserWindow : public BrowserWindow,
+@@ -282,19 +326,37 @@ class WebUIBrowserWindow : public BrowserWindow,
  
    void OnWindowCloseRequested(views::Widget::ClosedReason close_reason);
  
@@ -849,6 +851,7 @@ index e2491b11d4cd630e45ebac619029999c665bc700..beaa8a2b5cd5306947fa267ed6bb8eb6
  
    std::optional<gfx::Size> deferred_contents_size_;
 +  std::optional<ui::ColorProviderKey::ColorMode> space_color_mode_;
++  bool sidebar_on_right_ = false;
    ui::ElementTracker::Subscription contents_element_shown_subscription_;
  
 +  gfx::Size initial_viewport_;

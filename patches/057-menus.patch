@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..fbb2bed576478829f029c6962c52951177bb8f79
+index 0000000000000000000000000000000000000000..173ef227bc79149323f3002db6840322c8d732cb
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2728 @@
+@@ -0,0 +1,2814 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3332,6 +3332,22 @@ index 0000000000000000000000000000000000000000..fbb2bed576478829f029c6962c529511
 +  ASSERT_TRUE(settled(false));
 +  EXPECT_EQ(page, browser()->tab_strip_model()->GetActiveWebContents());
 +  EXPECT_EQ(width, content::EvalJs(page, "innerWidth"));
++
++  // Even a sidebar wider than the usual Library must keep the page stable.
++  ASSERT_TRUE(content::ExecJs(contents, R"JS(
++    document.querySelector('.seam').dispatchEvent(
++        new KeyboardEvent('keydown', {key: 'End'}));
++  )JS"));
++  ASSERT_TRUE(settled(false));
++  ASSERT_GT(
++      content::EvalJs(contents, "document.querySelector('aside').offsetWidth")
++          .ExtractInt(),
++      416);
++  const int narrow_width = content::EvalJs(page, "innerWidth").ExtractInt();
++  scroll(165, NSEventPhaseBegan);
++  scroll(0, NSEventPhaseEnded);
++  ASSERT_TRUE(settled(true));
++  EXPECT_EQ(narrow_width, content::EvalJs(page, "innerWidth"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SidebarSwipeHaptics) {
@@ -3622,6 +3638,65 @@ index 0000000000000000000000000000000000000000..fbb2bed576478829f029c6962c529511
 +  )JS"));
 +}
 +
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SplitBesideFloatingSidebar) {
++  ASSERT_TRUE(WaitForCommands());
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++      browser(), GURL("chrome://extensions/"),
++      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
++  [native makeKeyAndOrderFront:nil];
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  g_sidebar_test_point = [native
++      convertPointToScreen:NSMakePoint(NSWidth(native.contentView.bounds) - 100,
++                                       100)];
++  base::apple::ScopedObjCClassSwizzler cursor(
++      NSEvent.class, AfterglowTestPointer.class, @selector(mouseLocation));
++  shell->page()->Shortcut("cmd+s");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(contents, R"JS(
++      !!document.querySelector(':root.undocked:not(.overlay) .edge')
++    )JS")
++        .ExtractBool();
++  }));
++  // Option-drag a background tab without selecting it on mouse down.
++  ASSERT_TRUE(content::ExecJs(contents, R"JS(
++    (async () => {
++      document.querySelector('.edge').click();
++      await new Promise(requestAnimationFrame);
++      const aside = document.querySelector('aside');
++      await Promise.allSettled(aside.getAnimations().map(a => a.finished));
++      const row = aside.querySelector('.new ~ .row[data-current=false]');
++      const r = row.getBoundingClientRect();
++      const x = aside.getBoundingClientRect().left - 20;
++      if (x >= innerWidth - 100 || aside.inert) throw Error('Sidebar hidden');
++      const send = (type, clientX) => row.dispatchEvent(new PointerEvent(type, {
++        pointerType: 'mouse', pointerId: 41, button: 0, buttons: 1, altKey: true,
++        bubbles: true, clientX, clientY: r.top + r.height / 2
++      }));
++      row.setPointerCapture = () => {};
++      send('pointerdown', r.left + r.width / 2);
++      delete row.setPointerCapture;
++      send('pointermove', x);
++      await new Promise(requestAnimationFrame);
++      if (!document.querySelector('.lift')) throw Error('Drag did not start');
++      const preview = document.querySelector('.page-drop.right');
++      if (!preview || preview.getBoundingClientRect().right > x + 20)
++        throw Error('No split preview alongside sidebar');
++      send('pointerup', x);
++      await new Promise(requestAnimationFrame);
++    })()
++  )JS"));
++  EXPECT_EQ(2, content::EvalJs(
++                   contents,
++                   "document.querySelectorAll('#page-chrome .pane').length"));
++}
++
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, OutsideSidebarEdge) {
 +  ASSERT_TRUE(WaitForCommands());
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
@@ -3728,8 +3803,19 @@ index 0000000000000000000000000000000000000000..fbb2bed576478829f029c6962c529511
 +  // handles input directly. No DOM pointerleave is required for dismissal.
 +  move(right - 130, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay"));
++  shell->page()->PageZoomChanged(110);
++  ASSERT_TRUE(wait_for(".toast.zoom[data-visible]"));
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    document.querySelector('.toast.zoom').getBoundingClientRect().right <=
++        document.querySelector('aside').getBoundingClientRect().left
++  )JS"));
 +  move(right - 450, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked:not(.overlay) aside[inert]"));
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    document.querySelector('.toast.zoom').getBoundingClientRect().right ===
++        document.querySelector('#stage').getBoundingClientRect().right
++  )JS"));
++  shell->page()->PageZoomChanged(std::nullopt);
 +  move(right - 2, middle);
 +  ASSERT_TRUE(wait_for(":root.undocked.overlay aside:not([inert])"));
 +  move(right + 8, NSHeight(native.frame) + 2);

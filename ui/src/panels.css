@@ -485,10 +485,13 @@
 
 .symbols {
   --chooser-bg: light-dark(rgb(246 246 248 / 99%), rgb(35 35 37 / 99%));
+  --picker-width: min(271px, calc(100vw - 20px));
+  --left: clamp(10px, var(--anchor-x) - 13px, 100vw - var(--picker-width) - 10px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(271px, calc(100vw - 20px));
+  left: var(--left);
+  width: var(--picker-width);
   height: 271px;
   max-height: min(271px, 49vh);
   padding: 14px 7px 8px;
@@ -516,12 +519,13 @@
 }
 
 .symbols::before {
+  --tip: clamp(13px, var(--anchor-x) - var(--left), 100% - 13px);
   position: absolute;
   content: '';
   width: 16px;
   height: 8px;
   top: -8px;
-  left: 5px;
+  left: calc(var(--tip) - 8px);
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
   background: var(--chooser-bg);
 }

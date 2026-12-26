@@ -1077,7 +1077,7 @@ const anchors = {
     'kToolbarBackButtonElementId',
   'header button[title^="Forward"], .bar.standard.selected button[title^="Forward"]':
     'kToolbarForwardButtonElementId',
-  '.page-bounds': 'kActivePageBoundsElementId',
+  '.page-bounds[data-active]': 'kActivePageBoundsElementId',
   '#stage': 'kContentsContainerViewElementId'
 }
 const tracked = new Map<string, HTMLElement>()
@@ -1156,14 +1156,6 @@ function draw() {
     (command.mode === 'new' && !command.compact) || performance.now() < insertionUntil
   )
   root.classList.toggle('little-input', little && !session.active)
-  const editing = command.mode === 'edit' && !command.compact
-  commandBounds = editing && !little ? stage.editorBounds : undefined
-  const center = editing && !commandBounds ? stage.paneCenter : undefined
-  if (center) {
-    root.style.setProperty('--pane-center', center)
-  } else {
-    root.style.removeProperty('--pane-center')
-  }
   root.classList.toggle('fullscreen', stage.fullscreen)
   root.classList.toggle('library-open', panels.library)
   root.classList.toggle('library-swiping', panels.shelf.swiping)
@@ -1171,6 +1163,9 @@ function draw() {
     root.style.removeProperty('--library-progress')
   }
   root.classList.toggle('panel-open', showingSidePanel)
+  sidebar.sidePanelWidth =
+    showingSidePanel && !stage.fullscreen ? Math.min(370, Math.round(innerWidth * 0.38)) : 0
+  root.style.setProperty('--side', `${sidebar.sidePanelWidth}px`)
   root.classList.toggle('stacked', Boolean(session.active?.vertical))
   root.classList.toggle('private', session.incognito)
   root.classList.toggle('blank-window', session.blank)
@@ -1179,6 +1174,14 @@ function draw() {
   root.style.setProperty('--count', String(paneCount + 1))
   const previousFocus = document.activeElement
   const slots = stage.sync()
+  const editor =
+    command.mode === 'edit' && !command.compact && !little ? stage.editorLayout(slots) : undefined
+  commandBounds = editor?.bounds
+  if (editor?.center) {
+    root.style.setProperty('--pane-center', editor.center)
+  } else {
+    root.style.removeProperty('--pane-center')
+  }
   render(stage.render(slots, confirmingPeek), pageChrome)
   sidebar.beforeRender(insertionUntil)
   const outline = workspaceOutline(state)

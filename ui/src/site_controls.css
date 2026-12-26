@@ -47,6 +47,9 @@ aside > .extension-toolbar {
   --glass: light-dark(rgb(250 250 253 / 72%), rgb(31 31 35 / 55%));
   position: absolute;
   --card-width: min(264px, calc(100vw - 20px));
+  --left: clamp(10px, var(--anchor-x) - var(--card-width) / 2, 100vw - var(--card-width) - 10px);
+  --tip: clamp(14px, var(--anchor-x) - var(--left), var(--card-width) - 14px);
+  left: var(--left);
   width: var(--card-width);
   font-size: 14px;
   line-height: 16px;
@@ -64,7 +67,9 @@ aside > .extension-toolbar {
     ),
     var(--glass);
   backdrop-filter: blur(30px) saturate(160%);
-  border-radius: 20px;
+  /* Leave a flat edge under the pointer when the button is near a corner. */
+  border-radius: min(20px, var(--tip) - 8px) min(20px, var(--card-width) - var(--tip) - 8px) 20px
+    20px;
   box-shadow:
     0 0 0 0.5px #0006,
     inset 0 0 0 0.7px #fff4,

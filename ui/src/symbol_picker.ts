@@ -153,7 +153,10 @@ export class SymbolPicker {
     const y = above
       ? `bottom:${innerHeight - (box?.top ?? 0) + 8}px`
       : `top:${(box?.bottom ?? 132) + 8}px`
-    const x = Math.min(innerWidth - 281, Math.max(10, (box?.left ?? 8) + 5))
+    // Rows have a leading icon. Favorites and the new Space button center it.
+    const x = box
+      ? box.left + (anchor?.matches('.tile, .name button') ? box.width / 2 : 18)
+      : (document.querySelector('aside')?.getBoundingClientRect().left ?? 0) + 26
     const entries = this.emoji ? findEmoji(this.query) : symbolNames()
     const more = (event: Event) => {
       const grid = event.currentTarget as HTMLElement
@@ -167,7 +170,7 @@ export class SymbolPicker {
     }
     return html`<div role="dialog" aria-label="Change Icon" aria-modal="true"
         @keydown="${(e: KeyboardEvent) => this.key(e)}"
-        class="symbols floating ${compact ? 'folder-icons' : ''} ${above ? 'above' : ''}" style="${y};left:${x}px">
+        class="symbols floating ${compact ? 'folder-icons' : ''} ${above ? 'above' : ''}" style="${y};--anchor-x:${x}px">
       ${
         compact
           ? html`<strong>Icon</strong>`

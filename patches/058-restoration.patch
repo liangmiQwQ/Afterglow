@@ -102,7 +102,7 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d70be44a2 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b381e71d283 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 @@ -2,68 +2,161 @@
@@ -318,7 +318,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +325,3878 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +325,4153 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -929,6 +929,58 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  EXPECT_TRUE(shortcut("cmd+l", ".command-layer:not(.anchored) #query:focus"));
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CompactAddressBarFollowsSidebar) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".address:not(.empty)"));
++  // Clicking the address should open the editor over the click on either edge.
++  for (bool on_right : {false, true}) {
++    SCOPED_TRACE(on_right);
++    if (on_right) {
++      ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++    }
++    EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++      (() => {
++        const address = document.querySelector('.address-text');
++        const r = address.getBoundingClientRect();
++        address.click();
++        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
++        return !!hit?.closest('.query') && !!document.querySelector('#query:focus');
++      })()
++    )JS"));
++    shell->page()->Shortcut("escape");
++    ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body:not(:has(#query))"));
++  }
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SiteControlsAtRightEdge) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* workspace = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".address:not(.empty)"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  ASSERT_TRUE(content::ExecJs(
++      workspace, "document.querySelector('#locationIcon').click()"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".site-tools"));
++  EXPECT_NEAR(0,
++              content::EvalJs(workspace, R"JS(
++    (async () => {
++      const menu = document.querySelector('.site-tools');
++      await Promise.allSettled(menu.getAnimations().map(a => a.finished));
++      const icon = document.querySelector('#locationIcon').getBoundingClientRect();
++      const tip = getComputedStyle(menu, '::after');
++      return menu.getBoundingClientRect().left + parseFloat(tip.left) +
++          parseFloat(tip.width) / 2 - (icon.left + icon.width / 2);
++    })()
++  )JS")
++                  .ExtractDouble(),
++              1);
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, AddressExitOverEmbeddedPage) {
 +  ASSERT_TRUE(ui_test_utils::NavigateToURL(
 +      browser(), embedded_https_test_server().GetURL("/title1.html")));
@@ -1126,6 +1178,78 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  shell->GetPrimaryMainFrame()->GetRenderWidgetHost()->ForwardMouseEvent(move);
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ResizeConstrainedSidebar) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* workspace = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  window->widget()->SetBounds(gfx::Rect(0, 0, 960, 640));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ":root.ready .seam"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.seam').dispatchEvent(
++        new KeyboardEvent('keydown', {key: 'End'}));
++  )JS"));
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(workspace, ".seam[aria-valuenow='500']"));
++
++  // A narrower window limits the visible width without changing the preference.
++  window->widget()->SetBounds(gfx::Rect(0, 0, 670, 640));
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(workspace, ".seam[aria-valuenow='350']"));
++  content::WaitForHitTestData(workspace->GetPrimaryMainFrame());
++  using Type = blink::WebInputEvent::Type;
++  constexpr auto left = blink::WebMouseEvent::Button::kLeft;
++  auto start = WorkspaceCenter(workspace, ".seam");
++  auto end = start + gfx::Vector2d(24, 0);
++  content::SimulateMouseEvent(workspace, Type::kMouseDown, left, start);
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body.sizing"));
++  DragWorkspaceRowTo(workspace, end);
++  content::SimulateMouseEvent(workspace, Type::kMouseUp, left, end);
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body:not(.sizing)"));
++  EXPECT_EQ(end, WorkspaceCenter(workspace, ".seam"));
++  window->widget()->SetBounds(gfx::Rect(0, 0, 960, 640));
++  EXPECT_TRUE(
++      WaitForWorkspaceSelector(workspace, ".seam[aria-valuenow='326']"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, WideSidebarWithBookmarksPanel) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* workspace = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  window->widget()->SetBounds(gfx::Rect(0, 0, 820, 640));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ":root.ready .seam"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.seam').dispatchEvent(
++        new KeyboardEvent('keydown', {key: 'End'}));
++  )JS"));
++  auto* panel = SidePanelUI::From(browser());
++  ASSERT_TRUE(panel);
++  for (bool on_right : {false, true}) {
++    SCOPED_TRACE(on_right);
++    if (on_right) {
++      ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++    }
++    ASSERT_TRUE(
++        WaitForWorkspaceSelector(workspace, ".seam[aria-valuenow='500']"));
++    panel->Show(SidePanelEntryId::kBookmarks);
++    ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ":root.panel-open"));
++    EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++      (async () => {
++        const stage = document.querySelector('#stage');
++        await Promise.allSettled(stage.getAnimations().map(a => a.finished));
++        const page = stage.getBoundingClientRect();
++        const panel = document.querySelector('side-panel').getBoundingClientRect();
++        return page.width >= 300 && panel.width >= 300 && page.right <= panel.left;
++      })()
++    )JS"));
++    panel->Close();
++    ASSERT_TRUE(WaitForWorkspaceSelector(
++        workspace, ":root:not(.panel-open) .seam[aria-valuenow='500']"));
++  }
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, DragBackgroundRowAfterActivation) {
 +  const auto first = embedded_https_test_server().GetURL("/title1.html");
 +  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first));
@@ -1254,6 +1378,39 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +      WaitForWorkspaceSelector(shell, ".tiles .tile[data-current=true]"));
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, FavoriteBadgeAtRightEdge) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* workspace = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".invite button"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.invite button').click();
++    const dataTransfer = new DataTransfer();
++    dataTransfer.setData('text/uri-list', 'https://example.test/');
++    Object.defineProperties(dataTransfer, {
++      effectAllowed: {value: 'copy'},
++      dropEffect: {value: 'none', writable: true}
++    });
++    window.dragLink = clientY => document.querySelector('aside').dispatchEvent(
++      new DragEvent('dragover', {clientX: innerWidth - 12, clientY,
++                                 bubbles: true, cancelable: true, dataTransfer}));
++    dragLink(200);
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".favorite-drop"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    dragLink(document.querySelector('.favorite-drop').getBoundingClientRect().bottom - 4);
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".favorite-drop[data-insertion=inside]"));
++  EXPECT_GE(content::EvalJs(workspace, R"JS(
++    innerWidth - document.querySelector('.favorite-badge').getBoundingClientRect().right
++  )JS")
++                .ExtractDouble(),
++            0);
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSearchDropPosition) {
 +  auto first = embedded_https_test_server().GetURL("/title1.html");
 +  auto second = embedded_https_test_server().GetURL("/title2.html");
@@ -1304,6 +1461,44 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +    upper.dataset.drop === window.dropRowIds[0] &&
 +      upper.nextElementSibling.nextElementSibling.dataset.drop === window.dropRowIds[1]
 +  )JS"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SplitEditorAfterHidingRightSidebar) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++      browser(), GURL("chrome://extensions/"),
++      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  window->widget()->SetBounds(gfx::Rect(0, 0, 1360, 720));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".new + .row[data-current=true] + .row"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.row[data-current=true]').dispatchEvent(
++        new MouseEvent('click', {altKey:true}));
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".group .row + .row[data-current=true]"));
++  shell->page()->Shortcut("cmd+l");
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".command-layer:not(.anchored) #query:focus"));
++  const int before = WorkspaceCenter(workspace, ".command").x();
++  shell->page()->Shortcut("cmd+s");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".undocked #query:focus"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    Promise.allSettled(document.querySelector('#stage').getAnimations().map(a => a.finished))
++  )JS"));
++  const int moved = WorkspaceCenter(workspace, ".command").x();
++  shell->page()->Shortcut("escape");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "body:not(:has(#query))"));
++  shell->page()->Shortcut("cmd+l");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
++  EXPECT_GT(moved, before);
++  EXPECT_EQ(moved, WorkspaceCenter(workspace, ".command").x());
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SplitNavigationAndFind) {
@@ -1557,6 +1752,57 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  )JS"));
 +  EXPECT_TRUE(
 +      WaitForWorkspaceSelector(workspace, "body:not(:has(.destination))"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, FindWithLibrary) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  webui_browser::test::FocusVirtualWindow(window);
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ":root.ready .page-bounds[data-active]"));
++  shell->page()->Shortcut("cmd+shift+l");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".library"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    Promise.allSettled(document.querySelector('#stage').getAnimations().map(a => a.finished))
++  )JS"));
++  const auto bounds = FindBarOwner::From(browser())->GetFindBarBoundingBox();
++  SCOPED_TRACE(bounds.ToString());
++  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_FIND));
++  auto* find = FindBarController::From(browser())->find_bar();
++  ASSERT_TRUE(find);
++  find->StopAnimation();
++  auto* testing = find->GetFindBarTesting();
++  gfx::Point origin;
++  bool visible = false;
++  ASSERT_TRUE(testing->GetFindBarWindowInfo(&origin, &visible));
++  ASSERT_TRUE(visible);
++  EXPECT_LE(origin.x() + testing->GetContentsWidth(),
++            window->widget()->GetWindowBoundsInScreen().right());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, LinkHintWithRightLibrary) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title2.html")));
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ":root.ready .page-bounds[data-active]"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  shell->page()->Shortcut("cmd+shift+l");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".library"));
++  webui_browser::ShowDestination(
++      browser()->tab_strip_model()->GetActiveWebContents(),
++      GURL("https://example.test/"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#page-chrome .destination"));
++  EXPECT_GE(content::EvalJs(workspace, R"JS(
++    document.querySelector('#page-chrome .destination').getBoundingClientRect().left
++  )JS")
++                .ExtractDouble(),
++            0);
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, UndoArchivedPage) {
@@ -3285,6 +3531,32 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  CloseBrowserSynchronously(second);
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SpaceIconPickerAtRightEdge) {
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(contents, ".ready .heading"));
++  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  shell->page()->Shortcut("new-space");
++  ASSERT_TRUE(WaitForWorkspaceSelector(contents, ".create #name:focus"));
++  ASSERT_TRUE(content::ExecJs(contents, R"JS(
++    document.querySelector('[aria-label="Change Space Icon"]').click()
++  )JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(contents, ".symbols"));
++  // The tip should stay over the icon when the picker shifts inward to fit.
++  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
++    (() => {
++      const icon = document.querySelector('[aria-label="Change Space Icon"]')
++                           .getBoundingClientRect();
++      const picker = document.querySelector('.symbols');
++      const arrow = getComputedStyle(picker, '::before');
++      const tip = picker.offsetLeft + parseFloat(arrow.left) + parseFloat(arrow.width) / 2;
++      return picker.offsetLeft >= 0 && picker.offsetLeft + picker.offsetWidth <= innerWidth &&
++             tip >= icon.left && tip <= icon.right;
++    })()
++  )JS"));
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CreateSpaceFromForm) {
 +  auto* window = WebUIBrowserWindow::FromBrowser(browser());
 +  auto* shell = window->GetWebUIBrowserUI();
@@ -3790,7 +4062,8 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
 +  // Exercise the real screen-lock offer without submitting a password or
 +  // modifying authentication preferences.
-+  auto check_prompt = [&](ui::TrackedElement* reported_icon = nullptr) {
++  auto check_prompt = [&](bool on_right,
++                          ui::TrackedElement* reported_icon = nullptr) {
 +    auto config = bubble_anchor_util::GetPageInfoAnchorConfiguration(browser());
 +    if (reported_icon) {
 +      config.anchor = views::BubbleAnchor(reported_icon);
@@ -3813,10 +4086,12 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +    EXPECT_LE(bubble.right(), bounds.right());
 +    EXPECT_LT(bubble.y(), bounds.CenterPoint().y());
 +    EXPECT_GT(bubble.y(), bounds.y());
++    EXPECT_EQ(on_right, bubble.CenterPoint().x() > bounds.CenterPoint().x());
 +    widget->CloseNow();
 +  };
-+  check_prompt();
++  check_prompt(/*on_right=*/false);
 +  ASSERT_NO_FATAL_FAILURE(webui_browser::test::MoveSidebarToRight(window));
++  check_prompt(/*on_right=*/true);
 +  // Exercise the visible tracked icon as well as the client-view fallback.
 +  window->widget()->SetBounds(gfx::Rect(0, 0, 1024, 720));
 +  ASSERT_TRUE(base::test::RunUntil([&] {
@@ -3824,7 +4099,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +    return config.anchor.GetIfElement() &&
 +           config.bubble_arrow == views::BubbleBorder::TOP_RIGHT;
 +  }));
-+  check_prompt();
++  check_prompt(/*on_right=*/true);
 +  ui::ElementContext icon_context;
 +  {
 +    auto icon = bubble_anchor_util::GetPageInfoAnchorConfiguration(browser());
@@ -3836,12 +4111,12 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +  stale_icon.SetNativeView(window->widget()->GetNativeView());
 +  // Native bounds can change before WebUI reports its new icon position.
 +  window->widget()->SetBounds(gfx::Rect(148, 94, 900, 640));
-+  check_prompt();
++  check_prompt(/*on_right=*/true);
 +  // Reproduce the observed in-window rect independently of IPC timing. Its
 +  // lower edge is six pixels below the midpoint of the resized window.
 +  stale_icon.SetScreenBounds(gfx::Rect(208, 392, 28, 28));
 +  stale_icon.Show();
-+  check_prompt(&stale_icon);
++  check_prompt(/*on_right=*/true, &stale_icon);
 +  stale_icon.Hide();
 +  window->GetWebUIBrowserUI()->page()->Shortcut("cmd+s");
 +  ASSERT_TRUE(WaitForWorkspaceSelector(shell, ".undocked:not(.overlay)"));
@@ -3857,9 +4132,9 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
 +    auto config = bubble_anchor_util::GetPageInfoAnchorConfiguration(browser());
 +    return config.anchor.GetIfView() == window->widget()->client_view();
 +  }));
-+  check_prompt();
++  check_prompt(/*on_right=*/true);
 +  window->widget()->SetBounds(gfx::Rect(22, 45, 1024, 720));
-+  check_prompt();
++  check_prompt(/*on_right=*/true);
 +}
 +#endif
 +
@@ -4197,7 +4472,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +4383,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +4658,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -4228,7 +4503,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +4425,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +4700,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -4253,7 +4528,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +4449,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +4724,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -4262,7 +4537,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +4458,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +4733,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -4291,7 +4566,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +4611,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4886,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -4309,7 +4584,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..61c75b93d694b58ee8abe2cc0890151d
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +4650,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4925,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

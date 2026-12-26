@@ -799,10 +799,10 @@ export function sidebarWidth(x: number) {
   return Math.max(164, Math.min(500, x))
 }
 
-export function sidebarPosition(x: number, initial: number) {
+export function sidebarPosition(x: number, initial: number, maximum = 500) {
   const docked = x >= 95
-  const width = docked ? sidebarWidth(x) : initial
-  const limited = !docked || width === 164 || width === 500
+  const width = docked ? Math.min(sidebarWidth(x), maximum) : initial
+  const limited = !docked || width === 164 || width === maximum
   return { docked, width, limited }
 }
 

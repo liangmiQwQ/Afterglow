@@ -190,17 +190,15 @@ export class SiteControls {
     const { state } = session
     const bounds = anchor.getBoundingClientRect()
     const x = bounds.left + bounds.width / 2
-    const left = Math.max(10, Math.min(innerWidth - 274, x - 132))
     const top = bounds.bottom + 13
     const origin = /^https?:/.test(this.url) ? new URL(this.url).origin : ''
     const developer = session.developerEnabled(page.tab)
     const enabled = state.automaticPip && !state.pipExceptions.includes(origin)
-    const pointer = Math.max(23, Math.min(241, x - left))
     return html`<div class="scrim site-layer" @pointerdown="${() => this.hide()}">
       <section class="site-tools" role="dialog" aria-label="Site Controls" aria-modal="true" tabindex="-1"
           @keydown="${wrapDialogFocus}"
           @pointerdown="${(event: Event) => event.stopPropagation()}"
-          style="--left:${left}px;left:var(--left);top:${top}px;--tip:${pointer}px;--available:${innerHeight - top - 10}px">
+          style="--anchor-x:${x}px;top:${top}px;--available:${innerHeight - top - 10}px">
         <div class="site-scroll">
           <div class="site-actions">
             ${button(

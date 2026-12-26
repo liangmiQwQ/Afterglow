@@ -1050,7 +1050,7 @@ index 3d036df0cafa4939bdaa8031154ffe78e7137376..869d4e5dc8387022df21a14f3f5e6096
                                 is_first_run, profile_info, last_opened_profiles,
                                 /*restore_tabbed_browser=*/true);
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-index 8fc290cedc183e202a195bb3e875dff1de60dda7..346287021a51e5b4a7261096d658daad3c65f41b 100644
+index 8fc290cedc183e202a195bb3e875dff1de60dda7..f66be5573698a231e446d411982f32d3fe6e2c79 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 @@ -5,29 +5,129 @@
@@ -2371,8 +2371,8 @@ index 8fc290cedc183e202a195bb3e875dff1de60dda7..346287021a51e5b4a7261096d658daad
 +  window.appearance = style;
 +  frame->SetSpaceColorMode(mode);
 +  const double width = std::clamp(sidebar_width, 164.0, 500.0);
-+  const bool side_changed = sidebar_on_right_ != sidebar_on_right;
-+  sidebar_on_right_ = sidebar_on_right;
++  const bool side_changed = frame->sidebar_on_right() != sidebar_on_right;
++  frame->SetSidebarOnRight(sidebar_on_right);
 +  const bool docked = show_controls && !overlay;
 +  const double extent = show_controls ? width + (overlay ? 5 : 0) : 9;
 +  if (!window || !watch_sidebar_edge) {

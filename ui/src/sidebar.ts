@@ -62,6 +62,7 @@ import {
   separate,
   setPinAddress,
   sidebarPosition,
+  sidebarWidth,
   space as createSpace,
   workspaceOutline
 } from './workspace.js'
@@ -132,6 +133,7 @@ function folderSymbol(folder: Folder) {
 
 export class Sidebar {
   readonly players: ReturnType<typeof mediaPlayers>
+  sidePanelWidth = 0
   emptyCanvas = false
   temporaryOverlay = false
   editing?: Named
@@ -244,8 +246,12 @@ export class Sidebar {
     return { target: tabs.get(row.dataset.drop!)!, after: !next }
   }
 
+  private get maxWidth() {
+    return sidebarWidth(innerWidth - this.sidePanelWidth - 320)
+  }
+
   get width() {
-    return Math.min(this.session.state.sidebar, Math.max(164, innerWidth - 320))
+    return Math.min(this.session.state.sidebar, this.maxWidth)
   }
 
   get onRight() {
@@ -339,23 +345,26 @@ export class Sidebar {
     const docked = state.docked
     const overlay = this.temporaryOverlay
     const initial = state.sidebar
+    // A narrow window may be showing less than the saved sidebar width.
+    const visible = this.width
     const start = e.clientX
-    let atLimit = !docked || sidebarPosition(initial, initial).limited
+    let atLimit = !docked || sidebarPosition(visible, initial, this.maxWidth).limited
     this.dragging = true
     document.body.classList.add('sizing')
     trackPointer(
       e,
       event => {
-        const width = initial + (this.onRight ? start - event.clientX : event.clientX - start)
-        const position = sidebarPosition(width, initial)
+        const width = visible + (this.onRight ? start - event.clientX : event.clientX - start)
+        const position = sidebarPosition(width, initial, this.maxWidth)
         if (state.haptics && ((!atLimit && position.limited) || state.docked !== position.docked)) {
           browserProxyFactory.getInstance().handler.alignmentHaptic()
         }
         atLimit = position.limited
-        if (state.sidebar === position.width && state.docked === position.docked) {
+        const preferred = position.width === visible ? initial : position.width
+        if (state.sidebar === preferred && state.docked === position.docked) {
           return
         }
-        state.sidebar = position.width
+        state.sidebar = preferred
         state.docked = position.docked
         this.temporaryOverlay = !state.docked
         this.refresh()
@@ -389,7 +398,7 @@ export class Sidebar {
       return
     }
     e.preventDefault()
-    this.session.state.sidebar = Math.min(500, Math.max(164, Math.min(next, innerWidth - 320)))
+    this.session.state.sidebar = Math.min(sidebarWidth(next), this.maxWidth)
     this.session.changed()
   }
 
@@ -1539,7 +1548,7 @@ export class Sidebar {
           ? favorite
           : undefined
       )
-      const stage = document.querySelector('#stage')
+      const stage = document.querySelector('.stage-viewport')
       if (!drag.external && !drag.folder && !sidebar && active && stage) {
         const panes = members(state, active)
         const moving = drag.tabs.flatMap(t => members(state, t))
@@ -1855,8 +1864,9 @@ export class Sidebar {
       return nothing
     }
     if (drag.external) {
+      const offset = this.onRight ? `right:${innerWidth - drag.x + 10}px` : `left:${drag.x + 10}px`
       return html`<div class="favorite-badge" aria-hidden="true"
-          style="left:${drag.x + 10}px;top:${drag.y + 10}px">${icon('star', 11)}</div>`
+          style="${offset};top:${drag.y + 10}px">${icon('star', 11)}</div>`
     }
     return html`${
       this.pageEdge
@@ -2493,7 +2503,7 @@ export class Sidebar {
       </footer>
       <div class="seam" role="separator" tabindex="0" aria-orientation="vertical"
           aria-label="Sidebar width" aria-valuemin="164" aria-valuenow="${this.width}"
-          aria-valuemax="${Math.max(164, Math.min(500, innerWidth - 320))}"
+          aria-valuemax="${this.maxWidth}"
           @keydown="${(e: KeyboardEvent) => this.resizeKey(e)}"
           @pointerdown="${(e: PointerEvent) => this.resize(e)}"
           @dblclick="${() => {

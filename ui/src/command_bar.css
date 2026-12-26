@@ -696,7 +696,8 @@
 
 .compact-address-bar .command {
   --command-width: min(372px, calc(100vw - 28px));
-  --center: calc(14px + var(--command-width) / 2);
+  --center-offset: calc(14px + var(--command-width) / 2);
+  --center: var(--center-offset);
   top: 50px;
   max-height: calc(100vh - 60px);
   border-radius: 10px;
@@ -704,6 +705,10 @@
   box-shadow:
     0 0 0 0.5px var(--outline),
     0 12px 42px #0004;
+}
+
+.sidebar-right .compact-address-bar .command {
+  --center: calc(100vw - var(--center-offset));
 }
 
 .compact-address-bar .query {
