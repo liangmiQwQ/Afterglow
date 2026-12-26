@@ -300,22 +300,23 @@ index ac398cfc332d7965ff19bc0a2353bfbaf1180ad9..267874b896a8f431a4b1358fa3fedd7a
    <script type="module" src="extensions.js"></script>
  </head>
 diff --git a/chrome/browser/resources/extensions/item.css b/chrome/browser/resources/extensions/item.css
-index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e4213583569d 100644
+index 00c280284be6d15dbab310ba636c05c5429b414e..b761c6736eec6f21bb052bfd37cf7cf97a6304b8 100644
 --- a/chrome/browser/resources/extensions/item.css
 +++ b/chrome/browser/resources/extensions/item.css
-@@ -14,6 +14,11 @@
+@@ -14,6 +14,12 @@
   * #include=cr-icons-lit cr-hidden-style-lit cr-shared-style-lit action-link-lit shared-style
   * #css_wrapper_metadata_end */
  
 +:host {
 +  display: flex;
++  flex-direction: column;
 +  min-width: 0;
 +}
 +
  .layout-horizontal-center {
    display: flex;
    flex-direction: row;
-@@ -52,13 +57,15 @@ cr-tooltip-icon {
+@@ -52,13 +58,15 @@ cr-tooltip-icon {
  #icon-wrapper {
    align-self: flex-start;
    display: flex;
@@ -334,7 +335,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
  }
  
  #card {
-@@ -66,45 +73,31 @@ cr-tooltip-icon {
+@@ -66,45 +74,31 @@ cr-tooltip-icon {
    border-radius: var(--cr-card-border-radius);
    box-shadow: var(--cr-card-shadow);
    display: flex;
@@ -343,19 +344,19 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
 -  height: var(--extensions-card-height);
 -  /* Duration matches --drawer-transition from toolbar.html. */
 -  transition: height 300ms cubic-bezier(.25, .1, .25, 1);
-+  min-height: var(--extensions-card-height);
-+  min-width: 0;
-+  transition: box-shadow 150ms ease-out;
- }
- 
+-}
+-
 -#card.review-prompting-enabled {
 -  height: 180px;
 -}
 -
 -#card.dev-mode {
 -  height: 208px;
--}
--
++  min-height: var(--extensions-card-height);
++  min-width: 0;
++  transition: box-shadow 150ms ease-out;
+ }
+ 
 -#card.dev-mode.review-prompting-enabled {
 -  height: 228px;
 -}
@@ -391,7 +392,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
  }
  
  #name-and-version {
-@@ -112,28 +105,25 @@ cr-tooltip-icon {
+@@ -112,28 +106,25 @@ cr-tooltip-icon {
    margin-bottom: 4px;
  }
  
@@ -430,7 +431,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
  }
  
  #rate-link {
-@@ -174,15 +164,16 @@ cr-tooltip-icon {
+@@ -174,15 +165,16 @@ cr-tooltip-icon {
  }
  
  #extension-id {
@@ -452,7 +453,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
    white-space: nowrap;
  }
  
-@@ -190,23 +181,31 @@ cr-tooltip-icon {
+@@ -190,23 +182,31 @@ cr-tooltip-icon {
    margin-inline-end: 4px;
  }
  
@@ -491,7 +492,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
  }
  
  .source-icon-wrapper {
-@@ -216,15 +215,15 @@ cr-tooltip-icon {
+@@ -216,15 +216,15 @@ cr-tooltip-icon {
    box-shadow: 0 1px 1px 0 rgba(0, 0, 0, 0.22),
                0 2px 2px 0 rgba(0, 0, 0, 0.12);
    display: flex;
@@ -511,7 +512,7 @@ index 00c280284be6d15dbab310ba636c05c5429b414e..deaaeda2a3631d885c6ad520fc04e421
  }
  
  cr-tooltip {
-@@ -244,7 +243,7 @@ cr-tooltip {
+@@ -244,7 +244,7 @@ cr-tooltip {
  }
  
  #enableToggle {
