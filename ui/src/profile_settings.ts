@@ -8,7 +8,6 @@ import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import type { WorkspaceDestination } from './browser.mojom-webui.js'
 import { browserProxyFactory } from './browser.mojom-webui.js'
 import { icon, symbolIcon } from './controls.js'
-import type { Session } from './session.js'
 import type { Space } from './workspace.js'
 
 // Keep the initial same-origin document so the shell owns the workspace.
@@ -27,19 +26,15 @@ export function settingsWindow() {
   return win
 }
 
-export async function createLocalProfile(session: Session, name: string) {
+export async function createLocalProfile(name: string) {
   const { profile } = await browserProxyFactory
     .getInstance()
     .handler.createWorkspaceProfile(name.trim())
     .catch(() => ({ profile: null }))
-  if (profile) {
-    session.spaceProfiles?.register(profile)
-  }
   return profile
 }
 
 export function profileEditor(
-  session: Session,
   refresh: () => void,
   finish: (profile?: WorkspaceDestination) => void
 ) {
@@ -53,7 +48,7 @@ export function profileEditor(
     }
     saving = true
     refresh()
-    const profile = await createLocalProfile(session, name)
+    const profile = await createLocalProfile(name)
     if (profile) {
       finish(profile)
     } else {

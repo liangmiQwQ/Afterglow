@@ -33,7 +33,7 @@ export function primaryTheme(theme: Theme): Theme {
 
 export interface Space {
   id: string
-  // Only set for the opt-in, in-memory multi-profile workspace.
+  // An absent binding uses the window’s own profile and native tab strip.
   profile?: string
   name: string
   icon: string
@@ -54,7 +54,7 @@ export interface Entry {
   id: string
   sessionId?: number
   closedId?: number
-  restoreAt?: { previousTab: string; nextTab: string; todayIndex: number }
+  restoreAt?: { previousTab: string; nextTab: string; todayIndex: number; profile?: string }
   unread?: boolean
   space: string
   folder: string
@@ -234,8 +234,12 @@ export function followSpaces(state: Workspace, owner: Workspace) {
   if (!owner.spaces.some(space => space.id === owner.current)) {
     return
   }
-  state.spaces = owner.spaces
-  state.current = owner.current
+  // A Little window can only promote its native tab to a matching profile.
+  state.spaces = owner.spaces.filter(item => !item.profile)
+  if (state.spaces.length === 0) {
+    state.spaces.push(space('Personal'))
+  }
+  state.current = state.spaces.find(item => item.id === owner.current)?.id ?? state.spaces[0]!.id
   state.littleExpiry = owner.littleExpiry
 }
 
@@ -267,7 +271,10 @@ export function removeSpace(state: Workspace, source: Space, target: Space) {
     state.current = target.id
     if (
       state.tabs.some(
-        tab => tab.id === source.last && (tab.space === target.id || tab.section === 'favorite')
+        tab =>
+          tab.id === source.last &&
+          (tab.space === target.id ||
+            (tab.section === 'favorite' && sameProfile(state, tab.space, target.id)))
       )
     ) {
       target.last = source.last
@@ -603,7 +610,7 @@ export function separate(state: Workspace, tab: Entry) {
 
 // A live page remains attached to the profile it started in.
 export function sameProfile(state: Workspace, source: string, target: string) {
-  if (source === target || !state.spaces[0]?.profile) {
+  if (source === target) {
     return true
   }
   const profile = (id: string) => state.spaces.find(space => space.id === id)?.profile
@@ -695,6 +702,7 @@ export function closeEntry(state: Workspace, tab: Entry, archive = true) {
     const local = state.tabs.filter(t => t.space === tab.space && t.section === 'today')
     const todayIndex = local.indexOf(tab)
     tab.restoreAt = {
+      profile: state.spaces.find(owner => owner.id === tab.space)?.profile,
       previousTab: local[todayIndex - 1]?.id ?? '',
       nextTab: local[todayIndex + 1]?.id ?? '',
       todayIndex: Math.max(0, todayIndex)
@@ -720,7 +728,7 @@ export function pathToFolder(state: Workspace, id: string): Folder[] {
 }
 
 export function moveFolder(state: Workspace, source: Folder, owner: string, parent = '') {
-  if (pathToFolder(state, parent).includes(source)) {
+  if (!sameProfile(state, source.space, owner) || pathToFolder(state, parent).includes(source)) {
     return
   }
   source.parent = parent

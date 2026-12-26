@@ -43,25 +43,12 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 | `just` | List available commands. |
 | `just setup` | Fetch the pinned Chromium version, apply Afterglow patches and sync dependencies. |
 | `just build` | Build the development app incrementally in `chromium/src/out/Local`. |
-| `just prototype` | Launch four Spaces in one window with two temporary Profiles. |
 | `just release` | Build the standalone app with PGO and ThinLTO in `chromium/src/out/Release`. |
 | `just ui` | Build the interface, check Chromium bindings and run UI tests. |
 | `just native` | Build and run native browser regression tests. |
 | `just dmg <app> [output]` | Package a signed standalone app as a DMG with a SHA-256 checksum. |
 | `just save` | Export local Chromium changes to `patches/`. |
 | `just upgrade [version]` | Upgrade Chromium to the latest stable macOS release or a specified version. |
-
-### Trying the Space prototype
-
-`just prototype` opens a separate development instance with fresh data and four empty Spaces. Development and Homework use Work. Private and Empty use Personal. Swipe over the sidebar or press Control+1 through Control+4.
-
-Press **Command+,** and select **Profiles** in Settings. Select an empty Space on the left and choose its Profile on the right. To give it a separate sign-in, click **New Profile…**, enter a name and click **Create**. The Space now uses the new local Profile. You can also choose **New Profile…** from the Profile menu when creating a Space.
-
-Close all tabs in a Space before changing its Profile. To switch between existing Profiles, you can also use **Space Options → Set Profile** beside the Space name.
-
-This experiment supports HTTP and HTTPS pages. Tabs and bindings last for the current window only. The launcher prints the temporary data directory, which you can remove after quitting.
-
-For a storage check, run `just prototype --notes`. Type a note in Development and switch to Homework to see the same text. Private has its own note. The local server stops when you quit the test app.
 
 ## Limitations
 

@@ -120,7 +120,7 @@ export function unpackSpace(design: SpaceDesign, transfer: SpacePackage) {
 // Never close an open renderer to change its profile. Keep its current page
 // Accessible in the original profile alongside its history and permissions.
 export function retireSpace(state: Workspace, source: Space, live: (tab: Entry) => boolean) {
-  const target = state.spaces.find(s => s !== source) ?? space('Personal')
+  const target = state.spaces.find(s => s !== source && !s.profile) ?? space('Personal')
   if (!state.spaces.includes(target)) {
     state.spaces.push(target)
   }

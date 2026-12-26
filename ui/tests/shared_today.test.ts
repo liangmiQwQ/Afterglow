@@ -120,3 +120,19 @@ it('Only deliberate closes archive a shared row when it disappears from Today', 
   )
   assert.deepEqual(update.archived, [tabs[0]!.id])
 })
+
+it('Windows that assign different profiles to the same Space do not exchange its tabs', () => {
+  const first = fresh()
+  const second = structuredClone(first)
+  const host = new SharedToday(first)
+  const guest = new SharedToday(second)
+  second.spaces[0]!.profile = 'Profile 1'
+  first.tabs.push(entry('https://personal.test/', first.current))
+  second.tabs.push(entry('https://work.test/', second.current))
+  assert.equal(guest.capture(second), undefined)
+  guest.apply(second, host.capture(first)!, () => false)
+  assert.deepEqual(
+    second.tabs.map(tab => tab.url),
+    ['https://work.test/']
+  )
+})

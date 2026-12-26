@@ -398,3 +398,23 @@ it('Reopening the last Today after a restart follows its neighbor past a newer d
     [duplicate.id, ...state.tabs.map(tab => tab.id), last.id]
   )
 })
+
+it('Restoring an archived page after reassignment keeps the original sign-in', () => {
+  const state = fresh()
+  const work = { ...space('Work'), profile: 'Profile 1' }
+  state.spaces.push(work)
+  const tab = entry('https://example.test/', work.id)
+  state.tabs.push(tab)
+  closeEntry(state, tab)
+  const changes = new WorkspaceChanges()
+  const data = changes.capture(state)
+  work.profile = 'Profile 2'
+  const update = changes.capture(state)
+  assert.equal(update.spaces.length, 1)
+  data.spaces[1] = update.spaces[0]!
+  const restored = fromDatabase(data)
+  const archived = restored.archive.pop()!.tab
+  restoreArchived(restored, archived)
+  assert.equal(restored.spaces.find(item => item.id === work.id)?.profile, 'Profile 2')
+  assert.equal(restored.spaces.find(item => item.id === archived.space)?.profile, 'Profile 1')
+})

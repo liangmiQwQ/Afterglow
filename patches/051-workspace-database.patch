@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/webui_browser/workspace_database.cc b/chrome/browser/ui/webui_browser/workspace_database.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d962aaeb6be
+index 0000000000000000000000000000000000000000..6c2699e8cd0e3b4f3fd5cbde415cde053ac43b0e
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_database.cc
-@@ -0,0 +1,1089 @@
+@@ -0,0 +1,1113 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -31,7 +31,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +namespace {
 +namespace api = webui_browser::mojom;
 +using Status = api::WorkspaceStatus;
-+constexpr int kVersion = 3;
++constexpr int kVersion = 4;
 +constexpr char kImported[] = "legacy_import_complete";
 +constexpr char kRetired[] = "legacy_removed";
 +constexpr char kResumeTabOptIn[] = "resume_tab_opt_in";
@@ -54,6 +54,13 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +
 +bool OptionalId(const std::string& id) {
 +  return id.empty() || ValidId(id);
++}
++
++// IDs are registered profile directory basenames, never paths.
++bool ValidProfile(const std::string& id) {
++  return id.size() <= 255 && id != "." && id != ".." &&
++         id.find_first_of("/\\") == std::string::npos &&
++         id.find('\0') == std::string::npos;
 +}
 +
 +bool SafeUrl(const std::string& text) {
@@ -96,7 +103,8 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +         t.closed >= 0 && std::isfinite(t.created) && t.created >= 0 &&
 +         std::isfinite(t.visited) && t.visited >= 0 && t.session_id >= 0 &&
 +         t.closed_id >= 0 && OptionalId(t.previous_tab) &&
-+         OptionalId(t.next_tab) &&
++         OptionalId(t.next_tab) && ValidProfile(t.archived_profile) &&
++         (t.archived_profile.empty() || (t.closed && !t.closed_id)) &&
 +         (!t.closed || (t.split.empty() && !t.session_id)) &&
 +         !(t.session_id && t.closed_id);
 +}
@@ -107,7 +115,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +}
 +
 +bool Valid(const api::WorkspaceSpace& s) {
-+  if (!s.design || !OptionalId(s.last)) {
++  if (!s.design || !OptionalId(s.last) || !ValidProfile(s.profile)) {
 +    return false;
 +  }
 +  const auto& d = *s.design;
@@ -336,7 +344,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +      id TEXT NOT NULL, position REAL NOT NULL, last TEXT,
 +      name TEXT NOT NULL, icon TEXT NOT NULL, appearance TEXT NOT NULL,
 +      intensity INTEGER NOT NULL, noise INTEGER NOT NULL, texture INTEGER NOT NULL,
-+      stops TEXT NOT NULL, PRIMARY KEY(owner,id),
++      stops TEXT NOT NULL, profile TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner,id),
 +      FOREIGN KEY(owner,last) REFERENCES tabs(owner,id) DEFERRABLE INITIALLY DEFERRED))sql") &&
 +         db.Execute(R"sql(CREATE TABLE folders(
 +      owner TEXT NOT NULL, id TEXT NOT NULL, position REAL NOT NULL, space TEXT NOT NULL,
@@ -354,6 +362,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +      session_id INTEGER NOT NULL, closed_id INTEGER NOT NULL, closed REAL NOT NULL,
 +      created REAL NOT NULL, previous_tab TEXT NOT NULL DEFAULT '',
 +      next_tab TEXT NOT NULL DEFAULT '', today_index INTEGER NOT NULL DEFAULT 0,
++      archived_profile TEXT NOT NULL DEFAULT '',
 +      PRIMARY KEY(owner,id),
 +      FOREIGN KEY(owner) REFERENCES windows(id) ON DELETE CASCADE,
 +      FOREIGN KEY(owner,space) REFERENCES spaces(owner,id) DEFERRABLE INITIALLY DEFERRED,
@@ -450,6 +459,15 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +      return Status::kUnavailable;
 +    }
 +  }
++  if (version < 4) {
++    if (!db_.Execute("ALTER TABLE spaces ADD COLUMN profile TEXT NOT NULL "
++                     "DEFAULT ''") ||
++        !db_.Execute("ALTER TABLE tabs ADD COLUMN archived_profile TEXT NOT "
++                     "NULL DEFAULT ''") ||
++        !meta_.SetVersionNumber(4) || !meta_.SetCompatibleVersionNumber(4)) {
++      return Status::kUnavailable;
++    }
++  }
 +  sql::Statement check(db_.GetUniqueStatement("PRAGMA quick_check(1)"));
 +  if (!check.is_valid()) {
 +    return Status::kInvalid;
@@ -538,7 +556,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +  sql::Statement s(db_.GetCachedStatement(
 +      SQL_FROM_HERE,
 +      "SELECT "
-+      "id,position,last,name,icon,appearance,intensity,noise,texture,stops "
++      "id,position,last,name,icon,appearance,intensity,noise,texture,stops,profile "
 +      "FROM spaces WHERE owner=? ORDER BY position"));
 +  if (!s.is_valid()) {
 +    return Error(Status::kInvalid);
@@ -557,7 +575,8 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +    }
 +    data->spaces.push_back(
 +        api::WorkspaceSpace::New(s.ColumnString(0), s.ColumnDouble(1),
-+                                 s.ColumnString(2), std::move(design)));
++                                 s.ColumnString(2), std::move(design),
++                                 s.ColumnString(10)));
 +  }
 +  if (!s.Succeeded() || data->spaces.empty()) {
 +    return Error(Status::kInvalid);
@@ -612,7 +631,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +      "SELECT "
 +      "id,position,space,folder,section,url,original,original_title,title,"
 +      "name,custom_icon,created,visited,unread,split,vertical,weight,session_"
-+      "id,closed_id,closed,previous_tab,next_tab,today_index "
++      "id,closed_id,closed,previous_tab,next_tab,today_index,archived_profile "
 +      "FROM tabs WHERE owner=? ORDER BY (closed>0),position"));
 +  if (!t.is_valid()) {
 +    return Error(Status::kInvalid);
@@ -643,6 +662,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +    tab->previous_tab = t.ColumnString(20);
 +    tab->next_tab = t.ColumnString(21);
 +    tab->today_index = t.ColumnInt(22);
++    tab->archived_profile = t.ColumnString(23);
 +    data->tabs.push_back(std::move(tab));
 +  }
 +  if (!t.Succeeded() || !Valid(*data) || !Verify(window)) {
@@ -677,7 +697,9 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +  }
 +  sql::Statement last(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
 +    SELECT 1 FROM spaces s JOIN tabs t ON t.owner=s.owner AND s.last=t.id
-+    WHERE s.owner=? AND (t.closed>0 OR (t.space<>s.id AND t.section<>'favorite')) LIMIT 1
++    JOIN spaces origin ON origin.owner=t.owner AND origin.id=t.space
++    WHERE s.owner=? AND (t.closed>0 OR s.profile<>origin.profile
++      OR (t.space<>s.id AND t.section<>'favorite')) LIMIT 1
 +  )sql"));
 +  if (!last.is_valid()) {
 +    return false;
@@ -798,8 +820,8 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +      return Status::kInvalid;
 +    }
 +    sql::Statement stmt(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
-+     INSERT OR REPLACE INTO spaces(owner,id,position,last,name,icon,appearance,intensity,noise,texture,stops)
-+     VALUES(?,?,?,?,?,?,?,?,?,?,?)
++     INSERT OR REPLACE INTO spaces(owner,id,position,last,name,icon,appearance,intensity,noise,texture,stops,profile)
++     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 +    )sql"));
 +    if (!stmt.is_valid()) {
 +      return Status::kWriteFailed;
@@ -815,6 +837,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +    stmt.BindInt(8, s->design->noise);
 +    stmt.BindInt(9, s->design->texture);
 +    stmt.BindString(10, *stops);
++    stmt.BindString(11, s->profile);
 +    if (!stmt.Run()) {
 +      return Status::kWriteFailed;
 +    }
@@ -843,8 +866,8 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +    sql::Statement stmt(db_.GetCachedStatement(SQL_FROM_HERE, R"sql(
 +      INSERT OR REPLACE INTO tabs(owner,id,position,space,folder,section,url,original,original_title,
 +        title,name,custom_icon,created,visited,unread,split,vertical,weight,session_id,closed_id,closed,
-+        previous_tab,next_tab,today_index)
-+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
++        previous_tab,next_tab,today_index,archived_profile)
++      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 +    )sql"));
 +    if (!stmt.is_valid()) {
 +      return Status::kWriteFailed;
@@ -873,6 +896,7 @@ index 0000000000000000000000000000000000000000..0271b3a74cf4cc3427b1167144129d96
 +    stmt.BindString(21, t->previous_tab);
 +    stmt.BindString(22, t->next_tab);
 +    stmt.BindInt64(23, t->today_index);
++    stmt.BindString(24, t->archived_profile);
 +    if (!stmt.Run()) {
 +      return Status::kWriteFailed;
 +    }

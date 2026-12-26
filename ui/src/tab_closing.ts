@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
+import { spaceForProfile } from './space_profiles.js'
 import type { Entry, Workspace } from './workspace.js'
 import { members } from './workspace.js'
 
@@ -39,8 +40,10 @@ export function closingPositions(state: Workspace, tabs: Entry[], active?: Entry
 function prepareRestore(state: Workspace, tab: Entry) {
   const saved = tab.restoreAt
   delete tab.restoreAt
-  if (!state.spaces.some(space => space.id === tab.space)) {
-    tab.space = state.current
+  const target = spaceForProfile(state, tab.space, saved?.profile)
+  if (target.id !== tab.space) {
+    tab.space = target.id
+    tab.folder = ''
   }
   return saved
 }

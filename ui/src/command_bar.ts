@@ -42,6 +42,7 @@ import type { Action } from './controls.js'
 import { button, consumePress, favicon, faviconImage, icon } from './controls.js'
 import { frameTask } from './frame_task.js'
 import type { Session } from './session.js'
+import { profileSpaceIds } from './space_profiles.js'
 import type { Entry } from './workspace.js'
 import {
   address,
@@ -312,12 +313,9 @@ export class CommandBar {
     field.setSelectionRange(0, this.query.length, 'backward')
     field.scrollLeft = 0
     if (mode === 'new' && !this.session.incognito) {
-      const { spaceProfiles } = this.session
-      if (spaceProfiles && !this.session.focused) {
-        const { profile } = this.session.current
-        if (profile && profile !== spaceProfiles.primary) {
-          browserProxyFactory.getInstance().handler.prepareSpaceProfile(profile)
-        }
+      const { profile } = this.session.current
+      if (profile && !this.session.focused && !this.session.little) {
+        browserProxyFactory.getInstance().handler.prepareSpaceProfile(profile)
       }
       void this.checkPaste(this.queryId)
     }
@@ -610,10 +608,10 @@ export class CommandBar {
         ? [this.website({ title: query, url: direct })]
         : [{ title: 'Check the address and try again', icon: 'lock', disabled: true }]
     }
-    const tabs = new Set(session.recent)
-    for (const tab of session.state.tabs) {
-      tabs.add(tab)
-    }
+    const spaces = profileSpaceIds(session.state, session.current.profile)
+    const tabs = new Set(
+      [...session.recent, ...session.state.tabs].filter(tab => spaces.has(tab.space))
+    )
     const switches = tabMatches(session.state, session.panes, tabs, key, this.mode === 'split').map(
       ({ tab, group, detail, local }) => ({
         title: label(tab),
@@ -902,7 +900,7 @@ export class CommandBar {
           180
         )
       }
-    } else {
+    } else if (!this.session.current.profile) {
       const prefix = this.site ? '' : historyQuery(this.query)
       if (prefix) {
         if (continuing) {
@@ -1052,6 +1050,7 @@ export class CommandBar {
   private hint(text: string): Site | undefined {
     if (
       this.session.incognito ||
+      this.session.current.profile ||
       this.actionsOnly ||
       this.editing ||
       this.site ||
@@ -1271,6 +1270,7 @@ export class CommandBar {
     }
     const results = this.results()
     const split = this.mode === 'split'
+    const count = split ? this.session.panes.length : 0
     const tab = this.session.focused
     const selected = this.query.trim() ? results[this.index] : undefined
     const queryTab = this.editing && this.query === tab?.url ? tab : selected?.tab
@@ -1282,6 +1282,7 @@ export class CommandBar {
         ? 'Search…'
         : 'Search or Enter URL…'
     return html`<div class="command-layer ${tab && !split ? 'over-page' : ''} ${this.compact ? 'compact-address-bar' : ''} ${split ? 'adding' : ''} ${editorBounds ? 'anchored' : ''} ${this.actionsOnly ? 'actions-only' : ''}"
+        style=${split ? `--count:${count + 1};--split-index:${this.session.splitIndex ?? count}` : nothing}
         @pointerdown="${(e: PointerEvent) => {
           void this.dismissOutside(e)
         }}">

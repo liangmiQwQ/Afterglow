@@ -16,7 +16,7 @@ import {
 } from '../src/appearance'
 import { fromDesign, spaceDesign } from '../src/profile_spaces'
 import { dropBeside, duplicateFolder } from '../src/sidebar_order'
-import { createSpaceProfiles } from '../src/space_profiles'
+import { profileChoices } from '../src/space_profiles'
 import {
   afterClose,
   closeResolver,
@@ -44,33 +44,21 @@ function setup() {
   return { state, a, b, c }
 }
 
-it('Only configured or newly created profiles can host pages in this window', () => {
-  const state = fresh()
-  const bindings = createSpaceProfiles(state, {
-    primary: 'Default',
-    secondary: 'Profile 1',
-    startUrl: ''
-  })
-  const owner = state.spaces[0]!
-  const unrelated = { id: 'Profile 2', title: 'Other', current: false }
-  const created = { id: 'Profile 3', title: 'Study', current: false }
-  assert.equal(bindings.accepts(unrelated.id), false)
-  assert.equal(bindings.accepts(created.id), false)
-  bindings.register(created)
-  owner.profile = created.id
-  assert.equal(bindings.accepts(created.id), true)
-  assert.deepEqual(bindings.choices(owner, [unrelated]).slice(2), [{ ...created, current: true }])
+it('A missing profile stays selected until the user explicitly chooses a replacement', () => {
+  const owner = { ...space('Study'), profile: 'Profile 1' }
+  const host = { id: 'Default', title: 'Personal', current: true }
+  const choices = profileChoices(owner, [host])
+  assert.equal(choices.find(item => item.current)?.id, owner.profile)
+  assert.equal(choices.find(item => item.title === host.title)?.current, false)
 })
 
 it('Favorites stay within a profile when switching Spaces, dragging a page or creating a split', () => {
   const state = fresh()
-  createSpaceProfiles(state, {
-    primary: 'Work',
-    secondary: 'Personal',
-    startUrl: 'https://example.org/'
-  })
-  const favorite = state.tabs[0]!
-  const other = state.tabs[2]!
+  const work = { ...space('Work'), profile: 'Profile 1' }
+  state.spaces.push(space('Homework'), work)
+  const favorite = entry('https://example.org/', state.current)
+  const other = entry('https://example.org/', work.id)
+  state.tabs.push(favorite, other)
   place(state, favorite, 'favorite')
   state.current = state.spaces[1]!.id
   assert.deepEqual(workspaceOutline(state).favorites, [favorite])

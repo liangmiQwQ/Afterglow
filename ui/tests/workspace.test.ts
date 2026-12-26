@@ -77,6 +77,11 @@ it('A Little window follows its owner’s appearance and Space without replacing
   assert.equal(little.spaces.at(-1)?.theme.appearance, 'dark')
   assert.equal(little.littleExpiry, 1)
   assert.deepEqual(little.tabs, [draft])
+  work.profile = 'Profile 1'
+  followSpaces(little, owner)
+  assert.equal(little.current, owner.spaces[0]!.id)
+  assert.equal(little.spaces.includes(work), false)
+  assert.deepEqual(little.tabs, [draft])
 })
 
 it('A saved page reopens its original URL and name after navigating and copying', () => {

@@ -402,10 +402,10 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..bcc457c853054e2ad9c2ef073d40a8a0
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb580bea942d23bdd9a55e8b8ea2897b98accc30
+index 0000000000000000000000000000000000000000..b9910bf9f18fde89592f60cc5fef8007029bd7cb
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,628 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -464,6 +464,15 @@ index 0000000000000000000000000000000000000000..bb580bea942d23bdd9a55e8b8ea2897b
 +#include "ui/native_theme/os_settings_provider.h"
 +#endif
 +
++bool webui_browser::IsWorkspaceProfile(const ProfileAttributesEntry& entry) {
++  const auto path = entry.GetPath();
++  return !entry.IsOmitted() && !entry.IsSigninRequired() &&
++         !entry.IsEphemeral() &&
++         path.DirName() == g_browser_process->profile_manager()->user_data_dir() &&
++         path != ProfileManager::GetGuestProfilePath() &&
++         path != ProfileManager::GetSystemProfilePath();
++}
++
 +namespace {
 +
 +using webui_browser::mojom::BrowserPreference;
@@ -512,7 +521,7 @@ index 0000000000000000000000000000000000000000..bb580bea942d23bdd9a55e8b8ea2897b
 +      manager->GetProfileAttributesStorage()
 +          .GetAllProfilesAttributesSortedByLocalProfileNameWithCheck();
 +  std::erase_if(entries, [](ProfileAttributesEntry* entry) {
-+    return entry->IsOmitted() || entry->IsSigninRequired();
++    return !webui_browser::IsWorkspaceProfile(*entry);
 +  });
 +  return entries;
 +}
@@ -730,7 +739,6 @@ index 0000000000000000000000000000000000000000..bb580bea942d23bdd9a55e8b8ea2897b
 +              for (auto* entry : AvailableProfiles()) {
 +                if (entry->GetPath() == profile->GetPath()) {
 +                  auto id = entry->GetPath().BaseName().AsUTF8Unsafe();
-+                  owner->created_space_profiles_.emplace(id, entry->GetPath());
 +                  std::move(reply).Run(WorkspaceDestination::New(
 +                      id, base::UTF16ToUTF8(entry->GetLocalProfileName()),
 +                      false));
