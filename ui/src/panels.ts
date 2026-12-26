@@ -27,6 +27,7 @@ import type { Extensions } from './extensions.js'
 import { Library } from './library.js'
 import type { SettingsPane } from './preferences.js'
 import { Preferences } from './preferences.js'
+import { createLocalProfile } from './profile_settings.js'
 import { packSpace, retireSpace, spaceDesign } from './profile_spaces.js'
 import type { Session } from './session.js'
 import { reducedMotion } from './sidebar_motion.js'
@@ -54,6 +55,8 @@ export class Panels {
   private pendingTicks = 0
   private palettePage = 0
   private profiles: WorkspaceDestination[] = []
+  private canCreateProfile = false
+  private newProfileName?: string
   private destination?: WorkspaceDestination
   private migration?: {
     source: Space
@@ -86,16 +89,15 @@ export class Panels {
     this.preferences.showShortcuts()
   }
 
-  showSettings(pane?: SettingsPane) {
+  showSettings(pane?: SettingsPane, space?: Space) {
     this.close()
-    this.preferences.show(pane)
+    this.preferences.show(pane, space)
   }
 
   constructor(
     private readonly session: Session,
     private readonly refresh: () => void,
     private readonly menu: ContextMenu,
-    private readonly profile: () => void,
     readonly extensions: Extensions,
     private readonly notify: (message: string) => void,
     private readonly syncMaterial: () => void
@@ -106,7 +108,9 @@ export class Panels {
       void this.readProfiles()
       globalThis.addEventListener('focus', () => void this.readProfiles())
     }
-    this.preferences = new Preferences(session, profile, extensions)
+    this.preferences = new Preferences(session, extensions, (source, destination) =>
+      this.prepareMigration(source, destination, true)
+    )
     this.site = new SiteControls(
       session,
       menu,
@@ -139,9 +143,11 @@ export class Panels {
 
   close() {
     this.migration = undefined
+    this.preferences.review = undefined
     this.site.hide()
     this.shelf.hide()
     this.draft = undefined
+    this.newProfileName = undefined
     this.destination = undefined
     this.sending = false
     this.symbols = undefined
@@ -180,15 +186,30 @@ export class Panels {
   private async readProfiles() {
     const { preferences } = await browserProxyFactory.getInstance().handler.getBrowserPreferences()
     this.profiles = preferences.profiles
+    this.canCreateProfile = preferences.canCreateProfile
     if (this.draft) {
       this.refresh()
     }
   }
 
-  private prepareMigration(source: Space, profile: WorkspaceDestination) {
+  private prepareMigration(source: Space, profile: WorkspaceDestination, inSettings = false) {
+    if (!this.session.state.spaces.includes(source) || this.sending) {
+      return
+    }
+    if (this.session.spaceProfiles) {
+      this.session.assignProfile(source, profile.id)
+      return
+    }
     const transfer = packSpace(this.session.state, source)
     if (!transfer) {
-      this.notify('Close local pages and links with embedded credentials before moving this Space.')
+      const message =
+        'Close local pages and links with embedded credentials before moving this Space.'
+      if (inSettings) {
+        this.preferences.profileMessage = message
+        this.preferences.refresh()
+      } else {
+        this.notify(message)
+      }
       return
     }
     this.close()
@@ -198,10 +219,21 @@ export class Panels {
       transfer,
       signature: JSON.stringify([spaceDesign(source), transfer])
     }
+    if (inSettings) {
+      this.preferences.review = {
+        render: () => this.confirmMigration(),
+        cancel: () => {
+          if (!this.sending) {
+            this.close()
+          }
+        }
+      }
+    } else {
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLButtonElement>('.migration button')?.focus()
+      )
+    }
     this.refresh()
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLButtonElement>('.migration button')?.focus()
-    )
   }
 
   private async migrate() {
@@ -210,6 +242,13 @@ export class Panels {
       return
     }
     const { source, profile, transfer, signature } = pending
+    const report = (message: string) => {
+      if (this.migration === pending && this.preferences.review) {
+        this.preferences.profileMessage = message
+      } else {
+        this.notify(message)
+      }
+    }
     const { state } = this.session
     const unchanged = () =>
       state.spaces.includes(source) &&
@@ -218,18 +257,18 @@ export class Panels {
     this.refresh()
     try {
       if (!(await this.session.flush()) || !unchanged() || this.migration !== pending) {
-        this.notify('Space changed. Review the links again before moving.')
+        report('Space changed. Review the links again before moving.')
         return
       }
       const { opened } = await browserProxyFactory
         .getInstance()
         .handler.openWorkspaceProfile(profile.id, spaceDesign(source), transfer)
       if (!opened) {
-        this.notify('Couldn’t save in the other profile. The original Space is intact.')
+        report('Couldn’t save in the other profile. The original Space is intact.')
         return
       }
       if (!unchanged() || this.migration !== pending) {
-        this.notify('Saved a copy. The original Space was kept because it changed.')
+        report('Saved a copy. The original Space was kept because it changed.')
         return
       }
       const current = this.session.current === source
@@ -239,7 +278,7 @@ export class Panels {
       }
       this.session.changed()
       if (await this.session.flush()) {
-        this.notify(`Space moved to ${profile.title}`)
+        report(`${source.name} moved to ${profile.title}`)
       }
     } finally {
       if (this.migration === pending) {
@@ -250,36 +289,52 @@ export class Panels {
 
   private confirmMigration() {
     const { profile, source, transfer } = this.migration!
+    const { links } = transfer
     return html`<div class="scrim"><section class="floating migration" role="dialog" aria-modal="true" aria-label="Set Profile" @keydown="${wrapDialogFocus}">
-      <h2>Move ${source.name} to ${profile.title}?</h2>
-      <p>The destination profile will save ${transfer.links.length} full ${transfer.links.length === 1 ? 'address' : 'addresses'}, including query strings, along with folders, names, splits and theme.</p>
-      <ol>${transfer.links.map(link => html`<li>${link.url}</li>`)}</ol>
+      <h2>Move Space “${source.name}” to profile “${profile.title}”?</h2>
+      <p>This opens the Space in the other profile’s window with its folders, names, splits and theme.</p>
+      ${
+        links.length > 0
+          ? html`
+        <p>The other profile will also save ${links.length} full ${links.length === 1 ? 'address' : 'addresses'}, including query strings.</p>
+        <ol>${links.map(link => html`<li>${link.url}</li>`)}</ol>
+      `
+          : nothing
+      }
       <p>Open pages stay in this profile in another Space. Favorites, history, logins and form data stay here too.</p>
-      <footer><button ?disabled="${this.sending}" @click="${() => this.escape()}">Cancel</button>
+      <footer><button ?disabled="${this.sending}" @click="${() => (this.preferences.review ? this.close() : this.escape())}">Cancel</button>
       <button ?disabled="${this.sending}" class="primary" @click="${() => this.migrate()}">${this.sending ? 'Moving…' : 'Move Space'}</button></footer>
     </section></div>`
   }
 
   profileMenu(source: Space): Action[] {
-    if (!this.profiles.some(profile => !profile.current)) {
+    const profiles = this.session.spaceProfiles?.choices(source, this.profiles) ?? this.profiles
+    if (!profiles.some(profile => !profile.current)) {
       return []
     }
+    const locked = this.session.profileLocked(source)
     return [
       {
         title: 'Set Profile',
-        submenu: this.profiles.map(profile => ({
+        submenu: profiles.map(profile => ({
           title: profile.title,
           icon: profile.current ? 'check' : 'user',
-          disabled: profile.current,
+          disabled: locked || profile.current,
           run: () => this.prepareMigration(source, profile)
         }))
       }
     ]
   }
 
+  private newProfile() {
+    this.newProfileName = ''
+    this.refresh()
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#profile-name')?.focus())
+  }
+
   private chooseProfile(e: MouseEvent) {
     this.menu.show(e, [
-      ...this.profiles.map(profile => ({
+      ...this.creationProfiles.map(profile => ({
         title: profile.title,
         icon: (this.destination ? this.destination.id === profile.id : profile.current)
           ? ('check' as const)
@@ -289,8 +344,21 @@ export class Panels {
           this.refresh()
         }
       })),
-      { title: 'Manage Profiles…', divider: true, icon: 'user', run: this.profile }
+      ...(this.canCreateProfile
+        ? [
+            {
+              title: 'New Profile…',
+              divider: true,
+              icon: 'plus' as const,
+              run: () => this.newProfile()
+            }
+          ]
+        : [])
     ])
+  }
+
+  private get creationProfiles() {
+    return this.session.spaceProfiles?.choices(this.session.current, this.profiles) ?? this.profiles
   }
 
   private static celebrate() {
@@ -320,11 +388,30 @@ export class Panels {
 
   private async create() {
     const draft = this.draft
-    if (!draft?.name.trim() || this.sending) {
+    if (!draft?.name.trim() || this.sending || this.newProfileName?.trim() === '') {
       return
     }
     draft.name = draft.name.trim()
-    if (this.destination) {
+    if (this.newProfileName !== undefined) {
+      this.sending = true
+      this.refresh()
+      const profile = await createLocalProfile(this.session, this.newProfileName)
+      if (draft !== this.draft) {
+        return
+      }
+      this.sending = false
+      if (!profile) {
+        this.notify('Couldn’t create this profile. Try another name.')
+        this.refresh()
+        return
+      }
+      this.destination = profile
+      this.newProfileName = undefined
+      void this.readProfiles()
+    }
+    if (this.session.spaceProfiles) {
+      draft.profile = this.destination?.id ?? this.session.current.profile
+    } else if (this.destination) {
       this.sending = true
       this.refresh()
       const { opened } = await browserProxyFactory
@@ -356,8 +443,16 @@ export class Panels {
     }
     const name =
       this.destination?.title ??
-      this.profiles.find(p => p.current)?.title ??
+      this.creationProfiles.find(p => p.current)?.title ??
       loadTimeData.getString('profileName')
+    const submit = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        if (!event.repeat) {
+          void this.create()
+        }
+      }
+    }
     return html`<div class="create" ?inert="${this.sending}">
       <div class="cards" aria-hidden="true"><span>🌴</span><span>💻</span><span>📚</span></div>
       <h2>Create a Space</h2>
@@ -371,23 +466,41 @@ export class Panels {
               draft.name = (e.target as HTMLInputElement).value
               this.refresh()
             }}"
-            @keydown="${(e: KeyboardEvent) => {
-              if (e.key === 'Enter' && !e.isComposing) {
-                e.preventDefault()
-                if (!e.repeat) {
-                  void this.create()
-                }
-              }
-            }}">
+            @keydown="${submit}">
       </div>
-      <button class="setting profile" title="${name} · Spaces in a profile share cookies, extensions and history."
-          aria-haspopup="menu" @click="${(e: MouseEvent) => this.chooseProfile(e)}">
-        ${icon('face')} Profile <small><span>${name}</span> ${icon('chevron', 14)}</small> ${icon('info')}
-      </button>
+      ${
+        this.newProfileName === undefined
+          ? html`<button class="setting profile" title="${name} · Spaces in a profile share cookies, extensions and history."
+              aria-haspopup="menu" @click="${(e: MouseEvent) => this.chooseProfile(e)}">
+            ${icon('face')} Profile <small><span>${name}</span> ${icon('chevron', 14)}</small> ${icon('info')}
+          </button>`
+          : html`<div class="name">
+              ${icon('face')}
+              <input id="profile-name" aria-label="Profile Name" placeholder="New profile name…"
+                  maxlength="64" autocomplete="off" .value=${this.newProfileName}
+                  @input=${(event: Event) => {
+                    this.newProfileName = (event.target as HTMLInputElement).value
+                    this.refresh()
+                  }} @keydown=${submit}>
+              ${button(
+                'close',
+                'Use Existing Profile',
+                () => {
+                  this.newProfileName = undefined
+                  this.refresh()
+                  requestAnimationFrame(() =>
+                    document.querySelector<HTMLButtonElement>('.create .profile')?.focus()
+                  )
+                },
+                false,
+                12
+              )}
+            </div>`
+      }
       <button class="setting theme-button" @click="${() => this.editTheme()}">
         ${icon('theme')} Choose a Theme
       </button>
-      <button class="primary" ?disabled="${!draft.name.trim()}"
+      <button class="primary" ?disabled="${!draft.name.trim() || this.newProfileName?.trim() === ''}"
           @click="${() => this.create()}">${this.sending ? 'Opening Profile…' : 'Create Space'}</button>
       <button @click="${() => this.escape()}">Cancel</button>
     </div>`
@@ -716,7 +829,7 @@ export class Panels {
     if (this.studio.open) {
       return this.studio.render()
     }
-    if (this.migration) {
+    if (this.migration && !this.preferences.review) {
       return this.confirmMigration()
     }
     if (this.site.open) {

@@ -7,6 +7,9 @@
 .settings-window body::after {
   content: none;
 }
+.settings-window .scrim {
+  background: rgb(0 0 0 / 24%);
+}
 .preferences {
   height: 100vh;
   display: flex;
@@ -138,10 +141,10 @@
   margin: 0 0 9px 4px;
   overflow-wrap: anywhere;
 }
-.profile-layout p {
+.preferences .profile-layout p {
   color: var(--secondary);
   font-size: 12px;
-  margin: 12px 4px;
+  margin: 10px 4px 18px;
 }
 .preferences .profile-spaces > button {
   gap: 8px;
@@ -154,6 +157,52 @@
 .profile-spaces > button[aria-current='true'] {
   color: light-dark(#0964c8, #8bc2fe);
   font-weight: 580;
+}
+.profile-assignment select {
+  max-width: 70%;
+  text-overflow: ellipsis;
+}
+.preferences .profile-assignment > button {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.profile-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 7px;
+  gap: 6px;
+}
+.profile-editor input {
+  flex: 1 1 132px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--soft);
+  border-radius: 6px;
+}
+.profile-editor input:focus {
+  outline: 2px solid light-dark(#007aff, #479dff);
+}
+.profile-editor button[type] {
+  width: auto;
+  min-height: 26px;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  background: var(--soft);
+}
+.profile-editor button[type='submit'] {
+  color: white;
+  background: #096bd7;
+}
+.profile-editor [role='alert'] {
+  width: 100%;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.profile-layout p[role='status'] {
+  color: var(--panel-ink);
 }
 .profile-spaces .space-mark {
   width: 16px;

@@ -23,7 +23,7 @@ import {
 
 import type { WindowMaterial } from './browser.mojom-webui.js'
 import { primaryTheme } from './workspace.js'
-import type { Theme } from './workspace.js'
+import type { Appearance, Theme } from './workspace.js'
 
 export interface ThemeBlend {
   from: Theme
@@ -348,28 +348,37 @@ export function blendMaterial(
   }
 }
 
-// Estimate the sidebar backing independently of the selected panel appearance.
-// Bright colors can require dark labels even in a dark window, and vice versa.
-function darkSidebar(start: string, end: string, third: string, opacity: number, dark: boolean) {
+type Surface = ReturnType<typeof material>
+
+// Bright glass can need dark labels even in a dark window, and vice versa.
+function palette(surface: Surface, dark: boolean) {
+  const { '--start': start, '--end': end, '--third': third } = surface
   const lower = third === 'transparent' ? mixColor(start, end, 0.4) : third
   const color = mixColor(start, lower, 0.5)
-  const backing = mixColor(dark ? '#202025' : '#f3f3f4', color, opacity)
-  return convert(hexToRGB(backing), sRGB, XYZ)[1]! < 0.18
+  const backing = mixColor(dark ? '#202025' : '#f3f3f4', color, surface.frame.intensity / 100)
+  return { dark: convert(hexToRGB(backing), sRGB, XYZ)[1]! < 0.18, tint: surface['--tint'] }
 }
 
-export function paint({ frame, ...properties }: ReturnType<typeof material>, dark: boolean) {
+export function sidebarPalette(theme: Theme, systemDark: boolean) {
+  const dark = isDark(theme, systemDark)
+  return palette(material(theme, dark, false), dark)
+}
+
+// Previews follow system changes only when the backing affects text contrast.
+export function outlinePalette(theme: Theme) {
+  const { dark, tint } = sidebarPalette(theme, false)
+  const followsSystem = theme.appearance === 'auto' && sidebarPalette(theme, true).dark !== dark
+  const appearance: Appearance = followsSystem ? 'auto' : dark ? 'dark' : 'light'
+  return { appearance, tint }
+}
+
+export function paint(surface: Surface, dark: boolean, foreground = surface) {
+  const { frame, ...properties } = surface
+  const sidebar = palette(foreground, dark)
   const root = document.documentElement
   root.classList.toggle('dark', dark)
-  root.classList.toggle(
-    'dark-sidebar',
-    darkSidebar(
-      properties['--start'],
-      properties['--end'],
-      properties['--third'],
-      frame.intensity / 100,
-      dark
-    )
-  )
+  root.classList.toggle('dark-sidebar', sidebar.dark)
+  properties['--tint'] = sidebar.tint
   root.classList.toggle('opaque', frame.intensity === 100)
   root.classList.toggle('textured', properties['--noise'] !== '0')
   for (const [name, value] of Object.entries(properties)) {

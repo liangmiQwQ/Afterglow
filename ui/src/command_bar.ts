@@ -312,6 +312,13 @@ export class CommandBar {
     field.setSelectionRange(0, this.query.length, 'backward')
     field.scrollLeft = 0
     if (mode === 'new' && !this.session.incognito) {
+      const { spaceProfiles } = this.session
+      if (spaceProfiles && !this.session.focused) {
+        const { profile } = this.session.current
+        if (profile && profile !== spaceProfiles.primary) {
+          browserProxyFactory.getInstance().handler.prepareSpaceProfile(profile)
+        }
+      }
       void this.checkPaste(this.queryId)
     }
   }

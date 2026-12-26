@@ -3,6 +3,7 @@
 // Found in the LICENSE file.
 
 import type { ThemeBlend } from './appearance.js'
+import { outlinePalette } from './appearance.js'
 import type { Space, Workspace } from './workspace.js'
 
 const motion = { duration: 205, easing: 'cubic-bezier(.22,.72,.28,1)' }
@@ -316,6 +317,13 @@ export function sidebarMotion() {
     copy.inert = true
     copy.ariaHidden = 'true'
     copy.classList.add('outgoing')
+    // Only the departing copy needs a color snapshot during the transition.
+    const owner = state.spaces.find(space => space.id === list.dataset.space)
+    if (owner) {
+      const { appearance, tint } = outlinePalette(owner.theme)
+      copy.dataset.appearance = appearance
+      copy.style.setProperty('--tint', tint)
+    }
     // Native popovers register the real heading with Chromium's element tracker.
     for (const node of copy.querySelectorAll<HTMLElement>('[id], [data-native-id]')) {
       node.removeAttribute('id')
@@ -323,7 +331,10 @@ export function sidebarMotion() {
       delete node.dataset.secondaryId
     }
     list.after(copy)
-    copy.querySelector('.rows')!.scrollTop = scrollTop
+    // A new clone starts at zero. Even a redundant scroll write forces layout.
+    if (scrollTop) {
+      copy.querySelector('.rows')!.scrollTop = scrollTop
+    }
     depart(copy, x, -direction, spaceMotion)
   }
 

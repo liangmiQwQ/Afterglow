@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 1289aceab092fc63029505440315fb241c4f5c1c..3afcfebe7920346ddad4909cbdcd1219ad472a4a 100644
+index 1289aceab092fc63029505440315fb241c4f5c1c..097374a351a8e0e8b4c03c1f5eee3cd5ac216649 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -601,6 +601,7 @@
@@ -10,16 +10,25 @@ index 1289aceab092fc63029505440315fb241c4f5c1c..3afcfebe7920346ddad4909cbdcd1219
  #include "chrome/browser/web_applications/isolated_web_apps/chrome_content_browser_client_isolated_web_apps_part.h"
  #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_error_page.h"
  #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
-@@ -5811,6 +5812,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+@@ -5811,11 +5812,18 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
  void ChromeContentBrowserClient::CreateThrottlesForNavigation(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
 +#if BUILDFLAG(IS_MAC)
++  webui_browser::MaybeRestrictSpacePage(registry);
 +  webui_browser::MaybePeek(registry);
 +#endif
  }
  
  void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
+     content::NavigationThrottleRegistry& registry) {
+   CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(registry);
++#if BUILDFLAG(IS_MAC)
++  webui_browser::MaybeRestrictSpacePage(registry);
++#endif
+ }
+ 
+ std::vector<std::unique_ptr<content::CommitDeferringCondition>>
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 8efc130eb69255aa36fa0ba4aa317ab60b539d81..4e70cdba6658c43debfd1caace006a312e50f973 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -2064,10 +2073,10 @@ index 5ccde5e7192c8d7070f102010056223270d7db2d..3f43b55481acf2f5dd0fd6224dde6694
 +  webui_browser::NotifyCloseCancelled(tab->GetContents());
 +}
 diff --git a/chrome/browser/ui/webui_browser/webui_browser.h b/chrome/browser/ui/webui_browser/webui_browser.h
-index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..c826e691e15bc11649a8c24a752b314dfb3ce345 100644
+index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..f0b05ac41c245d4336a1e2dd17f5ef9e81d4ffde 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser.h
-@@ -5,13 +5,76 @@
+@@ -5,13 +5,77 @@
  #ifndef CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
  #define CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_H_
  
@@ -2112,6 +2121,7 @@ index c1e0b2ea288b29f1a80de7c3ad4478241dd4694a..c826e691e15bc11649a8c24a752b314d
 +void ShowDestination(content::WebContents* contents, const GURL& url);
 +void NotifyCloseCancelled(content::WebContents* contents);
 +void MaybePeek(content::NavigationThrottleRegistry& registry);
++void MaybeRestrictSpacePage(content::NavigationThrottleRegistry& registry);
 +void SetLinkGestures(content::WebContents* contents,
 +                     bool shift_peek,
 +                     bool little_links,

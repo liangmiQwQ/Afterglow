@@ -148,10 +148,10 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f3527d569 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..e1cc553ab93505eb6edf3780a5c0c2d1268b4ed3 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-@@ -4,13 +4,53 @@
+@@ -4,13 +4,61 @@
  
  #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
  
@@ -161,6 +161,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +#include <string_view>
 +
 +#include "base/callback_list.h"
++#include "base/command_line.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback_helpers.h"
 +#include "base/json/json_writer.h"
@@ -174,13 +175,20 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +#include "base/time/time.h"
 +#include "chrome/app/chrome_command_ids.h"
 +#include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/download/download_core_service.h"
 +#include "chrome/browser/download/download_core_service_factory.h"
 +#include "chrome/browser/download/drag_download_item.h"
 +#include "chrome/browser/history/history_service_factory.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
 +#include "chrome/browser/page_content_annotations/page_content_screenshot_service_factory.h"
 +#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/search_engines/template_url_service_factory.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -205,7 +213,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-@@ -18,6 +58,7 @@
+@@ -18,6 +66,7 @@
  #include "chrome/browser/ui/interaction/browser_elements.h"
  #include "chrome/browser/ui/location_bar/location_bar.h"
  #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -213,7 +221,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/toolbar/app_menu_model.h"
  #include "chrome/browser/ui/toolbar/back_forward_menu_model.h"
-@@ -27,26 +68,40 @@
+@@ -27,26 +76,132 @@
  #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
  #include "chrome/browser/ui/views/tab_search_bubble_host.h"
  #include "chrome/browser/ui/views/toolbar/app_menu.h"
@@ -236,11 +244,16 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +#include "content/public/browser/download_item_utils.h"
 +#include "content/public/browser/media_session.h"
  #include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/navigation_throttle_registry.h"
  #include "content/public/browser/render_process_host.h"
++#include "content/public/browser/spare_render_process_host_manager.h"
 +#include "content/public/browser/weak_document_ptr.h"
  #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
 +#include "content/public/browser/web_contents_observer.h"
 +#include "content/public/browser/web_ui.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
  #include "ui/base/interaction/element_tracker.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/gfx/vector_icon_types.h"
@@ -248,6 +261,93 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
  #include "ui/views/controls/menu/menu_runner.h"
  #include "ui/views/interaction/element_tracker_views.h"
  
++namespace {
++
++constexpr char kSpaceGuest[] = "afterglow.space_guest";
++
++bool SpaceURL(const GURL& url) {
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
++         !url.has_password();
++}
++
++// Apply the same policy to a guest's links and redirects as to the address
++// field. A regular tab in the same BrowserContext has no guest marker.
++class SpacePageThrottle final : public content::NavigationThrottle {
++ public:
++  using NavigationThrottle::NavigationThrottle;
++  const char* GetNameForLogging() override { return "AfterglowSpacePage"; }
++  ThrottleCheckResult WillStartRequest() override {
++    return SpaceURL(navigation_handle()->GetURL()) ? PROCEED
++                                                   : CANCEL_AND_IGNORE;
++  }
++  ThrottleCheckResult WillRedirectRequest() override {
++    return WillStartRequest();
++  }
++  ThrottleCheckResult WillCommitWithoutUrlLoader() override {
++    return WillStartRequest();
++  }
++};
++
++struct PrototypeProfiles {
++  base::FilePath primary;
++  base::FilePath secondary;
++  base::FilePath created;
++
++  bool Contains(const base::FilePath& path) const {
++    return !path.empty() &&
++           (path == primary || path == secondary || path == created);
++  }
++};
++
++PrototypeProfiles SpaceProfiles(WebUIBrowserWindow* window,
++                                content::RenderFrameHost& frame,
++                                const base::FilePath& created = {}) {
++#if BUILDFLAG(IS_MAC)
++  const auto id = base::CommandLine::ForCurrentProcess()->GetSwitchValueNative(
++      "afterglow-space-prototype");
++  if (id.empty() || !window || window->is_little() ||
++      !frame.IsInPrimaryMainFrame() || !frame.IsActive() || !frame.GetWebUI() ||
++      frame.GetWebUI()->GetController() != window->GetWebUIBrowserUI() ||
++      browser_shutdown::IsTryingToQuit()) {
++    return {};
++  }
++  auto* browser = window->browser();
++  auto* profile = browser->GetProfile();
++  auto* manager = g_browser_process->profile_manager();
++  if (!manager || browser->IsDeleteScheduled() ||
++      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      !profile->IsRegularProfile() || profile->ShutdownStarted()) {
++    return {};
++  }
++  // The switch selects an existing entry by its basename. Neither renderer
++  // input nor the command line is ever appended to the data directory.
++  PrototypeProfiles profiles;
++  for (auto* entry :
++       manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
++    const auto& path = entry->GetPath();
++    if (path.DirName() != manager->user_data_dir() || entry->IsOmitted() ||
++        entry->IsSigninRequired() || entry->IsEphemeral() ||
++        path == ProfileManager::GetGuestProfilePath() ||
++        path == ProfileManager::GetSystemProfilePath()) {
++      continue;
++    }
++    if (path == profile->GetPath()) {
++      profiles.primary = path;
++    } else if (path.BaseName().value() == id) {
++      profiles.secondary = path;
++    } else if (path == created) {
++      profiles.created = path;
++    }
++  }
++  if (!profiles.primary.empty() && !profiles.secondary.empty()) {
++    return profiles;
++  }
++#endif
++  return {};
++}
++
++}  // namespace
++
  class WebUIBrowserGuestHandler
 -    : public content::DocumentService<webui_browser::mojom::GuestHandler> {
 +    : public content::DocumentService<webui_browser::mojom::GuestHandler>,
@@ -256,14 +356,19 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
   public:
    WebUIBrowserGuestHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -58,16 +113,414 @@ class WebUIBrowserGuestHandler
+@@ -58,16 +213,448 @@ class WebUIBrowserGuestHandler
              render_frame_host,
              std::move(receiver),
              key),
 +        content::WebContentsObserver(web_contents),
          window_(window),
 -        web_contents_(web_contents->GetWeakPtr()) {}
-+        web_contents_(web_contents->GetWeakPtr()) {
++        web_contents_(web_contents->GetWeakPtr()),
++        space_page_(web_contents->GetUserData(kSpaceGuest) != nullptr) {
++    // A Space page is owned by this shell, with no TabInterface or strip.
++    if (space_page_) {
++      return;
++    }
 +    // The service belongs to the shell document, which can outlive this
 +    // tab's membership in the window. Retire its pipe before another shell
 +    // takes over, including any visibility or playback changes in flight.
@@ -288,12 +393,27 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
   private:
    ~WebUIBrowserGuestHandler() override = default;
  
++  void WebContentsDestroyed() override {
++    // Detached Space pages have no tab strip to retire their receiver.
++    if (space_page_) {
++      ResetAndDeleteThis();
++    }
++  }
++
 +  mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{
 +      this};
 +  using MediaAction = media_session::mojom::MediaSessionAction;
 +  webui_browser::mojom::MediaPlayback playback_;
 +  bool controllable_ = false;
 +  bool published_ = false;
++
++  bool CanControl() const {
++    if (!web_contents_ || !space_page_) {
++      return !!web_contents_;
++    }
++    const auto& path = web_contents_->GetBrowserContext()->GetPath();
++    return SpaceProfiles(window_, render_frame_host(), path).Contains(path);
++  }
 +
    // webui_browser::mojom::GuestHandler
 +  void SetAutomaticPictureInPicture(bool enabled) override {
@@ -309,7 +429,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  void SetLinkGestures(bool shift_peek,
 +                       bool little_links,
 +                       int32_t little_bar) override {
-+    if (!web_contents_ || window_->is_little()) {
++    if (space_page_ || !web_contents_ || window_->is_little()) {
 +      return;
 +    }
 +    // Peek stays within the same profile. A Little window can hand pages to
@@ -323,7 +443,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  }
 +
 +  void SetBoost(const std::string& origin, const std::string& style) override {
-+    if (!web_contents_ || window_->is_little() ||
++    if (space_page_ || !web_contents_ || window_->is_little() ||
 +        window_->browser()->GetProfile()->IsOffTheRecord() ||
 +        style.size() > 32768 || origin.size() > 4096 ||
 +        style.find_first_of("@\\\"'/") != std::string::npos ||
@@ -444,12 +564,20 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  }
 +
 +  void SetPeekEnabled(bool enabled) override {
-+    if (web_contents_) {
++    if (!space_page_ && web_contents_) {
 +      webui_browser::SetPeekEnabled(web_contents_.get(), enabled);
 +    }
 +  }
 +
 +  void SetPresented(bool visible) override {
++    if (space_page_) {
++      if (web_contents_) {
++        web_contents_->UpdateWebContentsVisibility(
++            visible && CanControl() ? content::Visibility::VISIBLE
++                                    : content::Visibility::HIDDEN);
++      }
++      return;
++    }
 +    if (web_contents_ && window_->IsVisible()) {
 +      // A second pane can become visible without becoming the active tab.
 +      if (visible && web_contents_->WasDiscarded()) {
@@ -609,6 +737,12 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  }
 +
 +  void SetMuted(bool muted) override {
++    if (space_page_) {
++      if (CanControl()) {
++        web_contents_->SetAudioMuted(muted);
++      }
++      return;
++    }
 +    if (web_contents_) {
 +      SetTabAudioMuted(web_contents_.get(), muted,
 +                       TabMutedReason::kAudioIndicator, std::string());
@@ -652,7 +786,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  }
 +
 +  void Inspect(bool console) override {
-+    if (web_contents_) {
++    if (!space_page_ && web_contents_) {
 +      DevToolsWindow::OpenDevToolsWindow(
 +          web_contents_.get(),
 +          console ? DevToolsToggleAction::ShowConsolePanel()
@@ -665,35 +799,35 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +    // The trusted Command Bar also navigates existing tabs to local files.
 +    // Mounted shares have ordinary paths under /Volumes, never a remote host.
 +    const bool local_file = src.SchemeIsFile() && !src.has_host();
-+    if (!web_contents_ || !src.is_valid() ||
++    if (!CanControl() || (space_page_ && !SpaceURL(src)) || !src.is_valid() ||
 +        !(src.SchemeIsHTTPOrHTTPS() || src.SchemeIs("chrome") || local_file)) {
 +      return;
 +    }
      content::NavigationController::LoadURLParams load_url_params(src);
      web_contents_->GetController().LoadURLWithParams(load_url_params);
    }
-@@ -81,7 +534,7 @@ class WebUIBrowserGuestHandler
+@@ -81,7 +668,7 @@ class WebUIBrowserGuestHandler
    }
  
    void GoBack() override {
 -    if (web_contents_->GetController().CanGoBack()) {
-+    if (web_contents_ && web_contents_->GetController().CanGoBack()) {
++    if (CanControl() && web_contents_->GetController().CanGoBack()) {
        web_contents_->GetController().GoBack();
      }
    }
-@@ -95,18 +548,27 @@ class WebUIBrowserGuestHandler
+@@ -95,18 +682,28 @@ class WebUIBrowserGuestHandler
    }
  
    void GoForward() override {
 -    if (web_contents_->GetController().CanGoForward()) {
-+    if (web_contents_ && web_contents_->GetController().CanGoForward()) {
++    if (CanControl() && web_contents_->GetController().CanGoForward()) {
        web_contents_->GetController().GoForward();
      }
    }
  
    void Reload() override {
 -    web_contents_->GetController().Reload(content::ReloadType::NORMAL, true);
-+    if (web_contents_) {
++    if (CanControl()) {
 +      web_contents_->GetController().Reload(content::ReloadType::NORMAL, true);
 +    }
    }
@@ -706,13 +840,14 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
 +  }
  
    void OpenPageInfoMenu() override {
-+    if (!web_contents_ || !window_->GetLocationBar()->GetChipAnchor()) {
++    if (space_page_ || !web_contents_ ||
++        !window_->GetLocationBar()->GetChipAnchor()) {
 +      return;
 +    }
      std::unique_ptr<PageInfoBubbleSpecification> specification =
          PageInfoBubbleSpecification::Builder(
              window_->GetLocationBar()->GetChipAnchor()->anchor,
-@@ -120,6 +582,17 @@ class WebUIBrowserGuestHandler
+@@ -120,6 +717,17 @@ class WebUIBrowserGuestHandler
    }
  
    void GetSecurityIcon(GetSecurityIconCallback callback) override {
@@ -730,7 +865,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
      auto* icon = &LocationBarModel::From(window_->browser())->GetVectorIcon();
      webui_browser::mojom::SecurityIcon icon_type;
      if (icon == &(features::IsRoundedIconsEnabled()
-@@ -162,8 +635,8 @@ class WebUIBrowserGuestHandler
+@@ -162,8 +770,8 @@ class WebUIBrowserGuestHandler
                               : omnibox::kOfflinePinOldIcon)) {
        icon_type = webui_browser::mojom::SecurityIcon::OfflinePin;
      } else {
@@ -741,13 +876,226 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
      }
      std::move(callback).Run(icon_type);
    }
-@@ -174,10 +647,162 @@ class WebUIBrowserGuestHandler
+@@ -174,10 +782,375 @@ class WebUIBrowserGuestHandler
    // services, causing a raw_ptr of WebContents dangling here, so use a weak
    // ptr instead.
    base::WeakPtr<content::WebContents> web_contents_;
++  const bool space_page_;
 +  base::CallbackListSubscription tab_detaching_;
  };
  
++void webui_browser::MaybeRestrictSpacePage(
++    content::NavigationThrottleRegistry& registry) {
++  auto& handle = registry.GetNavigationHandle();
++  if (handle.IsInPrimaryMainFrame() &&
++      handle.GetWebContents()->GetUserData(kSpaceGuest)) {
++    registry.AddThrottle(std::make_unique<SpacePageThrottle>(registry));
++  }
++}
++
++// One entry per page in this shell document. Closing a pending entry drops
++// its load callback even if a later page uses the same UI key.
++class WebUIBrowserPageHandler::SpacePage final
++    : public content::WebContentsDelegate {
++ public:
++  SpacePage(WebUIBrowserPageHandler& owner,
++            const std::string& key,
++            const base::FilePath& path,
++            mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
++            OpenSpacePageCallback reply)
++      : owner_(owner),
++        key_(key),
++        path_(path),
++        receiver_(std::move(receiver)),
++        reply_(mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(reply),
++                                                           std::nullopt)) {}
++
++  ~SpacePage() override {
++    if (contents_) {
++      contents_->SetDelegate(nullptr);
++    }
++  }
++
++  void Open(const GURL& url) {
++    g_browser_process->profile_manager()->LoadProfileByPath(
++        path_, /*incognito=*/false,
++        base::BindOnce(&SpacePage::Loaded, weak_factory_.GetWeakPtr(), url));
++  }
++
++ private:
++  bool Allowed() const {
++    return SpaceProfiles(owner_->GetBrowserWindow(),
++                         owner_->render_frame_host(), path_)
++        .Contains(path_);
++  }
++
++  void Loaded(const GURL& url, Profile* profile) {
++    if (!profile || !profile->IsRegularProfile() ||
++        profile->ShutdownStarted() || profile->GetPath() != path_ ||
++        !Allowed()) {
++      owner_->space_pages_.erase(key_);
++      return;
++    }
++    keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
++        profile, ProfileKeepAliveOrigin::kBrowserWindow);
++    if (!keep_alive_) {
++      owner_->space_pages_.erase(key_);
++      return;
++    }
++    // A real page now owns the profile. Drop any speculative hold.
++    owner_->space_profile_lease_.Stop();
++    content::WebContents::CreateParams params(profile);
++    params.initially_hidden = true;
++    contents_ = content::WebContents::Create(params);
++    contents_->SetUserData(kSpaceGuest,
++                           std::make_unique<base::SupportsUserData::Data>());
++    contents_->SetDelegate(this);
++    contents_->SetColorProviderSource(owner_->GetBrowserWindow());
++    auto* handle = surface_embed::SurfaceEmbedHandle::CreateForWebContents(
++        contents_.get());
++    // Use the ordinary tab view and its document-scoped navigation pipe.
++    base::MakeSelfDeleting<WebUIBrowserGuestHandler>(
++        owner_->render_frame_host(), std::move(receiver_), contents_.get(),
++        owner_->GetBrowserWindow());
++    content::NavigationController::LoadURLParams load(url);
++    load.transition_type = ui::PAGE_TRANSITION_TYPED;
++    contents_->GetController().LoadURLWithParams(load);
++    std::move(reply_).Run(handle->id());
++  }
++
++  // The delegate never routes a guest request to the shell's Browser. The
++  // default OpenURLFromTab and CreateCustomWebContents both return nullptr.
++  bool IsWebContentsCreationOverridden(content::RenderFrameHost*,
++                                       content::SiteInstance*,
++                                       content::mojom::WindowContainerType,
++                                       const GURL&,
++                                       const std::string&,
++                                       const GURL&) override {
++    return true;
++  }
++
++  void NavigationStateChanged(content::WebContents*,
++                              content::InvalidateTypes flags) override {
++    if (flags & (content::INVALIDATE_TYPE_URL | content::INVALIDATE_TYPE_TITLE |
++                 content::INVALIDATE_TYPE_LOAD)) {
++      Notify();
++    }
++  }
++
++  void LoadingStateChanged(content::WebContents*, bool) override { Notify(); }
++
++  void Notify() {
++    auto* ui = owner_->controller_.get();
++    const auto& url = contents_->GetVisibleURL();
++    if (!ui || !ui->page() || !SpaceURL(url)) {
++      return;
++    }
++    ui->page()->SpacePageChanged(key_, url.spec(),
++                                 base::UTF16ToUTF8(contents_->GetTitle()),
++                                 contents_->IsLoading());
++  }
++
++  const raw_ref<WebUIBrowserPageHandler> owner_;
++  const std::string key_;
++  const base::FilePath path_;
++  mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver_;
++  OpenSpacePageCallback reply_;
++  // Destroy the WebContents and its embed handle before releasing the Profile.
++  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;
++  std::unique_ptr<content::WebContents> contents_;
++  base::WeakPtrFactory<SpacePage> weak_factory_{this};
++};
++
++void WebUIBrowserPageHandler::GetSpacePrototype(
++    GetSpacePrototypeCallback callback) {
++  const auto profiles = SpaceProfiles(GetBrowserWindow(), render_frame_host());
++  if (profiles.primary.empty()) {
++    std::move(callback).Run({}, {}, {});
++    return;
++  }
++  const GURL start(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++      "afterglow-space-start-url"));
++  std::move(callback).Run(profiles.primary.BaseName().AsUTF8Unsafe(),
++                          profiles.secondary.BaseName().AsUTF8Unsafe(),
++                          SpaceURL(start) ? start.spec() : std::string());
++}
++
++base::FilePath WebUIBrowserPageHandler::ResolveSpaceProfile(
++    const std::string& profile) {
++  // Additional destinations must have been created by this document. Check
++  // the live profile attributes again before opening or controlling a page.
++  const auto added = created_space_profiles_.find(profile);
++  const auto profiles =
++      SpaceProfiles(GetBrowserWindow(), render_frame_host(),
++                    added == created_space_profiles_.end() ? base::FilePath()
++                                                           : added->second);
++  if (profile == profiles.primary.BaseName().AsUTF8Unsafe()) {
++    return profiles.primary;
++  }
++  if (profile == profiles.secondary.BaseName().AsUTF8Unsafe()) {
++    return profiles.secondary;
++  }
++  return profiles.created;
++}
++
++void WebUIBrowserPageHandler::PrepareSpaceProfile(const std::string& profile) {
++  const auto path = ResolveSpaceProfile(profile);
++  auto* manager = g_browser_process->profile_manager();
++  if (path.empty() || !manager || manager->GetProfileByPath(path) ||
++      space_warmup_.HasWeakPtrs()) {
++    return;
++  }
++  // Overlap cold renderer startup with typing. No guest or URL is needed.
++  manager->LoadProfileByPath(
++      path, /*incognito=*/false,
++      base::BindOnce(
++          [](base::WeakPtr<WebUIBrowserPageHandler> owner,
++             const std::string& id, Profile* loaded) {
++            if (!loaded || !loaded->IsRegularProfile() ||
++                loaded->ShutdownStarted()) {
++              return;
++            }
++            // Replace the first-window keepalive even if the requesting
++            // document went away during the load. An abandoned command must
++            // not pin a profile for the rest of the browser session.
++            auto lease = ScopedProfileKeepAlive::TryAcquire(
++                loaded, ProfileKeepAliveOrigin::kBrowserWindow);
++            if (!lease || !owner ||
++                owner->ResolveSpaceProfile(id) != loaded->GetPath()) {
++              return;
++            }
++            owner->space_profile_lease_.Start(
++                FROM_HERE, base::Seconds(10),
++                base::DoNothingWithBoundArgs(std::move(lease)));
++            content::SpareRenderProcessHostManager::Get().WarmupSpare(loaded);
++          },
++          space_warmup_.GetWeakPtr(), profile));
++}
++
++void WebUIBrowserPageHandler::OpenSpacePage(
++    const std::string& key,
++    const std::string& profile,
++    const std::string& url,
++    mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
++    OpenSpacePageCallback callback) {
++  const auto path = ResolveSpaceProfile(profile);
++  const GURL address(url);
++  if (path.empty() || key.empty() || key.size() > 128 ||
++      space_pages_.contains(key) || !SpaceURL(address)) {
++    std::move(callback).Run(std::nullopt);
++    return;
++  }
++  auto page = std::make_unique<SpacePage>(*this, key, path, std::move(receiver),
++                                          std::move(callback));
++  auto* pending = page.get();
++  space_pages_.emplace(key, std::move(page));
++  pending->Open(address);
++}
++
++void WebUIBrowserPageHandler::CloseSpacePage(const std::string& key) {
++  space_pages_.erase(key);
++}
++
  WebUIBrowserPageHandler::~WebUIBrowserPageHandler() = default;
  
 +void WebUIBrowserPageHandler::RequestPermissionChips() {
@@ -904,7 +1252,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
  // static
  void WebUIBrowserPageHandler::CreateForRenderFrameHost(
      content::RenderFrameHost& render_frame_host,
-@@ -192,19 +817,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -192,19 +1165,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
      const tabs_api::NodeId& tab_id,
      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
      GetGuestIdForTabIdCallback callback) {
@@ -939,7 +1287,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
      return;
    }
  
-@@ -219,6 +848,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +1196,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1594,7 +1942,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1522,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1870,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -1605,7 +1953,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +1571,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +1919,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -1616,7 +1964,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +1585,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +1933,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -1663,7 +2011,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..6568fe82053068844d82c8a5d2707b6f
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +1647,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +1995,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),

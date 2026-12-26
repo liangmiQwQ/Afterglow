@@ -192,15 +192,7 @@ const session = new Session(pageArea, refresh, notify, origin => {
 const state = session.state
 const extensions = new Extensions(session, menu, refresh, notify, () => panels.close())
 const permissions = new Permissions(refresh)
-const panels = new Panels(
-  session,
-  refresh,
-  menu,
-  () => handler.openProfileMenu(),
-  extensions,
-  notify,
-  syncMaterial
-)
+const panels = new Panels(session, refresh, menu, extensions, notify, syncMaterial)
 const command = new CommandBar(session, refreshCommand, draw, actions, emptyActions)
 
 function refreshCommand() {
@@ -672,7 +664,7 @@ function showSwitcher() {
 async function loadPreview(tab: Entry, current: Map<Entry, string>) {
   const page = session.live(tab)
   const url = tab.url
-  if (!page || !/^https?:/.test(url)) {
+  if (!page || session.spaceProfiles || !/^https?:/.test(url)) {
     return
   }
   const { image } = await handler.getTabPreview(page.data.id)
@@ -1115,10 +1107,10 @@ function syncMaterial() {
   lastMaterial = key
   root.classList.toggle('space-swiping', Boolean(blend))
   root.classList.toggle('system-dark', systemDark)
-  const surface = blend
-    ? blendMaterial(blend, systemDark, sidebar.onRight)
-    : material(theme, dark, session.incognito, { little, onRight: sidebar.onRight })
-  paint(surface, dark)
+  // Even a long swipe past the first neighbor keeps the active Space's text contrast.
+  const active = material(theme, dark, session.incognito, { little, onRight: sidebar.onRight })
+  const surface = blend ? blendMaterial(blend, systemDark, sidebar.onRight) : active
+  paint(surface, dark, active)
   if (!session.incognito) {
     handler.setWindowMaterial(surface.frame, adjusting, preview)
   }
@@ -1488,7 +1480,10 @@ callbackRouter.downloadStarted.addListener((url: string) => {
 })
 
 async function start() {
-  const result = await handler.getWorkspaceWindow()
+  const [result, profiles] = await Promise.all([
+    handler.getWorkspaceWindow(),
+    handler.getSpacePrototype()
+  ])
   if (result.systemDark === null) {
     const appearance = matchMedia('(prefers-color-scheme: dark)')
     systemDark = appearance.matches
@@ -1499,7 +1494,7 @@ async function start() {
   little = result.little
   root.classList.toggle('little', little)
   const libraryReady = !little && !session.incognito ? panels.studio.load() : undefined
-  const saved = await session.load(little, result.windowId)
+  const saved = await session.load(little, result.windowId, profiles)
   // A new window can inherit another window's rows without being a relaunch.
   const reopening = saved && result.sourceId === null && !state.resumeTab
   phase = 'restoring'

@@ -402,10 +402,10 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..bcc457c853054e2ad9c2ef073d40a8a0
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8eb65da88bc562b6bffaeb2f83da12ccf59c7c13
+index 0000000000000000000000000000000000000000..bb580bea942d23bdd9a55e8b8ea2897b98accc30
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,620 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -425,12 +425,15 @@ index 0000000000000000000000000000000000000000..8eb65da88bc562b6bffaeb2f83da12cc
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/profiles/profiles_state.h"
 +#include "chrome/browser/search_engines/template_url_service_factory.h"
 +#include "chrome/browser/sessions/session_restore.h"
 +#include "chrome/browser/sessions/session_service.h"
 +#include "chrome/browser/sessions/session_service_factory.h"
++#include "chrome/browser/signin/signin_util.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -448,6 +451,7 @@ index 0000000000000000000000000000000000000000..8eb65da88bc562b6bffaeb2f83da12cc
 +#include "components/search_engines/template_url_service.h"
 +#include "components/version_info/version_info.h"
 +#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
 +#include "mojo/public/cpp/bindings/callback_helpers.h"
@@ -670,9 +674,79 @@ index 0000000000000000000000000000000000000000..8eb65da88bc562b6bffaeb2f83da12cc
 +}
 +#endif
 +
++bool WebUIBrowserPageHandler::CanCreateWorkspaceProfile() {
++  auto* browser = GetBrowser();
++  auto* window = GetBrowserWindow();
++  return browser && window && !window->is_little() &&
++         browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++         !browser->IsDeleteScheduled() && render_frame_host().IsActive() &&
++         render_frame_host().IsInPrimaryMainFrame() &&
++         browser->GetProfile()->IsRegularProfile() &&
++         !browser->GetProfile()->IsOffTheRecord() &&
++         !browser->GetProfile()->ShutdownStarted() &&
++         !browser_shutdown::IsTryingToQuit() &&
++         g_browser_process->profile_manager() &&
++         profiles::IsMultipleProfilesEnabled() &&
++         profiles::IsProfileCreationAllowed() &&
++         !signin_util::IsForceSigninEnabled();
++}
++
++void WebUIBrowserPageHandler::CreateWorkspaceProfile(
++    const std::string& input,
++    CreateWorkspaceProfileCallback callback) {
++  const std::u16string name(
++      base::TrimWhitespace(base::UTF8ToUTF16(input), base::TRIM_ALL));
++  if (!CanCreateWorkspaceProfile() || profile_requests_.HasWeakPtrs() ||
++      name.empty() || name.size() > 64 ||
++      std::ranges::any_of(AvailableProfiles(),
++                          [&](ProfileAttributesEntry* entry) {
++                            return base::EqualsCaseInsensitiveASCII(
++                                entry->GetLocalProfileName(), name);
++                          })) {
++    std::move(callback).Run(nullptr);
++    return;
++  }
++  // Earlier development workspaces pre-seeded Profile 1 without advancing
++  // Chromium's directory counter. Skip occupied slots before allocating one.
++  auto* manager = g_browser_process->profile_manager();
++  auto& storage = manager->GetProfileAttributesStorage();
++  auto next = manager->GetNextExpectedProfileDirectoryPath();
++  while (storage.GetProfileAttributesWithPath(next)) {
++    const auto occupied = manager->GenerateNextProfileDirectoryPath();
++    next = manager->GetNextExpectedProfileDirectoryPath();
++    if (next == occupied) {
++      std::move(callback).Run(nullptr);
++      return;
++    }
++  }
++  // Create the local data directory without launching the profile picker,
++  // customization flow or another browser window.
++  ProfileManager::CreateMultiProfileAsync(
++      name, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
++      base::BindOnce(
++          [](base::WeakPtr<WebUIBrowserPageHandler> owner,
++             CreateWorkspaceProfileCallback reply, Profile* profile) {
++            if (owner && profile && owner->CanCreateWorkspaceProfile()) {
++              for (auto* entry : AvailableProfiles()) {
++                if (entry->GetPath() == profile->GetPath()) {
++                  auto id = entry->GetPath().BaseName().AsUTF8Unsafe();
++                  owner->created_space_profiles_.emplace(id, entry->GetPath());
++                  std::move(reply).Run(WorkspaceDestination::New(
++                      id, base::UTF16ToUTF8(entry->GetLocalProfileName()),
++                      false));
++                  return;
++                }
++              }
++            }
++            std::move(reply).Run(nullptr);
++          },
++          profile_requests_.GetWeakPtr(), std::move(callback)));
++}
++
 +void WebUIBrowserPageHandler::GetBrowserPreferences(
 +    GetBrowserPreferencesCallback callback) {
 +  auto state = BrowserPreferences::New();
++  state->can_create_profile = CanCreateWorkspaceProfile();
 +  state->version = version_info::GetVersionNumber();
 +  auto* browser = GetBrowser();
 +  if (auto* profile = browser ? browser->GetProfile() : nullptr) {

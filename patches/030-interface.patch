@@ -43,7 +43,7 @@ index ee0269e0ba709ed3c7bf05e4b671c0e687160f89..a5bc0dc4ad436078d8339eef72a94e50
 +  <script type="module" src="afterglow.js"></script>
  </html>
 diff --git a/chrome/browser/resources/webui_browser/webview.ts b/chrome/browser/resources/webui_browser/webview.ts
-index 74a33e586d3bda7af1c3f8a149b79452dfc336df..b1c2260f72241ea3e1c02ce366db2285c1923a3a 100644
+index 74a33e586d3bda7af1c3f8a149b79452dfc336df..c4cf032d059e9a241fe4ce34a76d108254c441cb 100644
 --- a/chrome/browser/resources/webui_browser/webview.ts
 +++ b/chrome/browser/resources/webui_browser/webview.ts
 @@ -40,29 +40,42 @@ export class WebviewElement extends CrLitElement {
@@ -117,19 +117,36 @@ index 74a33e586d3bda7af1c3f8a149b79452dfc336df..b1c2260f72241ea3e1c02ce366db2285
  }
  
  export class TabWebviewElement extends WebviewElement {
-@@ -145,11 +142,72 @@ export class TabWebviewElement extends WebviewElement {
-         .getGuestIdForTabId(
-             this.tabId, this.guestHandler.$.bindNewPipeAndPassReceiver())
-         .then(({guestId}) => {
-+          if (!guestId) {
-+            this.dispatchEvent(new Event('guest-unavailable'));
-+            return;
-+          }
-           this.guestId = guestId;
-           this.tryToAttach();
-         });
+@@ -138,16 +135,78 @@ export class TabWebviewElement extends WebviewElement {
+     return securityIcon;
    }
  
+-  attachTabContents(tabId: string) {
++  attachTabContents(tabId: string, space?: {profile: string, url: string}) {
+     this.tabId = tabId;
+-    browserProxyFactory.getInstance()
+-        .handler
+-        .getGuestIdForTabId(
+-            this.tabId, this.guestHandler.$.bindNewPipeAndPassReceiver())
+-        .then(({guestId}) => {
+-          this.guestId = guestId;
+-          this.tryToAttach();
+-        });
++    const {handler} = browserProxyFactory.getInstance();
++    const receiver = this.guestHandler.$.bindNewPipeAndPassReceiver();
++    const attach = space ?
++        handler.openSpacePage(tabId, space.profile, space.url, receiver) :
++        handler.getGuestIdForTabId(tabId, receiver);
++    attach.then(({guestId}) => {
++      if (!guestId) {
++        this.dispatchEvent(new Event('guest-unavailable'));
++        return;
++      }
++      this.guestId = guestId;
++      this.tryToAttach();
++    });
++  }
++
 +  navigate(url: string) {
 +    this.guestHandler.navigate(url);
 +  }
@@ -185,11 +202,9 @@ index 74a33e586d3bda7af1c3f8a149b79452dfc336df..b1c2260f72241ea3e1c02ce366db2285
 +
 +  inspect(console: boolean) {
 +    this.guestHandler.inspect(console);
-+  }
-+
-   goBack() {
-     this.guestHandler.goBack();
    }
+ 
+   goBack() {
 diff --git a/third_party/lit/v3_0/lit.ts b/third_party/lit/v3_0/lit.ts
 index 95ae048ad2b232c9799fd30106bc75419eadd6a2..fb95348c5dc2e0f794451d33299d3d96746149f1 100644
 --- a/third_party/lit/v3_0/lit.ts

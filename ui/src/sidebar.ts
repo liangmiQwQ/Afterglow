@@ -16,6 +16,7 @@ import {
 import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import type { ThemeBlend } from './appearance.js'
+import { outlinePalette } from './appearance.js'
 import { browserProxyFactory, SidebarSwipePhase } from './browser.mojom-webui.js'
 import type { Action, ContextMenu, PointerPosition } from './controls.js'
 import {
@@ -59,6 +60,7 @@ import {
   pathToFolder,
   removeSpace,
   resetPin,
+  sameProfile,
   separate,
   setPinAddress,
   sidebarPosition,
@@ -519,12 +521,17 @@ export class Sidebar {
     const copy = document.createElement('div')
     copy.className = 'outline outgoing'
     copy.dataset.space = space.id
-    copy.dataset.appearance = space.theme.appearance
+    const { appearance, tint } = outlinePalette(space.theme)
+    copy.dataset.appearance = appearance
+    copy.style.setProperty('--tint', tint)
     copy.inert = true
     copy.ariaHidden = 'true'
     render(this.outline(space, workspaceOutline(this.session.state, space.id)), copy)
     document.querySelector('.list-area')!.append(copy)
-    copy.querySelector('.rows')!.scrollTop = this.scrollPositions.get(space.id) ?? 0
+    const scrollTop = this.scrollPositions.get(space.id)
+    if (scrollTop) {
+      copy.querySelector('.rows')!.scrollTop = scrollTop
+    }
     return copy
   }
 
@@ -914,6 +921,10 @@ export class Sidebar {
   }
 
   move(tabs: Entry[], space: Space, folder?: Folder) {
+    if (tabs.some(tab => !sameProfile(this.session.state, tab.space, space.id))) {
+      this.notify('Open the link in the other profile to keep sign-ins separate.')
+      return
+    }
     placeTabs(this.session.state, tabs, folder ? 'pinned' : undefined, space.id, folder?.id)
     for (const parent of pathToFolder(this.session.state, folder?.id ?? '')) {
       parent.expanded = true
@@ -974,6 +985,7 @@ export class Sidebar {
         title: `Turn “${folder.name}” into Space`,
         run: () => {
           const next = createSpace(folder.name)
+          next.profile = session.current.profile
           next.icon = folder.icon
           next.theme = structuredClone(session.current.theme)
           state.spaces.splice(state.spaces.indexOf(session.current) + 1, 0, next)
@@ -1022,6 +1034,10 @@ export class Sidebar {
       .map(space => ({
         title: space.name,
         run: () => {
+          if (!sameProfile(state, folder.space, space.id)) {
+            this.notify('Folders can move between Spaces in the same profile.')
+            return
+          }
           moveFolder(state, folder, space.id)
           session.changed()
         }
@@ -1058,7 +1074,13 @@ export class Sidebar {
     const session = this.session
     const { state } = session
     const index = state.spaces.indexOf(space)
-    const target = state.spaces[index === 0 ? 1 : index - 1]
+    const neighbor = state.spaces[index === 0 ? 1 : index - 1]
+    const target = session.profileLocked(space)
+      ? state.spaces.find(item => item !== space && item.profile === space.profile)
+      : neighbor
+    if (!target && neighbor) {
+      this.notify('Close the tabs in this Space before deleting it.')
+    }
     if (index === -1 || !target || session.incognito) {
       return
     }
@@ -1124,7 +1146,11 @@ export class Sidebar {
         disabled: links.length === 0,
         run: () => this.panels.studio.share(links, space.name)
       },
-      { title: 'Manage Spaces…', divider: true, run: () => this.panels.showSettings('Profiles') },
+      {
+        title: 'Manage Spaces…',
+        divider: true,
+        run: () => this.panels.showSettings('Profiles', space)
+      },
       {
         title: 'Delete Space',
         disabled: state.spaces.length === 1,
@@ -1654,6 +1680,10 @@ export class Sidebar {
     const folder = state.folders.find(f => f.id === drop)
     const space = state.spaces.find(s => s.id === drop)
     if (source) {
+      if (!sameProfile(state, source.space, space?.id ?? state.current)) {
+        this.notify('Folders can move between Spaces in the same profile.')
+        return false
+      }
       if (folder) {
         return dropFolder(state, source, folder, this.insertion)
       }
