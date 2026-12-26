@@ -1270,6 +1270,7 @@ export class CommandBar {
     }
     const results = this.results()
     const split = this.mode === 'split'
+    const count = split ? this.session.panes.length : 0
     const tab = this.session.focused
     const selected = this.query.trim() ? results[this.index] : undefined
     const queryTab = this.editing && this.query === tab?.url ? tab : selected?.tab
@@ -1281,6 +1282,7 @@ export class CommandBar {
         ? 'Search…'
         : 'Search or Enter URL…'
     return html`<div class="command-layer ${tab && !split ? 'over-page' : ''} ${this.compact ? 'compact-address-bar' : ''} ${split ? 'adding' : ''} ${editorBounds ? 'anchored' : ''} ${this.actionsOnly ? 'actions-only' : ''}"
+        style=${split ? `--count:${count + 1};--split-index:${this.session.splitIndex ?? count}` : nothing}
         @pointerdown="${(e: PointerEvent) => {
           void this.dismissOutside(e)
         }}">

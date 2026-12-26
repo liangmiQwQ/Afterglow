@@ -349,14 +349,8 @@ export class Stage {
         this.docks.delete(page)
       }
     }
-    if (this.adding) {
-      document.documentElement.style.setProperty(
-        '--split-index',
-        String(session.splitIndex ?? slots.length)
-      )
-    } else {
+    if (!this.adding) {
       session.splitIndex = undefined
-      document.documentElement.style.removeProperty('--split-index')
     }
     const dev = slots.find(slot => slot.dev && slot.tab === session.focused)
     void this.updateSecurity(dev ? session.live(dev.tab) : undefined)

@@ -1162,8 +1162,6 @@ function draw() {
   root.classList.toggle('private', session.incognito)
   root.classList.toggle('blank-window', session.blank)
   root.style.setProperty('--width', `${sidebar.width}px`)
-  const paneCount = session.active?.split ? session.panes.length : Number(Boolean(session.active))
-  root.style.setProperty('--count', String(paneCount + 1))
   const previousFocus = document.activeElement
   const slots = stage.sync()
   const editor =
