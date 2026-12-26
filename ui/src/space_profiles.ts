@@ -55,5 +55,5 @@ export function createSpaceProfiles(
     names.set(profile.id, profile.title)
   }
 
-  return { choices, register, accepts: (id: string) => names.has(id) }
+  return { primary, choices, register, accepts: (id: string) => names.has(id) }
 }

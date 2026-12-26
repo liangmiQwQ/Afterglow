@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5bc56d442 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..3aefed422b74c13668c1ea0b2839ef265aa346fc 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,4679 @@
+@@ -2,207 +2,4681 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -140,6 +140,8 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  #include "chrome/browser/devtools/devtools_toggle_action.h"
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_init_params.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_test_util.h"
  #include "chrome/browser/themes/theme_service.h"
@@ -4881,7 +4883,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +4861,486 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +4863,510 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5014,15 +5016,19 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
 +      base::test::RunUntil([&] { return window->is_primary_workspace(); }));
 +  auto* shell = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
 +  auto* manager = g_browser_process->profile_manager();
-+  // Reproduce a pre-seeded directory whose counter still points at Profile 1.
-+  auto& secondary = profiles::testing::CreateProfileSync(
-+      manager, manager->GetNextExpectedProfileDirectoryPath());
++  // Start with a registered but unloaded profile, as on a browser restart.
++  // Leave the directory counter pointing at this entry.
++  const auto secondary = manager->GetNextExpectedProfileDirectoryPath();
++  ProfileAttributesInitParams params;
++  params.profile_path = secondary;
++  params.profile_name = u"Personal";
++  manager->GetProfileAttributesStorage().AddProfile(std::move(params));
 +
 +  // The switch must name an existing profile. Reload once to opt in, then
 +  // keep this exact document alive across all four Spaces.
 +  base::test::ScopedCommandLine command;
 +  command.GetProcessCommandLine()->AppendSwitchASCII(
-+      "afterglow-space-prototype", secondary.GetBaseName().AsUTF8Unsafe());
++      "afterglow-space-prototype", secondary.BaseName().AsUTF8Unsafe());
 +  content::TestNavigationObserver reload(shell);
 +  shell->GetController().Reload(content::ReloadType::NORMAL, false);
 +  reload.Wait();
@@ -5065,8 +5071,25 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
 +    if (!content::ExecJs(shell,
 +                         "document.querySelector('.outline:not(.outgoing) "
 +                         ".row.new').click()") ||
-+        !WaitForWorkspaceSelector(shell, "#query:focus") ||
-+        !content::ExecJs(shell, content::JsReplace(R"JS({
++        !WaitForWorkspaceSelector(shell, "#query:focus")) {
++      return {};
++    }
++    // The new-tab field prepares the profile before a URL is supplied.
++    if (index == 2) {
++      if (!base::test::RunUntil([&] {
++            return manager->GetProfileByPath(secondary) != nullptr;
++          })) {
++        return {};
++      }
++      for (auto* page : content::GetAllWebContents()) {
++        if (page->GetSurfaceEmbedConnector()) {
++          EXPECT_NE(manager->GetProfileByPath(secondary),
++                    page->GetBrowserContext());
++        }
++      }
++      EXPECT_EQ(1u, browsers->GetSize());
++    }
++    if (!content::ExecJs(shell, content::JsReplace(R"JS({
 +          const field = document.querySelector('#query');
 +          field.value = $1;
 +          field.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));
@@ -5090,7 +5113,8 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
 +      return {};
 +    }
 +    if (index < 4) {
-+      EXPECT_EQ(index < 2 ? browser()->GetProfile() : &secondary,
++      EXPECT_EQ(index < 2 ? browser()->GetProfile()
++                          : manager->GetProfileByPath(secondary),
 +                guest->GetBrowserContext());
 +    }
 +    return guest->GetWeakPtr();
@@ -5187,6 +5211,8 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
 +      shell, ".dock button:nth-of-type(3)[aria-current=true]"));
 +  ASSERT_TRUE(blank());
 +  ASSERT_TRUE(WaitForWorkspaceColor(shell, SK_ColorCYAN, /*present=*/false));
++  // Neither previewing nor landing on the empty Space starts a profile.
++  EXPECT_FALSE(manager->GetProfileByPath(secondary));
 +  auto third = open(2);
 +  ASSERT_TRUE(third);
 +  EXPECT_EQ("|", session(third.get()));
@@ -5382,7 +5408,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
 +  auto study = open(4);
 +  ASSERT_TRUE(study);
 +  EXPECT_NE(browser()->GetProfile(), study->GetBrowserContext());
-+  EXPECT_NE(&secondary, study->GetBrowserContext());
++  EXPECT_NE(manager->GetProfileByPath(secondary), study->GetBrowserContext());
 +  EXPECT_EQ("|", session(study.get()));
 +  EXPECT_EQ("member=A|A", session(first.get()));
 +  EXPECT_EQ("member=B|B", session(third.get()));
@@ -5392,7 +5418,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5352,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5378,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -5417,7 +5443,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5376,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5402,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -5426,7 +5452,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5385,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5411,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -5455,7 +5481,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +5538,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +5564,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -5473,7 +5499,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..d6a79f343a0824cfb13a08a98294e1a5
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +5577,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +5603,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
