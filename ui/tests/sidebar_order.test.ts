@@ -9,6 +9,7 @@ import {
   duplicateFolder,
   duplicateTab,
   insertLink,
+  pinTabs,
   placeTabs,
   removeFavorites,
   visibleTabs
@@ -85,6 +86,16 @@ it('A range excludes hidden descendants and retains the active child below a col
   assert.deepEqual(destinations(state), [a, b, c, d, e])
   root.expanded = true
   assert.deepEqual(visibleTabs(state, b), [a, b, c, d, e])
+})
+
+it('Pin Tab appends below existing pins and keeps the selected tabs in sidebar order', () => {
+  const { state, pages } = setup()
+  const [a, b, c, d, e] = pages
+  pinTabs(state, [c])
+  pinTabs(state, [b])
+  assert.deepEqual(visibleTabs(state), [c, b, a, d, e])
+  pinTabs(state, [d, e])
+  assert.deepEqual(visibleTabs(state), [c, b, d, e, a])
 })
 
 it('Dropping a range after the final row retains order. Returning it before a row restores order', () => {

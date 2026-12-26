@@ -40,6 +40,7 @@ import {
   dropTabs,
   duplicateTab,
   duplicateFolder,
+  pinTabs,
   placeTabs,
   removeFavorites,
   visibleTabs
@@ -56,7 +57,6 @@ import {
   moveFolder,
   pageLabel,
   pathToFolder,
-  place,
   removeSpace,
   resetPin,
   separate,
@@ -1356,10 +1356,7 @@ export class Sidebar {
           session.changed()
           return
         }
-        for (const t of tabs.toReversed()) {
-          place(state, t, saved ? 'today' : 'pinned')
-        }
-        session.changed()
+        session.pin(tab, tabs)
       }
     }
     if (!session.incognito) {
@@ -1668,12 +1665,7 @@ export class Sidebar {
     }
     if (drop === 'favorite' || drop === 'today' || drop === 'pinned') {
       if (this.target?.classList.contains('rule')) {
-        const last = state.tabs.findLast(
-          t => t.space === state.current && t.section === 'pinned' && !t.folder && !tabs.includes(t)
-        )
-        if (last) {
-          return dropTabs(state, tabs, last, true)
-        }
+        return pinTabs(state, tabs)
       }
       placeTabs(state, tabs, drop)
       return true

@@ -25,7 +25,7 @@ import type { MediaCard } from './media_player.js'
 import { archivedTab, existingTab, recoveryPlan, switcherTabs } from './session_restore.js'
 import type { TodayUpdate } from './shared_today.js'
 import { SharedToday } from './shared_today.js'
-import { dropTabs, duplicateTab, insertLink, placeTabs } from './sidebar_order.js'
+import { dropTabs, duplicateTab, insertLink, pinTabs, placeTabs } from './sidebar_order.js'
 import { paneExtent, splitLayout } from './split_layout.js'
 import {
   archiveCandidates,
@@ -1885,11 +1885,17 @@ export class Session {
     this.changed()
   }
 
-  pin(tab: Entry) {
+  pin(tab: Entry, tabs = [tab]) {
     if (this.incognito) {
       return
     }
-    place(this.state, tab, tab.section === 'today' ? 'pinned' : 'today')
+    if (tab.section === 'today') {
+      pinTabs(this.state, tabs)
+    } else {
+      for (const item of tabs.toReversed()) {
+        place(this.state, item, 'today')
+      }
+    }
     this.changed()
   }
 

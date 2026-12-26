@@ -147,6 +147,17 @@ export function placeTabs(
   }
 }
 
+export function pinTabs(state: Workspace, tabs: Entry[]) {
+  const last = state.tabs.findLast(
+    t => t.space === state.current && t.section === 'pinned' && !t.folder && !tabs.includes(t)
+  )
+  if (last) {
+    return dropTabs(state, tabs, last, true)
+  }
+  placeTabs(state, tabs, 'pinned')
+  return true
+}
+
 export function dropTabs(state: Workspace, tabs: Entry[], target: Entry, after: boolean) {
   if (tabs.length === 0 || tabs.includes(target)) {
     return false
