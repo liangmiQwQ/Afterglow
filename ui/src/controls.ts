@@ -200,14 +200,16 @@ export function favicon(tab: Entry) {
     return html`<span class="favicon custom-icon" aria-hidden="true">${symbolIcon(tab.customIcon)}</span>`
   }
   const src = tab.icon || cachedFavicon(tab.url, loadTimeData.getBoolean('incognito'))
-  if (!src) {
-    return html`<span class="placeholder"></span>`
+  return src ? faviconImage(src) : html`<span class="placeholder"></span>`
+}
+
+export function faviconImage(src: string) {
+  // A distinct template drops the previous site's bitmap during a cache lookup.
+  if (src.startsWith('chrome://favicon2/')) {
+    return html`<img class="favicon" draggable="false" src="${src}&forceEmptyDefaultFavicon=1" alt=""
+      @load="${faviconResult}" @error="${faviconResult}">`
   }
-  if (!src.startsWith('chrome://favicon2/')) {
-    return html`<img class="favicon" draggable="false" src="${src}" alt="">`
-  }
-  // Drop the previous site's bitmap while the cache lookup is pending.
-  return html`<img class="favicon" draggable="false" src="${src}&forceEmptyDefaultFavicon=1" alt=""
+  return html`<img class="favicon" draggable="false" src="${src}" alt=""
     @load="${faviconResult}" @error="${faviconResult}">`
 }
 

@@ -102,7 +102,7 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b381e71d283 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..e8446b2dd342b07582e9b59e01b5a7875b953287 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 @@ -2,68 +2,161 @@
@@ -318,7 +318,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
    // Make sure that the web contents actually got converted to a guest or
    // embedded via SurfaceEmbed before we navigate it again, so that
    // WebContentsViewChildFrame gets involved.
-@@ -199,10 +325,4153 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
+@@ -199,10 +325,4181 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NavigatePage) {
              EvalJs(web_contents, "document.body.textContent"));
  }
  
@@ -579,6 +579,34 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
 +                                                             selector));
 +  return gfx::Point(point.ExtractList()[0].GetInt(),
 +                    point.ExtractList()[1].GetInt());
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarFaviconFallback) {
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, "aside .row[data-current=true] .placeholder"));
++
++  // A cache miss used to paint Blink's broken-image glyph over the gray box.
++  EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++    const box = document.querySelector('aside .row[data-current=true] .placeholder');
++    const style = getComputedStyle(box);
++    box.offsetWidth > 0 && style.backgroundColor === 'rgb(132, 133, 139)' &&
++        (!box.matches('img') || style.contentVisibility === 'hidden');
++  )JS"));
++
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL(
++                     "a.com", "/favicon/page_with_favicon.html")));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, "aside .row[data-current=true] img.favicon"));
++  EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
++    const icon = document.querySelector('aside .row[data-current=true] img.favicon');
++    icon.decode().then(() => icon.checkVisibility(
++        {opacityProperty: true, visibilityProperty: true}));
++  )JS"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarKeepsCurrentSpace) {
@@ -4472,7 +4500,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,21 +4658,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,21 +4686,23 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -4503,7 +4531,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
      ui_web_contents->GetPrimaryMainFrame()->GetView()->CopyFromSurface(
          capture_rect, capture_rect.size(), base::TimeDelta(),
          base::BindLambdaForTesting(
-@@ -429,15 +4700,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +4728,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -4528,7 +4556,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +4724,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +4752,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -4537,7 +4565,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +4733,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +4761,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -4566,7 +4594,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +4886,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +4914,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -4584,7 +4612,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..f3e27b1af6ae708c25df7a42295f2b38
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +4925,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +4953,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

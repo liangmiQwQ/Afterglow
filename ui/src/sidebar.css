@@ -813,7 +813,7 @@ aside:not(:hover, :focus-within) .clear {
   margin-right: -4px;
 }
 
-.peek-source .placeholder {
+.peek-source span.placeholder {
   background: var(--panel-ink);
   opacity: 0.15;
 }
@@ -837,6 +837,11 @@ aside .favicon,
   border-radius: 3.5px;
   background: #84858b;
   opacity: 0.65;
+}
+
+/* Keep the gray box but suppress Blink's broken-image glyph. */
+img.placeholder {
+  content-visibility: hidden;
 }
 
 .folder {
@@ -1567,7 +1572,7 @@ aside:has(.favorite-drop[data-insertion]) ~ .lift {
   outline-offset: 2px;
   border-radius: 4px;
 }
-.row[data-dormant] .placeholder {
+.row[data-dormant] span.placeholder {
   background: transparent;
   border: 1.5px dashed var(--secondary);
   border-radius: 50%;

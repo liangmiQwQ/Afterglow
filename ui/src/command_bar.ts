@@ -39,7 +39,7 @@ import {
   tabMatches
 } from './command_matches.js'
 import type { Action } from './controls.js'
-import { button, consumePress, favicon, icon } from './controls.js'
+import { button, consumePress, favicon, faviconImage, icon } from './controls.js'
 import { frameTask } from './frame_task.js'
 import type { Session } from './session.js'
 import type { Entry } from './workspace.js'
@@ -98,10 +98,6 @@ function refineCompletions(matches: AutocompleteMatch[], previous: string, query
   return kept
 }
 
-function image(url: string) {
-  return html`<img class="favicon" draggable="false" src="${url}" alt="">`
-}
-
 function glyph(item: Result) {
   if (item.destination?.verb === 'Pin to') {
     return html`<span class="pin-arrow">${icon('up')}</span>`
@@ -126,7 +122,7 @@ function glyph(item: Result) {
   if (!src && item.website?.domain && item.title.length === 1) {
     return html`<span class="site-letter">${item.title}</span>`
   }
-  return src ? image(src) : icon(item.icon ?? 'globe')
+  return src ? faviconImage(src) : icon(item.icon ?? 'globe')
 }
 
 function resultTitle(item: Result) {
