@@ -14,6 +14,36 @@ import type { Studio } from './studio.js'
 import type { Entry } from './workspace.js'
 import { cleaned } from './workspace.js'
 
+function siteSettings(session: Session, page: LivePage, origin: string, advanced: () => void) {
+  const { state } = session
+  const developer = session.developerEnabled(page.tab)
+  const enabled = state.automaticPip && !state.pipExceptions.includes(origin)
+  return html`<h2>Settings</h2>
+          <button class="tool-row" aria-pressed="${developer}" @click="${() => session.toggleDeveloper(page.tab)}">
+            <span>${icon('hammer', 17, true)}</span>
+            <strong>Developer Mode<small>${developer ? 'On' : 'Off'}</small></strong>
+          </button>
+          ${
+            origin && (page.media || page.audible || state.pipExceptions.includes(origin))
+              ? html`<button class="tool-row" aria-pressed="${enabled}"
+              title="Automatic Picture-in-Picture for ${origin}"
+              @click="${() => {
+                if (!state.automaticPip) {
+                  advanced()
+                  return
+                }
+                state.pipExceptions = enabled
+                  ? [...state.pipExceptions, origin]
+                  : state.pipExceptions.filter(site => site !== origin)
+                session.changed()
+              }}">
+            <span>${icon('gear', 15, true)}</span>
+            <strong>Automatic Picture-in-Picture<small>${enabled ? 'Allowed' : state.automaticPip ? 'Off for This Site' : 'Off in Settings'}</small></strong>
+          </button>`
+              : nothing
+          }`
+}
+
 export class SiteControls {
   private readonly handler = browserProxyFactory.getInstance().handler
   private page?: LivePage
@@ -180,31 +210,8 @@ export class SiteControls {
     this.notify(success ? 'Copied Capture to Clipboard' : 'Couldn’t capture this page')
   }
 
-  render() {
-    const { page, anchor, session } = this
-    if (
-      !page ||
-      page !== session.live(session.focused) ||
-      page.tab.url !== this.url ||
-      !anchor?.isConnected
-    ) {
-      this.hide()
-      return nothing
-    }
-    const { state } = session
-    const bounds = anchor.getBoundingClientRect()
-    const x = bounds.left + bounds.width / 2
-    const top = bounds.bottom + 13
-    const origin = /^https?:/.test(this.url) ? new URL(this.url).origin : ''
-    const developer = session.developerEnabled(page.tab)
-    const enabled = state.automaticPip && !state.pipExceptions.includes(origin)
-    return html`<div class="scrim site-layer" @pointerdown="${() => this.hide()}">
-      <section class="site-tools" role="dialog" aria-label="Site Controls" aria-modal="true" tabindex="-1"
-          @keydown="${wrapDialogFocus}"
-          @pointerdown="${(event: Event) => event.stopPropagation()}"
-          style="--anchor-x:${x}px;top:${top}px;--available:${innerHeight - top - 10}px">
-        <div class="site-scroll">
-          <div class="site-actions">
+  private actions(page: LivePage, origin: string) {
+    return html`<div class="site-actions">
             ${button(
               'share',
               'Share',
@@ -219,32 +226,33 @@ export class SiteControls {
             ${button('theme', 'New Boost', () => this.studio.create('Boosts'), Boolean(page.profile) || !origin || !this.studio.available, 20, true)}
             ${button('capture', 'Capture Visible Page', () => this.capture(), Boolean(page.profile), 21, true)}
             ${button('scan', 'Capture Full Page', () => this.capture(true), Boolean(page.profile) || !origin, 21, true)}
-          </div>
+          </div>`
+  }
+
+  render() {
+    const { page, anchor, session } = this
+    if (
+      !page ||
+      page !== session.live(session.focused) ||
+      page.tab.url !== this.url ||
+      !anchor?.isConnected
+    ) {
+      this.hide()
+      return nothing
+    }
+    const bounds = anchor.getBoundingClientRect()
+    const x = bounds.left + bounds.width / 2
+    const top = bounds.bottom + 13
+    const origin = /^https?:/.test(this.url) ? new URL(this.url).origin : ''
+    return html`<div class="scrim site-layer" @pointerdown="${() => this.hide()}">
+      <section class="site-tools" role="dialog" aria-label="Site Controls" aria-modal="true" tabindex="-1"
+          @keydown="${wrapDialogFocus}"
+          @pointerdown="${(event: Event) => event.stopPropagation()}"
+          style="--anchor-x:${x}px;top:${top}px;--available:${innerHeight - top - 10}px">
+        <div class="site-scroll">
+          ${this.actions(page, origin)}
           ${page.profile ? nothing : html`<h2>Extensions</h2>${this.extensions.tiles()}`}
-          <h2>Settings</h2>
-          <button class="tool-row" aria-pressed="${developer}" @click="${() => session.toggleDeveloper(page.tab)}">
-            <span>${icon('hammer', 17, true)}</span>
-            <strong>Developer Mode<small>${developer ? 'On' : 'Off'}</small></strong>
-          </button>
-          ${
-            origin && (page.media || page.audible || state.pipExceptions.includes(origin))
-              ? html`<button class="tool-row" aria-pressed="${enabled}"
-              title="Automatic Picture-in-Picture for ${origin}"
-              @click="${() => {
-                if (!state.automaticPip) {
-                  this.advanced()
-                  return
-                }
-                state.pipExceptions = enabled
-                  ? [...state.pipExceptions, origin]
-                  : state.pipExceptions.filter(site => site !== origin)
-                session.changed()
-              }}">
-            <span>${icon('gear', 15, true)}</span>
-            <strong>Automatic Picture-in-Picture<small>${enabled ? 'Allowed' : state.automaticPip ? 'Off for This Site' : 'Off in Settings'}</small></strong>
-          </button>`
-              : nothing
-          }
+          ${siteSettings(session, page, origin, this.advanced)}
           <div class="site-foot">
             <button title="Show Site Information" ?disabled=${Boolean(page.profile)} @click="${() => {
               this.hide()

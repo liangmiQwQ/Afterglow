@@ -49,6 +49,44 @@ function artwork(name: string) {
     : icon('shield', 16)
 }
 
+function permissionButton(
+  kind: Kind,
+  chip: PermissionChip,
+  pressed: Map<Kind, number>,
+  tracker: TrackedElementManager,
+  send: (event: Input) => void
+) {
+  const label = chip.label || chip.tooltip || chip.message || 'Site permissions'
+  return html`
+      <button class="permission-chip" data-chip=${kind} title=${chip.tooltip || label}
+        aria-label=${label} ?data-blocked=${chip.blocked} ?data-quiet=${chip.quiet}
+        ?data-collapsed=${chip.collapsed}
+        @pointerenter=${() => send(Input.kEntered)}
+        @pointerleave=${() => send(Input.kExited)}
+        @pointercancel=${() => {
+          pressed.delete(kind)
+          send(Input.kExited)
+        }}
+        @pointerdown=${(event: PointerEvent) => {
+          if (event.button === 0) {
+            pressed.set(kind, chip.token)
+            send(Input.kPressed)
+          }
+        }}
+        @click=${(event: PointerEvent) => {
+          const token = pressed.get(kind)
+          pressed.delete(kind)
+          if (event.pointerType && token !== chip.token) {
+            return
+          }
+          tracker.notifyElementActivated(event.currentTarget as HTMLElement)
+          send(event.pointerType ? Input.kClicked : Input.kKeyboard)
+        }}>
+        ${artwork(chip.icon)}
+        ${chip.message ? html`<span>${chip.message}</span>` : nothing}
+      </button>`
+}
+
 export class Permissions {
   private readonly proxy = browserProxyFactory.getInstance()
   private readonly tracker = TrackedElementManager.getInstance()
@@ -76,35 +114,9 @@ export class Permissions {
     if (!chip) {
       return nothing
     }
-    const label = chip.label || chip.tooltip || chip.message || 'Site permissions'
-    return html`
-      <button class="permission-chip" data-chip=${kind} title=${chip.tooltip || label}
-        aria-label=${label} ?data-blocked=${chip.blocked} ?data-quiet=${chip.quiet}
-        ?data-collapsed=${chip.collapsed}
-        @pointerenter=${() => this.send(kind, chip, Input.kEntered)}
-        @pointerleave=${() => this.send(kind, chip, Input.kExited)}
-        @pointercancel=${() => {
-          this.pressed.delete(kind)
-          this.send(kind, chip, Input.kExited)
-        }}
-        @pointerdown=${(event: PointerEvent) => {
-          if (event.button === 0) {
-            this.pressed.set(kind, chip.token)
-            this.send(kind, chip, Input.kPressed)
-          }
-        }}
-        @click=${(event: PointerEvent) => {
-          const token = this.pressed.get(kind)
-          this.pressed.delete(kind)
-          if (event.pointerType && token !== chip.token) {
-            return
-          }
-          this.tracker.notifyElementActivated(event.currentTarget as HTMLElement)
-          this.send(kind, chip, event.pointerType ? Input.kClicked : Input.kKeyboard)
-        }}>
-        ${artwork(chip.icon)}
-        ${chip.message ? html`<span>${chip.message}</span>` : nothing}
-      </button>`
+    return permissionButton(kind, chip, this.pressed, this.tracker, event =>
+      this.send(kind, chip, event)
+    )
   }
 
   view() {

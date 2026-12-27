@@ -10,13 +10,8 @@ import type { Download, WorkspaceDestination } from './browser.mojom-webui.js'
 import { browserProxyFactory, DownloadOperation, DownloadState } from './browser.mojom-webui.js'
 import type { Action, ContextMenu } from './controls.js'
 import { button, favicon, icon, symbolIcon } from './controls.js'
-import {
-  downloadPreviews,
-  fileSize,
-  overallProgress,
-  progressLabel,
-  transferSummary
-} from './download_progress.js'
+import { downloadPreviews, overallProgress } from './download_progress.js'
+import { downloadViews, fileStatus, running } from './download_views.js'
 import type { Session } from './session.js'
 import { reducedMotion } from './sidebar_motion.js'
 import type { Studio } from './studio.js'
@@ -36,35 +31,6 @@ const kinds = {
   Images: /\.(?:avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)$/i,
   Video: /\.(?:avi|m4v|mkv|mov|mp4|webm)$/i,
   Audio: /\.(?:aac|aiff|flac|m4a|mp3|ogg|wav)$/i
-}
-
-function running(item: Download) {
-  return item.state === DownloadState.kRunning || item.state === DownloadState.kPaused
-}
-
-function fileStatus(item: Download) {
-  const source = item.host ? `Download from ${item.host}` : 'Local download'
-  switch (item.state) {
-    case DownloadState.kRunning:
-    case DownloadState.kPaused: {
-      return progressLabel(item, item.state === DownloadState.kPaused)
-    }
-    case DownloadState.kCancelled: {
-      return 'Cancelled'
-    }
-    case DownloadState.kInterrupted: {
-      return item.canResume ? 'Interrupted · Resume available' : 'Interrupted'
-    }
-    case DownloadState.kRemoved: {
-      return 'File removed'
-    }
-    case DownloadState.kBlocked: {
-      return 'Review in Downloads'
-    }
-    default: {
-      return source
-    }
-  }
 }
 
 export class Library {
@@ -88,6 +54,8 @@ export class Library {
     () => this.refresh()
   )
 
+  private readonly downloads: ReturnType<typeof downloadViews>
+
   constructor(
     private readonly session: Session,
     private readonly refresh: () => void,
@@ -96,6 +64,12 @@ export class Library {
     private readonly studio: Studio,
     private readonly profiles: () => WorkspaceDestination[]
   ) {
+    this.downloads = downloadViews(
+      session,
+      this.previews,
+      (event, item) => menu.show(event, this.actions(item)),
+      () => this.manage()
+    )
     const { callbackRouter } = browserProxyFactory.getInstance()
     callbackRouter.downloadsReady.addListener(() => {
       if (this.listingFiles) {
@@ -156,37 +130,11 @@ export class Library {
   }
 
   recentDownloads() {
-    const recent = this.files
-      .values()
-      .filter(file => file.canOpen || file.canReveal)
-      .take(4)
-      .toArray()
-    return html`<strong>Recent Downloads</strong>
-      ${
-        recent.length > 0
-          ? recent.map(
-              file => html`<button title="${file.name}"
-          @contextmenu="${(e: MouseEvent) => this.menu.show(e, this.actions(file))}"
-          @click="${() => (file.canReveal ? this.handler.revealDownload(file.guid) : this.handler.openDownload(file.guid))}">
-          ${icon(file.canReveal ? 'folder' : 'download', 15)}<span>${file.name}</span>
-        </button>`
-            )
-          : html`<small>No recent downloads</small>`
-      }`
+    return this.downloads.recentDownloads(this.files)
   }
 
   sidebarTransfers() {
-    if (this.transfers.size === 0) {
-      return nothing
-    }
-    return html`<div class="sidebar-transfers">
-      ${[...this.transfers.values()].map(
-        file => html`<div title="${file.name} · ${fileStatus(file)}">
-        <span>${file.name}<small>${transferSummary(file, file.state === DownloadState.kPaused)}</small></span>
-        ${button('close', 'Cancel Download', () => this.handler.downloadCommand(file.guid, DownloadOperation.kCancel), false, 14)}
-      </div>`
-      )}
-    </div>`
+    return this.downloads.sidebarTransfers(this.transfers)
   }
 
   // Preview without focusing search or acknowledging a download.
@@ -368,22 +316,7 @@ export class Library {
   }
 
   indicator() {
-    if (this.transfers.size > 0) {
-      const progress = overallProgress(this.transfers.values())
-      const paused = this.transfers.values().every(item => item.state === DownloadState.kPaused)
-      return html`<span class="download-ring" data-unknown="${progress < 0}" data-paused="${paused}"
-          style="--progress:${progress < 0 ? 28 : progress}%" aria-hidden="true">
-        ${paused ? 'Ⅱ' : icon('down', 12)}
-      </span>`
-    }
-    if (!this.badge) {
-      return nothing
-    }
-    return this.badge.state === DownloadState.kComplete
-      ? this.preview(this.badge, true, true)
-      : this.badge.state === DownloadState.kCancelled
-        ? nothing
-        : html`<span class="download-error" aria-hidden="true">!</span>`
+    return this.downloads.indicator(this.transfers, this.badge)
   }
 
   private actions(item: Download) {
@@ -500,67 +433,6 @@ export class Library {
     }
   }
 
-  private preview(item: Download, visible: boolean, badge = false) {
-    const image = item.canReveal && !this.session.incognito && this.previews.get(item.guid, visible)
-    return html`<span class="${badge ? 'file-badge' : 'file-art'}" aria-hidden="true">
-      ${image ? html`<img src="${image}" draggable="false" alt="">` : nothing}
-    </span>`
-  }
-
-  private fileCard(item: Download, index: number) {
-    const showMenu = (e: MouseEvent) => this.menu.show(e, this.actions(item))
-    const status = fileStatus(item)
-    const name = item.name || item.host || 'Download'
-    const paused = item.state === DownloadState.kPaused
-    const active = running(item)
-    const blocked = item.state === DownloadState.kBlocked
-    const resume = paused || item.state === DownloadState.kInterrupted
-    const title = `${name} · ${status}${item.total > 0n && !active ? ` · ${fileSize(item.total)}` : ''}`
-    return html`<div class="file-card" title="${title}" @contextmenu="${showMenu}">
-        <button ?disabled="${!item.canOpen && !blocked}" @click="${() =>
-          blocked ? this.manage() : this.handler.openDownload(item.guid)}"
-            draggable="${item.canReveal}"
-            @dragstart="${(e: DragEvent) => {
-              e.preventDefault()
-              if (item.canReveal) {
-                this.handler.downloadCommand(item.guid, DownloadOperation.kDrag)
-              }
-            }}">
-          ${this.preview(item, index >= this.firstFile - 1 && index < this.firstFile + Math.ceil(innerHeight / 56) + 1)}
-          <span>${name}<small>${status}</small></span>
-        </button>
-        ${
-          active || (resume && item.canResume)
-            ? html`<button class="icon transfer-action" aria-label="${resume ? 'Resume' : 'Pause'}"
-                  title="${resume ? 'Resume' : 'Pause'}" ?disabled="${resume && !item.canResume}"
-                  @click="${() =>
-                    this.handler.downloadCommand(
-                      item.guid,
-                      resume ? DownloadOperation.kResume : DownloadOperation.kPause
-                    )}">
-                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                  <path fill="currentColor" d="${resume ? 'M3 1 13 7 3 13Z' : 'M3 2h3v10H3zM8 2h3v10H8z'}" />
-                </svg>
-              </button>`
-            : item.canReveal
-              ? button(
-                  'search',
-                  'Show in Finder',
-                  () => this.handler.revealDownload(item.guid),
-                  false,
-                  15
-                )
-              : nothing
-        }
-        ${button('dots', 'More Actions', showMenu, false, 15)}
-        ${
-          active
-            ? html`<progress aria-label="${name}" max="100" value="${item.progress >= 0 ? item.progress : nothing}"></progress>`
-            : nothing
-        }
-      </div>`
-  }
-
   private results() {
     const term = this.query.trim().toLowerCase()
     const match = (s: string) => s.toLowerCase().includes(term)
@@ -568,7 +440,7 @@ export class Library {
     if (this.fileList) {
       return this.files
         .filter(item => this.matchesFile(item) && match(`${item.name} ${item.host}`))
-        .map((item, index) => this.fileCard(item, index))
+        .map((item, index) => this.downloads.fileCard(item, index, this.firstFile))
     }
     if (this.category === 'Easels' || this.category === 'Boosts') {
       return this.studio.rows(this.category, match)
@@ -596,11 +468,8 @@ export class Library {
       )
   }
 
-  render() {
-    const rows = this.results()
-    const query = this.query
-    return html`<div class="library" ?inert="${!this.visible}">
-      <div class="categories">
+  private categories() {
+    return html`<div class="categories">
         ${(Object.keys(categories) as Category[])
           .filter(name => !this.session.incognito || name === 'Downloads')
           .map(
@@ -620,9 +489,11 @@ export class Library {
                 void this.session.open('chrome://history/')
               })
         }
-      </div>
-      <div class="shelf">
-        <div class="library-search">
+      </div>`
+  }
+
+  private searchField(query: string) {
+    return html`<div class="library-search">
           <label>${icon('search', 17)}<input type="search" placeholder="Search ${this.category}"
             aria-label="Search ${this.category}" .value="${query}"
             @input="${(e: Event) => {
@@ -637,7 +508,16 @@ export class Library {
             title="${this.filter}" @click="${(e: MouseEvent) => this.filterMenu(e)}">${icon('filter', 16)} Filter</button>`
               : nothing
           }
-        </div>
+        </div>`
+  }
+
+  render() {
+    const rows = this.results()
+    const query = this.query
+    return html`<div class="library" ?inert="${!this.visible}">
+      ${this.categories()}
+      <div class="shelf">
+        ${this.searchField(query)}
         <div class="library-results" @scroll="${(e: Event) => {
           const first = Math.floor((e.target as HTMLElement).scrollTop / 56)
           if (this.fileList && this.firstFile !== first) {
