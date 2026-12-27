@@ -13,8 +13,7 @@ import type { Extensions } from './extensions.js'
 import { frameTask } from './frame_task.js'
 import { profileEditor, profileSettings, settingsWindow } from './profile_settings.js'
 import type { Session } from './session.js'
-import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
-import type { Shortcut } from './shortcuts.js'
+import { shortcutSettings } from './shortcut_settings.js'
 import { profileChoices } from './space_profiles.js'
 import type { Route, Space } from './workspace.js'
 
@@ -50,9 +49,7 @@ export class Preferences {
   private frame?: ReturnType<typeof frameTask>
   private routing = false
   private pane: SettingsPane = 'General'
-  private query = ''
-  private selected = 'ctrl+shift+='
-  private essentials = false
+  private readonly shortcuts: ReturnType<typeof shortcutSettings>
   private presented = ''
   private browser?: BrowserPreferences
   private selectedSpace?: Space
@@ -63,12 +60,12 @@ export class Preferences {
   constructor(
     private readonly session: Session,
     private readonly extensions: Extensions
-  ) {}
+  ) {
+    this.shortcuts = shortcutSettings(session, () => this.refresh())
+  }
 
   showShortcuts(chord = 'ctrl+shift+=') {
-    this.query = ''
-    this.essentials = false
-    this.selected = chord
+    this.shortcuts.show(chord)
     this.show('Shortcuts')
   }
 
@@ -100,7 +97,7 @@ export class Preferences {
       }
     }, win)
     this.presented = ''
-    this.query = ''
+    this.shortcuts.resetSearch()
     this.extensions.clearSearch()
     this.routing = pane === 'Links'
     const doc = win.document
@@ -286,130 +283,6 @@ export class Preferences {
     </label>`
   }
 
-  private keyList() {
-    const state = this.session.state
-    const rows = shortcutRows(state.spaces, this.essentials, this.query, state.alternateKeys)
-    const selected = rows.find(row => row[1] === this.selected) ?? rows[0]
-    return html`<div class="learn-keys">
-        ${this.essentials ? 'Essential shortcuts' : 'Start with the basics'}
-        <button @click="${() => {
-          this.essentials = !this.essentials
-          this.query = ''
-          this.selected = this.essentials ? 'cmd+t' : 'ctrl+shift+='
-          this.refresh()
-        }}">${this.essentials ? 'Show All Shortcuts' : '⌘ Learn the Essential Shortcuts'}</button>
-      </div>
-      <div class="key-list">
-      <div class="commands">
-        <label>${icon('search')}
-          <input type="search" placeholder="Type a feature name or shortcut"
-              aria-label="Search shortcuts" .value="${this.query}" @input="${(e: Event) => {
-                this.query = (e.target as HTMLInputElement).value
-                this.refresh()
-              }}">
-        </label>
-        <small>${this.essentials ? 'Essential Shortcuts' : 'Default Shortcuts'}</small>
-        <div class="command-scroll">
-        ${rows.map(
-          row => html`<button aria-pressed="${selected === row}"
-            @click="${() => {
-              this.selected = row[1]
-              this.refresh()
-            }}">
-          <span class="title">${row[0]}</span> <kbd>${keys(row[1]).join('')}</kbd>
-        </button>`
-        )}
-        ${rows.length === 0 ? html`<p>No matching shortcuts</p>` : nothing}
-        </div>
-      </div>
-      ${selected ? this.shortcutDetail(selected) : nothing}
-    </div>`
-  }
-
-  private recordShortcut(event: KeyboardEvent, command: string) {
-    if (
-      event.isComposing ||
-      ['Tab', 'Escape', 'Meta', 'Control', 'Shift', 'Alt'].includes(event.key)
-    ) {
-      return
-    }
-    event.preventDefault()
-    const input = event.currentTarget as HTMLInputElement
-    const { alternateKeys } = this.session.state
-    const report = input.nextElementSibling!
-    if (event.key === 'Backspace' || event.key === 'Delete') {
-      delete alternateKeys[command]
-    } else {
-      const modifiers = [
-        event.metaKey && 'cmd',
-        event.ctrlKey && 'ctrl',
-        event.altKey && 'alt',
-        event.shiftKey && 'shift'
-      ]
-      const letter = event.code.replace(/^Key/, '').toLowerCase()
-      const chord = [...modifiers.filter(Boolean), letter].join('+')
-      const error = shortcutConflict(chord, command, alternateKeys)
-      if (error) {
-        report.textContent = error
-        return
-      }
-      alternateKeys[command] = chord
-    }
-    report.textContent = ''
-    this.session.changed()
-  }
-
-  private shortcutDetail([title, chord, description]: Shortcut) {
-    const state = this.session.state
-    return html`<div class="key-detail">
-        <div class="key-caps">${keys(chord).map(key => html`<kbd>${key}</kbd>`)}</div>
-        <h3>${title}</h3>
-        <p>${description}</p>
-        <hr>
-        <input class="shortcut-recorder" aria-label="Additional shortcut" readonly
-          placeholder="Record an additional shortcut"
-          .value="${keys(state.alternateKeys[chord] ?? '').join('')}"
-          @blur="${(event: Event) => {
-            ;(event.target as HTMLInputElement).nextElementSibling!.textContent = ''
-          }}"
-          @keydown="${(event: KeyboardEvent) => this.recordShortcut(event, chord)}">
-        <p role="status" class="shortcut-warning"></p>
-        <select aria-label="Shortcut priority" @change="${(e: Event) => {
-          const value = (e.target as HTMLSelectElement).value
-          if (value === 'automatic') {
-            delete state.shortcutMode[chord]
-          } else {
-            state.shortcutMode[chord] = value
-          }
-          this.session.changed()
-        }}">
-          ${[
-            ...(chord === 'ctrl+d' ? [['automatic', 'Prefer editing text']] : []),
-            ['browser', 'Prefer Afterglow'],
-            ['site', 'Pass Through'],
-            ['both', 'Use Both']
-          ].map(
-            ([value, name]) => html`<option value="${value}"
-                ?selected="${value === (state.shortcutMode[chord] ?? (chord === 'ctrl+d' ? 'automatic' : 'browser'))}">${name}</option>`
-          )}
-        </select>
-        ${
-          state.shortcutMode[chord] === 'both'
-            ? html`<p>Press once to pass the key
-          through. Press twice quickly to run the Afterglow shortcut.</p>`
-            : nothing
-        }
-        <button ?disabled="${!state.alternateKeys[chord] && (!state.shortcutMode[chord] || (chord !== 'ctrl+d' && state.shortcutMode[chord] === 'browser'))}"
-            @click="${() => {
-              delete state.shortcutMode[chord]
-              delete state.alternateKeys[chord]
-              this.popup?.document.querySelector<HTMLSelectElement>('.key-detail select')?.focus()
-              this.session.changed()
-            }}">
-          Reset Shortcut to Default</button>
-      </div>`
-  }
-
   private destination(route?: Route) {
     const state = this.session.state
     const current = route ? route.destination : state.fallback
@@ -588,7 +461,7 @@ export class Preferences {
             Air Traffic Control ${icon('next')}</button>`
       }
       case 'Shortcuts': {
-        return this.keyList()
+        return this.shortcuts.render()
       }
       case 'Extensions': {
         return this.extensions.settings()

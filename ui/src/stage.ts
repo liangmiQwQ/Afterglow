@@ -81,10 +81,6 @@ function toolbarColor(color?: string) {
   return `--page-color:${color};color-scheme:${light ? 'light' : 'dark'}`
 }
 
-export function developer(session: Session, tab: Entry) {
-  return session.developerEnabled(tab)
-}
-
 function historyButton(session: Session, page: LivePage | undefined, back: boolean) {
   const title = back ? 'Back  ⌘[' : 'Forward  ⌘]'
   const show = async (target: HTMLButtonElement) => {
@@ -159,6 +155,7 @@ export function navigation(session: Session, tab?: Entry, compact = false) {
 export class Stage {
   adding = false
   fullscreen = false
+  positioning = false
   private readonly hints = new Map<
     LivePage,
     {
@@ -275,7 +272,7 @@ export class Stage {
       const area = `(100% - ${gaps}px)`
       const origin = (fraction: number) => `${axis}:calc(${area} * ${fraction} + ${inset}px);`
       const bounds = `${origin(start)}${extent}:calc(${area} * ${size});`
-      const dev = developer(session, tab)
+      const dev = session.developerEnabled(tab)
       const visible =
         !this.fullscreen && (dev || split || Boolean(this.expanded) || session.state.toolbar)
       return {
@@ -338,6 +335,7 @@ export class Stage {
   }
 
   sync() {
+    this.positioning = false
     const session = this.session
     if (this.expanded !== session.active || !session.active?.split || this.adding || session.peek) {
       this.expanded = undefined
@@ -419,6 +417,8 @@ export class Stage {
         view.setPeekEnabled(allowPeek)
       }
       if (page.visible !== show || (changed && show)) {
+        // The next draw enables transitions once a newly visible pane has bounds.
+        this.positioning ||= show && !page.visible
         if (!show || tab !== session.focused) {
           view.setActive(false)
         }

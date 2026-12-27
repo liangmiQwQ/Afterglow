@@ -82,3 +82,30 @@ it('allows reentrant invalidation and isolates popup clocks', () => {
   assert.equal(count, 2)
   assert.ok(!task.pending)
 })
+
+it('updates each dirty row once unless a full draw takes over the frame', () => {
+  const clock = fakeClock()
+  const paints: (string[] | undefined)[] = []
+  const frame = frameTask<string>(tabs => {
+    paints.push(tabs && [...tabs])
+    if (tabs?.has('first')) {
+      frame.request('next')
+    }
+  }, clock)
+  frame.request('first')
+  frame.request('first')
+  frame.request('second')
+  clock.tick()
+  clock.tick()
+  assert.deepEqual(paints, [['first', 'second'], ['next']])
+
+  frame.request('before')
+  frame.request()
+  frame.request('after')
+  frame.flush()
+  frame.request('cancelled')
+  frame.cancel()
+  frame.request('last')
+  clock.tick()
+  assert.deepEqual(paints.slice(2), [undefined, ['last']])
+})

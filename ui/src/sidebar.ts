@@ -4,15 +4,7 @@
 // Found in the LICENSE file.
 
 import { isMac } from 'chrome://resources/js/platform.js'
-import {
-  Directive,
-  directive,
-  html,
-  noChange,
-  nothing,
-  render,
-  repeat
-} from 'chrome://resources/lit/v3_0/lit.rollup.js'
+import { html, nothing, render, repeat } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import type { ThemeBlend } from './appearance.js'
@@ -46,7 +38,8 @@ import {
   removeFavorites,
   visibleTabs
 } from './sidebar_order.js'
-import { developer, glyph, host, navigation } from './stage.js'
+import { glyph, host, navigation } from './stage.js'
+import { tabRows } from './tab_rows.js'
 import type { Entry, Folder, Space, WorkspaceOutline } from './workspace.js'
 import {
   address,
@@ -71,23 +64,6 @@ import {
 
 type Named = Entry | Folder | Space
 type Insertion = 'before' | 'after' | 'inside'
-
-// Store inputs on the keyed part, so remounts always render.
-// Synchronous directives need no connection tracking for removed items.
-const stableRow = directive(
-  class extends Directive {
-    private previous?: unknown[]
-
-    override render(inputs: unknown[] | undefined, draw: () => TemplateResult) {
-      const last = this.previous
-      if (last && inputs?.every((value, index) => value === last[index])) {
-        return noChange
-      }
-      this.previous = inputs
-      return draw()
-    }
-  }
-)
 
 // A new Space takes a longer pull than a switch, measured before edge resistance.
 const newSpaceDistance = 144
@@ -134,6 +110,7 @@ function folderSymbol(folder: Folder) {
 }
 
 export class Sidebar {
+  private readonly tabRows: ReturnType<typeof tabRows>
   readonly players: ReturnType<typeof mediaPlayers>
   sidePanelWidth = 0
   emptyCanvas = false
@@ -164,6 +141,7 @@ export class Sidebar {
   private readonly scrollPositions = new Map<string, number>()
   private spaceIndex = 0
   private spaceId = ''
+  private selectionSize = 0
   private edgeTimer?: ReturnType<typeof globalThis.setTimeout>
   private watchingEdge = false
   private gesture?: {
@@ -195,7 +173,12 @@ export class Sidebar {
     private readonly addSplit: () => void,
     private readonly notify: (message: string) => void
   ) {
-    this.players = mediaPlayers(session, refresh)
+    this.tabRows = tabRows(
+      session,
+      () => Boolean(this.editing),
+      (tab, active) => this.tab(tab, active)
+    )
+    this.players = mediaPlayers(session)
     globalThis.addEventListener('keydown', updateCommandKey)
     globalThis.addEventListener('keyup', updateCommandKey)
     globalThis.addEventListener('blur', () => {
@@ -526,7 +509,10 @@ export class Sidebar {
     copy.style.setProperty('--tint', tint)
     copy.inert = true
     copy.ariaHidden = 'true'
-    render(this.outline(space, workspaceOutline(this.session.state, space.id)), copy)
+    // The swipe preview is a snapshot. It must not subscribe to live row updates.
+    render(this.outline(space, workspaceOutline(this.session.state, space.id)), copy, {
+      isConnected: false
+    })
     document.querySelector('.list-area')!.append(copy)
     const scrollTop = this.scrollPositions.get(space.id)
     if (scrollTop) {
@@ -733,6 +719,28 @@ export class Sidebar {
     })
   }
 
+  refreshTabs(tabs: ReadonlySet<Entry>) {
+    // Switching canvases or cancelling a close can change the sidebar before native focus returns.
+    const { state, selected } = this.session
+    if (this.spaceId !== state.current || this.selectionSize !== selected.size) {
+      return false
+    }
+    // Edits, gestures and previews can show additional copies of a tab.
+    if (this.editing || this.drag || this.gesture || this.previewOpen || this.panels.open) {
+      return false
+    }
+    if (!this.tabRows.refresh(tabs)) {
+      return false
+    }
+    this.players.render()
+    // Media cards can change the height available to the scroll area.
+    const rows = document.querySelector<HTMLElement>('.outline:not(.outgoing) .rows')
+    if (rows) {
+      this.checkScroll(rows)
+    }
+    return true
+  }
+
   beforeRender(insertionUntil: number) {
     const { state, active } = this.session
     const anchor = this.popover?.folder
@@ -787,6 +795,7 @@ export class Sidebar {
     }
     const rows = list.querySelector<HTMLElement>('.rows')!
     this.spaceIndex = index
+    this.selectionSize = session.selected.size
     if (this.spaceId !== session.current.id) {
       this.spaceId = session.current.id
       rows.scrollTop = this.scrollPositions.get(session.current.id) ?? 0
@@ -1920,7 +1929,7 @@ export class Sidebar {
     const page = session.live(tab)
     const active = current === tab
     const selected = session.selected.has(tab) || active
-    const dev = !tab.split && developer(session, tab)
+    const dev = !tab.split && session.developerEnabled(tab)
     const host =
       tab.split && !tab.name && !tab.original && /^https?:/.test(tab.url)
         ? pageLabel(tab.url)
@@ -2007,7 +2016,7 @@ export class Sidebar {
           }
         }}"
         @contextmenu="${(e: MouseEvent) => this.menu.show(e, this.tabActions(tab, true))}">
-      ${dev && active && !tab.split ? dashes(11) : nothing}
+      ${dev && active ? dashes(11) : nothing}
       ${tab.original ? html`<span class="pin-icon">${favicon(tab)}</span>` : favicon(tab)}
       ${audio && !this.editing ? html`<span class="tab-audio">${mute}</span>` : nothing}
       ${compactPath ? html`<span class="breadcrumb">${path.at(-1)?.name} /</span>` : nothing}
@@ -2050,50 +2059,6 @@ export class Sidebar {
             : nothing
       }
     </div>`
-  }
-
-  private listRow(tab: Entry, active?: Entry) {
-    const session = this.session
-    const page = session.live(tab)
-    // Active rows can show Peek, hints or live editors. System symbols load asynchronously.
-    const dynamic = active === tab || Boolean(this.editing) || tab.customIcon?.startsWith('sf:')
-    const inputs = dynamic
-      ? undefined
-      : [
-          tab,
-          tab.id,
-          tab.section,
-          tab.split,
-          tab.url,
-          tab.name,
-          tab.title,
-          tab.icon,
-          tab.customIcon,
-          tab.original,
-          tab.unread,
-          page,
-          page?.audible,
-          page?.muted,
-          page?.media?.playback.playing,
-          session.developerEnabled(tab),
-          session.limited,
-          session.selected.has(tab),
-          session.selected.size > 1
-        ]
-    return stableRow(inputs, () => this.tab(tab, active))
-  }
-
-  private rows(tabs: Entry[], active: Entry | undefined, { splits }: WorkspaceOutline) {
-    return repeat(
-      tabs.filter(t => !t.split || splits.get(t.split)![0] === t),
-      t => t.split || t.id,
-      t =>
-        t.split
-          ? html`<div class="group" aria-pressed="${active?.split === t.split}">
-        ${splits.get(t.split)!.map(p => this.listRow(p, active))}
-      </div>`
-          : this.listRow(t, active)
-    )
   }
 
   get previewOpen() {
@@ -2198,6 +2163,7 @@ export class Sidebar {
     active: Entry | undefined,
     path: Folder[]
   ): TemplateResult {
+    const children = folder.expanded && outline.children.get(folder.id)
     const toggle = (expanded = !folder.expanded) => {
       if (performance.now() - this.lastDrop < 120 || this.editing) {
         return
@@ -2238,14 +2204,14 @@ export class Sidebar {
         ${this.title(folder)}
       </div>
       <div class="nested">
+        ${folder.expanded ? this.tabRows.list(outline.pins.get(folder.id), active, outline) : nothing}
         ${
-          folder.expanded
-            ? html`${this.rows(outline.pins.get(folder.id) ?? [], active, outline)}
-          ${repeat(
-            outline.children.get(folder.id) ?? [],
-            f => f.id,
-            f => this.folder(f, outline, active, path)
-          )}`
+          children
+            ? repeat(
+                children,
+                f => f.id,
+                f => this.folder(f, outline, active, path)
+              )
             : nothing
         }
         ${!folder.expanded && active && path.includes(folder) ? this.tab(active, active, active.folder !== folder.id) : nothing}
@@ -2260,7 +2226,7 @@ export class Sidebar {
     const active = space === session.current ? session.active : tabs.find(t => t.id === space.last)
     const path = active?.folder ? pathToFolder(state, active.folder) : []
     const collapsed = space === session.current && session.pinnedCollapsed
-    const pins = outline.pins.get('') ?? []
+    const pins = outline.pins.get('')
     const folders = outline.children.get('') ?? []
     const clear =
       today.length > 0
@@ -2298,7 +2264,7 @@ export class Sidebar {
             </div>`
                 : nothing
             }
-            ${collapsed ? html`<button class="row" @click="${() => session.togglePinned()}">${icon('forward', 14)} Pinned Tabs</button>` : this.rows(pins, active, outline)}
+            ${collapsed ? html`<button class="row" @click="${() => session.togglePinned()}">${icon('forward', 14)} Pinned Tabs</button>` : this.tabRows.list(pins, active, outline)}
             ${repeat(
               collapsed ? [] : folders,
               f => f.id,
@@ -2314,7 +2280,7 @@ export class Sidebar {
             }}">
               ${icon('plus', 17)}<span class="new-label">New Tab</span><span class="paste-label">Paste and Go</span>
             </button>
-            ${this.rows(today, active, outline)}
+            ${this.tabRows.list(today, active, outline)}
           </div>
           <span class="scroll-thumb" aria-hidden="true" @pointerdown="${(e: PointerEvent) => this.dragThumb(e)}"></span>
           ${
@@ -2335,7 +2301,7 @@ export class Sidebar {
     const { favorites } = outline
     return favorites.length > 0
       ? html`<div class="tiles" data-drop="favorite">
-        ${this.rows(favorites, this.session.active, outline)}</div>`
+        ${this.tabRows.list(favorites, this.session.active, outline)}</div>`
       : nothing
   }
 
@@ -2382,14 +2348,14 @@ export class Sidebar {
     const showPins = split
       ? state.docked || this.overlay
       : !state.toolbar && (!tab || !session.developerEnabled(tab))
-    const toolbar = state.toolbar && (!tab || !developer(session, tab)) && !session.peek
+    const toolbar = state.toolbar && (!tab || !session.developerEnabled(tab)) && !session.peek
     const offerFavorite =
       this.drag &&
       !this.drag.folder &&
       !session.limited &&
       !state.invitation &&
       outline.favorites.length === 0
-    const showReloadMenu = !compact && !split && tab && developer(session, tab)
+    const showReloadMenu = !compact && !split && tab && session.developerEnabled(tab)
     const toggle = compact
       ? nothing
       : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)
