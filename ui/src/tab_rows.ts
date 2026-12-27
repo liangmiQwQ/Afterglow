@@ -1,4 +1,3 @@
-// oxlint-disable max-classes-per-file -- Lit requires a directive class.
 // Copyright 2026 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.

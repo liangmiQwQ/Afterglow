@@ -17,6 +17,15 @@ const nativeModules = [
 ]
 
 export default liangmi({
+  lint: [
+    {
+      files: ['src/**/*.ts'],
+      rules: {
+        'max-classes-per-file': 'off',
+        'typescript/parameter-properties': 'off'
+      }
+    }
+  ],
   test: {
     environment: 'node',
     alias: {

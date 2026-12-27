@@ -2,7 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
-// oxlint-disable max-classes-per-file, typescript/parameter-properties -- Keep injected window actions explicit.
 import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import { browserProxyFactory, SecurityIcon } from './browser.mojom-webui.js'
