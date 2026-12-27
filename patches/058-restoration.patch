@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943b4b41a20 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942eb69fa030 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,4720 @@
+@@ -2,207 +2,4759 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -3157,6 +3157,45 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
 +  return settings;
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ShortcutSearchKeepsSelection) {
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell->web_ui()->GetWebContents(),
++                                       ":root.ready .new"));
++  auto* popup = OpenWorkspaceSettings(shell, "keyboard-shortcuts");
++  ASSERT_TRUE(popup);
++  ASSERT_TRUE(WaitForWorkspaceSelector(popup, ".commands input"));
++  ASSERT_TRUE(content::ExecJs(popup, R"JS({
++    const search = document.querySelector('.commands input');
++    search.focus();
++    search.value = 'Copy URL';
++    search.dispatchEvent(new Event('input'));
++  })JS"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      popup, ".command-scroll button:nth-child(2):last-child"));
++  EXPECT_EQ(true, content::EvalJs(popup, R"JS(
++    document.activeElement === document.querySelector('.commands input')
++  )JS"));
++  ASSERT_TRUE(content::ExecJs(popup, R"JS(
++    document.querySelector('.command-scroll button:last-child').click()
++  )JS"));
++  constexpr char kSelected[] =
++      ".command-scroll button:last-child[aria-pressed=true]";
++  ASSERT_TRUE(WaitForWorkspaceSelector(popup, kSelected));
++  ASSERT_TRUE(content::ExecJs(
++      popup, "document.querySelector('#pane-General').click()"));
++  ASSERT_TRUE(
++      WaitForWorkspaceSelector(popup, "#pane-General[aria-selected=true]"));
++  ASSERT_TRUE(content::ExecJs(
++      popup, "document.querySelector('#pane-Shortcuts').click()"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(popup, kSelected));
++  EXPECT_EQ("Copy URL",
++            content::EvalJs(popup,
++                            "document.querySelector('.commands input').value"));
++  EXPECT_EQ("Copy URL as Markdown",
++            content::EvalJs(
++                popup, "document.querySelector('.key-detail h3').textContent"));
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ProfileSettingsKeepWorkspace) {
 +  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
 +  auto* workspace = shell->web_ui()->GetWebContents();
@@ -4922,7 +4961,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +4902,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +4941,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5595,7 +5634,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5555,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5594,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -5620,7 +5659,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5579,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5618,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -5629,7 +5668,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5588,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5627,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -5658,7 +5697,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +5741,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +5780,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -5676,7 +5715,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..4ce8c7f4766a082a92125130d56e0943
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +5780,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +5819,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
