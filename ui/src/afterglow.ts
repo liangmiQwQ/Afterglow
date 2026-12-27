@@ -16,7 +16,7 @@ import type { PeekRequest } from './browser.mojom-webui.js'
 import { browserProxyFactory, FullscreenContext } from './browser.mojom-webui.js'
 import { CommandBar } from './command_bar.js'
 import type { Action } from './controls.js'
-import { button, ContextMenu, favicon, icon, loadSymbols } from './controls.js'
+import { ContextMenu, loadSymbols } from './controls.js'
 import { Extensions } from './extensions.js'
 import { frameTask, itemFrameTask } from './frame_task.js'
 import { Panels } from './panels.js'
@@ -27,6 +27,7 @@ import { keys, shortcutConflict } from './shortcuts.js'
 import { setCommandHeld, Sidebar } from './sidebar.js'
 import { reducedMotion } from './sidebar_motion.js'
 import { Stage } from './stage.js'
+import { tabSwitcher, toast } from './window_overlays.js'
 import type { Entry, WorkspaceOutline } from './workspace.js'
 import {
   cleaned,
@@ -724,7 +725,7 @@ function refreshSwitcher() {
 
 function drawSwitcher() {
   switcherFrame.cancel()
-  render(switchVisible ? switcher() : nothing, switcherArea)
+  render(switchVisible ? tabSwitcher(session, previews, switcherActions) : nothing, switcherArea)
   if (switchVisible) {
     const selected = switcherArea.querySelector<HTMLElement>('.switcher [aria-pressed="true"]')
     if (selected && selected !== document.activeElement) {
@@ -734,45 +735,18 @@ function drawSwitcher() {
   }
 }
 
-function switcher() {
-  const recent = session.switchable
-  const groups = recent.some(tab => tab.split)
-    ? Map.groupBy(state.tabs, tab => tab.split)
-    : undefined
-  return html`<div class="scrim" @pointerdown="${() => endSwitch(false)}">
-    <div class="switcher floating" role="dialog" aria-label="Tab Switcher" aria-modal="true"
-      @keydown="${(e: KeyboardEvent) => {
-        if (['ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) {
-          e.preventDefault()
-          switchRecent(e.key === 'ArrowLeft' || e.shiftKey ? -1 : 1)
-        }
-      }}"
-      @pointerdown="${(e: Event) => e.stopPropagation()}">
-      ${recent.map((tab, i) => {
-        const panes = tab.split ? groups!.get(tab.split)! : [tab]
-        return html`
-        <button tabindex="${switchIndex === i ? 0 : -1}" aria-pressed="${switchIndex === i}" @pointermove="${() => {
-          if (switchIndex !== i) {
-            switchIndex = i
-            refreshSwitcher()
-          }
-        }}" @click="${() => {
-          switchIndex = i
-          endSwitch(true)
-        }}">
-          <div class="thumbnail">${
-            tab.split
-              ? panes.map(pane => favicon(pane))
-              : previews.has(tab)
-                ? html`<img src="${previews.get(tab)}" draggable="false" alt="">`
-                : favicon(tab)
-          }</div>
-          <span>${panes.map(label).join(' | ')}</span>
-          <small>${tab.split ? `${panes.length} panes` : tab.section === 'favorite' ? 'Favorites' : state.spaces.find(s => s.id === tab.space)?.name}</small>
-        </button>`
-      })}
-    </div>
-  </div>`
+const switcherActions = {
+  index: () => switchIndex,
+  move: switchRecent,
+  select(index: number, commit: boolean) {
+    switchIndex = index
+    if (commit) {
+      endSwitch(true)
+    } else {
+      refreshSwitcher()
+    }
+  },
+  close: endSwitch
 }
 
 function changeSpace(delta: number) {
@@ -1202,7 +1176,7 @@ function draw() {
     html`
     ${state.topDrag && !little && !stage.fullscreen ? html`<div class="window-grip"></div>` : nothing}
     ${sidebar.render(outline, stage.adding)}
-    ${little ? stage.littleBar() : nothing}
+    ${little ? stage.toolbars.littleBar() : nothing}
     ${
       !little && ((!state.docked && !sidebar.overlay) || panels.library || stage.fullscreen)
         ? html`<span class="popup-anchor profile-anchor" aria-hidden="true"></span>`
@@ -1215,32 +1189,18 @@ function draw() {
     ${switcherArea}
     ${sidebar.dragPreview()}
     ${session.storageError ? html`<div class="destination storage-error" role="alert">${session.storageError}</div>` : nothing}
-    <div role="status" aria-atomic="true" class="toast ${notice.zoom ? 'zoom' : ''}" style="--bar:${stage.toolbarHeight(slots)}px" ?data-visible=${notice.visible}
-        ?data-cleared=${Boolean(notice.undo)}
-        ?data-developer=${notice.developerHint}
-        ?inert=${!notice.visible} @pointerleave=${dismissNoticeSoon} @focusout=${dismissNoticeSoon}>
-      ${notice.removedTrackers ? icon('shield', 15, true) : nothing}
-      ${notice.text}
-      ${
-        notice.developerHint
-          ? html`<button class="shortcut-settings"
-        @click="${() => {
-          dismissNotice()
-          panels.preferences.showShortcuts('ctrl+d')
-        }}">Change Keyboard Shortcut…</button>`
-          : nothing
-      }
-      ${
-        notice.undo && session.canUndoArchive
-          ? html`<button class="undo" aria-keyshortcuts="Meta+Z"
-                aria-label="Undo clearing ${notice.count} ${notice.count === 1 ? 'tab' : 'tabs'}" @click="${() => {
-                  notice.undo?.()
-                  dismissNotice()
-                }}">Use <kbd>⌘Z</kbd> to undo.</button>`
-          : nothing
-      }
-      ${notice.url ? button('share', 'Share Link', () => handler.shareLink(notice.url), false, 18, true) : nothing}
-    </div>
+    ${toast(notice, stage.toolbarHeight(slots), Boolean(notice.undo && session.canUndoArchive), {
+      dismissSoon: dismissNoticeSoon,
+      shortcuts: () => {
+        dismissNotice()
+        panels.preferences.showShortcuts('ctrl+d')
+      },
+      undo: () => {
+        notice.undo?.()
+        dismissNotice()
+      },
+      share: () => handler.shareLink(notice.url)
+    })}
   `,
     chromeArea
   )

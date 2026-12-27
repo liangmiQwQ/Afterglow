@@ -4,22 +4,13 @@
 // Found in the LICENSE file.
 
 import { isMac } from 'chrome://resources/js/platform.js'
-import { html, nothing, render, repeat } from 'chrome://resources/lit/v3_0/lit.rollup.js'
-import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
+import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 
 import type { ThemeBlend } from './appearance.js'
 import { outlinePalette } from './appearance.js'
 import { browserProxyFactory, SidebarSwipePhase } from './browser.mojom-webui.js'
 import type { Action, ContextMenu, PointerPosition } from './controls.js'
-import {
-  endResize,
-  trackPointer,
-  button,
-  favicon,
-  icon,
-  shareAction,
-  symbolIcon
-} from './controls.js'
+import { endResize, trackPointer, button, icon, shareAction, symbolIcon } from './controls.js'
 import { frameTask } from './frame_task.js'
 import { mediaPlayers } from './media_player.js'
 import type { Panels } from './panels.js'
@@ -37,8 +28,11 @@ import {
   removeFavorites,
   visibleTabs
 } from './sidebar_order.js'
-import { developer, glyph, host, navigation } from './stage.js'
-import { dashes, tabRows } from './tab_rows.js'
+import { sidebarTree } from './sidebar_tree.js'
+import type { SidebarDrag } from './sidebar_view.js'
+import { dragPreview, renameField, folderSearch, sidebarAddress } from './sidebar_view.js'
+import { tabRows } from './tab_rows.js'
+import { developer, glyph, navigation } from './toolbar.js'
 import type { Entry, Folder, Space, WorkspaceOutline } from './workspace.js'
 import {
   address,
@@ -83,32 +77,15 @@ function pointerInSidebar() {
   return Boolean(document.querySelector('aside:hover, .edge:hover'))
 }
 
-function folderSymbol(folder: Folder) {
-  return html`<span class="folder-symbol" aria-hidden="true">
-    ${
-      symbolIcon(folder.icon) ||
-      html`<svg viewBox="0 0 22 20" width="21" height="20">
-      <path d="M2 16.8.4 4.1q-.2-1.7 1.5-1.7h4.6q1.2 0 2.3 1l1.3 1H17q1.6 0 1.6 1.6v10.8Z"
-        fill="currentColor" fill-opacity=".53" stroke="currentColor" stroke-width="1.15" />
-      <g class="flap">
-        <rect x="2" y="6" width="17" height="12" rx="1.6" stroke="currentColor"
-          stroke-width="1.15" fill="color-mix(in srgb, var(--accent) 12%, var(--panel))" />
-        <path d="M6.6 11.8h.1m3.7 0h.1m3.7 0h.1"
-          stroke="currentColor" stroke-width="2.3" stroke-linecap="round" opacity="${folder.expanded ? 0 : 1}" />
-      </g>
-    </svg>`
-    }
-  </span>`
-}
-
 export class Sidebar {
   private readonly tabRows: ReturnType<typeof tabRows>
+  private readonly tree: ReturnType<typeof sidebarTree>
   readonly players: ReturnType<typeof mediaPlayers>
   sidePanelWidth = 0
   emptyCanvas = false
   temporaryOverlay = false
   editing?: Named
-  drag?: { tabs: Entry[]; folder?: Folder; x: number; y: number; external?: boolean }
+  drag?: SidebarDrag
   private editingAddress = false
   private readonly motion = sidebarMotion()
   private scrollTimer?: ReturnType<typeof globalThis.setTimeout>
@@ -172,6 +149,40 @@ export class Sidebar {
       rename: tab => this.rename(tab),
       click: (event, tab) => this.click(event, tab),
       menu: (event, tab) => this.menu.show(event, this.tabActions(tab, true))
+    })
+    this.tree = sidebarTree(session, this.tabRows, menu, {
+      editing: () => Boolean(this.editing),
+      title: item => this.title(item),
+      rename: item => this.rename(item),
+      toggleFolder: (folder, expanded) => {
+        if (performance.now() - this.lastDrop < 120 || this.editing) {
+          return
+        }
+        folder.expanded = expanded
+        session.changed()
+      },
+      schedulePreview: (event, folder) => this.schedulePreview(event, folder),
+      leavePreview: () => this.leavePreview(),
+      lift: (event, folder) => this.lift(event, folder),
+      folderMenu: (event, folder) => this.folderMenu(event, folder),
+      spaceMenu: event => this.spaceMenu(event),
+      scroll: (space, rows) => {
+        if (space !== session.current) {
+          return
+        }
+        this.scrollPositions.set(space.id, rows.scrollTop)
+        this.checkScroll(rows, true)
+      },
+      newTab: event => {
+        if (commandOnly(event)) {
+          void this.pasteURL()
+        } else {
+          this.command(false)
+        }
+      },
+      dragThumb: event => this.dragThumb(event),
+      offscreen: () => this.offscreen,
+      revealActive: () => this.revealActive()
     })
     this.players = mediaPlayers(session)
     globalThis.addEventListener('keydown', updateCommandKey)
@@ -505,7 +516,7 @@ export class Sidebar {
     copy.inert = true
     copy.ariaHidden = 'true'
     // The swipe preview is a snapshot. It must not subscribe to live row updates.
-    render(this.outline(space, workspaceOutline(this.session.state, space.id)), copy, {
+    render(this.tree.spaceOutline(space, workspaceOutline(this.session.state, space.id)), copy, {
       isConnected: false
     })
     document.querySelector('.list-area')!.append(copy)
@@ -854,14 +865,7 @@ export class Sidebar {
       this.editing = undefined
       this.session.changed()
     }
-    return html`<input id="rename" aria-label="${pin ? 'Pinned URL' : 'Rename'}" .value="${pin ? pin.original : title}"
-        maxlength="${pin ? 8192 : 100}" @input="${(e: Event) => (e.target as HTMLInputElement).setCustomValidity('')}" @blur="${save}" @click="${(e: Event) => e.stopPropagation()}"
-        @keydown="${(e: KeyboardEvent) => {
-          if (e.key === 'Enter' && !e.isComposing) {
-            e.stopPropagation()
-            save(e)
-          }
-        }}">`
+    return renameField(title, pin, save)
   }
 
   // Read only after a Paste command, never on hover or menu open.
@@ -1883,34 +1887,13 @@ export class Sidebar {
     if (!drag) {
       return nothing
     }
-    if (drag.external) {
-      const offset = this.onRight ? `right:${innerWidth - drag.x + 10}px` : `left:${drag.x + 10}px`
-      return html`<div class="favorite-badge" aria-hidden="true"
-          style="${offset};top:${drag.y + 10}px">${icon('star', 11)}</div>`
-    }
-    return html`${
-      this.pageEdge
-        ? html`<div class="page-drop ${this.pageEdge}" style="--share:${this.pageShare}" aria-hidden="true"></div>`
-        : nothing
-    }<div class="lift" aria-hidden="true"
-        style="transform:${this.dragTransform(drag)};--grab-x:${this.grab.x}px;--grab-y:${this.grab.y}px">
-      <div class="favorite-badge">${icon('star', 11)}</div>
-      ${
-        drag.folder
-          ? html`<div class="lift-card">
-        ${folderSymbol(drag.folder)}<span>${drag.folder.name}</span>
-      </div>`
-          : drag.tabs
-              .slice(0, 3)
-              .toReversed()
-              .map(
-                tab => html`<div class="lift-card">
-        ${favicon(tab)}<span>${label(tab)}</span>
-      </div>`
-              )
-      }
-      ${drag.tabs.length > 1 ? html`<b>${drag.tabs.length}</b>` : nothing}
-    </div>`
+    return dragPreview(drag, {
+      onRight: this.onRight,
+      transform: () => this.dragTransform(drag),
+      grab: this.grab,
+      pageEdge: this.pageEdge,
+      pageShare: this.pageShare
+    })
   }
 
   get previewOpen() {
@@ -1975,25 +1958,16 @@ export class Sidebar {
       this.hidePreview()
       void this.session.activate(tab)
     }
-    return html`<input type="search" aria-label="Search Folder" placeholder="Search ${folder.name}"
-      .value="${popup.query}"
-      @input="${(e: InputEvent) => {
-        popup.query = (e.target as HTMLInputElement).value
+    return folderSearch(
+      folder,
+      tabs,
+      popup.query,
+      queryText => {
+        popup.query = queryText
         this.refresh()
-      }}"
-      @keydown="${(e: KeyboardEvent) => {
-        if (e.key === 'Enter' && !e.isComposing && tabs[0]) {
-          open(tabs[0])
-        }
-      }}">
-      ${
-        tabs.length > 0
-          ? tabs.map(
-              t => html`<button title="${label(t)}" @click="${() => open(t)}">
-        ${favicon(t)}<span>${label(t)}</span></button>`
-            )
-          : html`<small>No tabs found</small>`
-      }`
+      },
+      open
+    )
   }
 
   private hoverPreview() {
@@ -2009,172 +1983,6 @@ export class Sidebar {
     </div>`
   }
 
-  private folder(
-    folder: Folder,
-    outline: WorkspaceOutline,
-    active: Entry | undefined,
-    path: Folder[]
-  ): TemplateResult {
-    const toggle = (expanded = !folder.expanded) => {
-      if (performance.now() - this.lastDrop < 120 || this.editing) {
-        return
-      }
-      folder.expanded = expanded
-      this.session.changed()
-    }
-    return html`<div class="branch">
-      <div class="row folder" data-drop="${folder.id}" role="button"
-          tabindex="0" aria-label="${folder.name}" aria-expanded="${folder.expanded}"
-          @pointerenter="${(e: PointerEvent) => this.schedulePreview(e, folder)}"
-          @pointerleave="${() => this.leavePreview()}"
-          @pointerdown="${(e: PointerEvent) => this.lift(e, folder)}"
-          @click="${(e: MouseEvent) => {
-            if (!e.metaKey && !e.shiftKey) {
-              toggle()
-            }
-          }}"
-          @keydown="${(e: KeyboardEvent) => {
-            if (this.editing || e.altKey || e.metaKey || e.ctrlKey) {
-              return
-            }
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              toggle()
-            } else if (e.key === 'ArrowRight' && folder.expanded) {
-              e.preventDefault()
-              const children = (e.currentTarget as HTMLElement).nextElementSibling
-              children?.querySelector<HTMLElement>('.row')?.focus()
-            } else if ((e.key === 'ArrowLeft' && folder.expanded) || e.key === 'ArrowRight') {
-              e.preventDefault()
-              toggle(e.key === 'ArrowRight')
-            }
-          }}"
-          @dblclick="${() => this.rename(folder)}"
-          @contextmenu="${(e: MouseEvent) => this.folderMenu(e, folder)}">
-        ${folderSymbol(folder)}
-        ${this.title(folder)}
-      </div>
-      <div class="nested">
-        ${
-          folder.expanded
-            ? html`${this.tabRows.list(outline.pins.get(folder.id) ?? [], active, outline)}
-          ${repeat(
-            outline.children.get(folder.id) ?? [],
-            f => f.id,
-            f => this.folder(f, outline, active, path)
-          )}`
-            : nothing
-        }
-        ${!folder.expanded && active && path.includes(folder) ? this.tabRows.row(active, active, active.folder !== folder.id) : nothing}
-      </div>
-    </div>`
-  }
-
-  private outline(space: Space, outline: WorkspaceOutline) {
-    const session = this.session
-    const state = session.state
-    const { tabs, today } = outline
-    const active = space === session.current ? session.active : tabs.find(t => t.id === space.last)
-    const path = active?.folder ? pathToFolder(state, active.folder) : []
-    const collapsed = space === session.current && session.pinnedCollapsed
-    const pins = outline.pins.get('') ?? []
-    const folders = outline.children.get('') ?? []
-    const clear =
-      today.length > 0
-        ? html`<button class="clear" aria-label="${session.incognito ? 'Close Other Tabs' : 'Archive All Today Tabs'}"
-          aria-disabled="${session.incognito && session.clearable.length === 0}"
-          @click="${() => session.clearToday()}">${session.limited ? nothing : icon('down', 12)}Clear
-          <span aria-hidden="true" class="clear-hint">Clear Today tabs${session.incognito ? nothing : html`<kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd>`}</span>
-          </button>`
-        : nothing
-    return html`
-        ${session.limited || outline.favorites.length > 0 ? nothing : this.invitation()}
-        ${
-          session.limited
-            ? nothing
-            : html`
-          <div class="heading" data-drop="pinned"
-              @dblclick="${() => this.rename(space)}">
-            ${symbolIcon(space.icon)}${this.title(space)}
-            ${button('dots', 'Space Options', (e: MouseEvent) => this.spaceMenu(e))}
-          </div>`
-        }
-        <div class="scroll-area">
-          <div class="rows" @scroll="${(e: Event) => {
-            if (space !== session.current) {
-              return
-            }
-            const rows = e.target as HTMLElement
-            this.scrollPositions.set(space.id, rows.scrollTop)
-            this.checkScroll(rows, true)
-          }}">
-            ${
-              session.limited
-                ? html`<div class="heading">
-              <span class="incognito">${session.blank ? 'Default' : html`${icon('private', 15)} Incognito`}</span>${clear}
-            </div>`
-                : nothing
-            }
-            ${collapsed ? html`<button class="row" @click="${() => session.togglePinned()}">${icon('forward', 14)} Pinned Tabs</button>` : this.tabRows.list(pins, active, outline)}
-            ${repeat(
-              collapsed ? [] : folders,
-              f => f.id,
-              f => this.folder(f, outline, active, path)
-            )}
-            ${today.length > 0 && !session.limited ? html`<div class="rule" data-drop="pinned">${clear}</div>` : nothing}
-            <button class="row new" data-drop="today" @click="${(event: MouseEvent) => {
-              if (commandOnly(event)) {
-                void this.pasteURL()
-              } else {
-                this.command(false)
-              }
-            }}">
-              ${icon('plus', 17)}<span class="new-label">New Tab</span><span class="paste-label">Paste and Go</span>
-            </button>
-            ${this.tabRows.list(today, active, outline)}
-          </div>
-          <span class="scroll-thumb" aria-hidden="true" @pointerdown="${(e: PointerEvent) => this.dragThumb(e)}"></span>
-          ${
-            space === session.current && this.offscreen
-              ? html`<button class="reveal ${this.offscreen > 0 ? 'below' : ''}"
-                title="Reveal Current Tab" aria-label="Reveal Current Tab" @click="${() => this.revealActive()}">
-              ${icon(this.offscreen > 0 ? 'down' : 'up', 17)}
-            </button>`
-              : nothing
-          }
-        </div>`
-  }
-
-  private tiles(outline: WorkspaceOutline) {
-    if (this.session.limited) {
-      return nothing
-    }
-    const { favorites } = outline
-    return favorites.length > 0
-      ? html`<div class="tiles" data-drop="favorite">
-        ${this.tabRows.list(favorites, this.session.active, outline)}</div>`
-      : nothing
-  }
-
-  private invitation() {
-    const state = this.session.state
-    if (!state.invitation) {
-      return nothing
-    }
-    const hide = () => {
-      state.invitation = false
-      this.session.changed()
-    }
-    return html`<div class="invite" data-drop="favorite"
-        @contextmenu="${(e: MouseEvent) =>
-          this.menu.show(e, [{ title: 'Close Favorites Invitation', run: hide }])}">
-      ${dashes()}
-      ${button('close', 'Hide Invitation', hide, false, 12)}
-      <span>${icon('star', 12)}</span><b>Drag to add Favorites</b>
-      Favorites keep your most<br>used sites and apps close
-    </div>`
-  }
-
   private reloadMenu(e: MouseEvent, tab: Entry) {
     const session = this.session
     const page = session.live(tab)
@@ -2187,6 +1995,69 @@ export class Sidebar {
         run: () => session.toggleDeveloper(tab)
       }
     ])
+  }
+
+  private header(tab: Entry | undefined, compact: boolean, split: boolean, toolbar: boolean) {
+    const { session } = this
+    const showReloadMenu = !compact && !split && tab && developer(session, tab)
+    const toggle = compact
+      ? nothing
+      : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)
+    const actions = html`
+        ${split || toolbar ? nothing : navigation(session, tab, compact)}
+        ${
+          showReloadMenu
+            ? html`<button class="reload-options" title="Reload Options"
+            aria-label="Reload Options" @click="${(e: MouseEvent) => this.reloadMenu(e, tab)}">
+          ${glyph('disclosure', 13)}
+        </button>`
+            : nothing
+        }
+        ${compact && !split ? button('dots', 'More', (e: MouseEvent) => this.createMenu(e)) : nothing}
+    `
+    return html`<header>
+        ${this.onRight ? actions : toggle}
+        <div class="spacer"></div>
+        ${this.onRight ? toggle : actions}
+      </header>`
+  }
+
+  private footer() {
+    const { session } = this
+    const { state } = session
+    const toggleLibrary = () => {
+      this.panels.showLibrary(session.incognito ? 'Downloads' : undefined)
+    }
+    return html`<footer>
+        <button class="icon library-button" aria-label="${session.incognito ? 'Downloads' : 'Library  ⇧⌘L'}" title="${this.panels.shelf.progressTitle}"
+          aria-description="${this.panels.shelf.progressTitle}"
+          @pointerenter="${(e: PointerEvent) => this.schedulePreview(e)}"
+          @pointerleave="${() => this.leavePreview()}"
+          @click="${toggleLibrary}">
+          ${icon('library', 19)}
+          ${this.panels.shelf.indicator()}
+        </button>
+        <div class="dock">
+          ${
+            session.limited
+              ? nothing
+              : state.spaces.map(
+                  s => html`<button title="${s.name}" aria-label="${s.name}"
+              data-drop="${s.id}" aria-current="${s === session.current}"
+              @contextmenu="${(e: MouseEvent) => this.spaceMenu(e, s)}"
+              @click="${() => {
+                this.panels.close()
+                void session.switchSpace(s)
+              }}">
+            ${symbolIcon(s.icon) || html`<span></span>`}
+          </button>`
+                )
+          }
+        </div>
+        <button class="icon create-button" title="Create" aria-label="Create" aria-haspopup="menu"
+            aria-expanded="${this.menu.items === this.createItems}"
+            @click="${(e: MouseEvent) => this.createMenu(e)}">${icon('plus', 19)}</button>
+      </footer>`
   }
 
   render(outline: WorkspaceOutline, addingSplit = false) {
@@ -2206,25 +2077,6 @@ export class Sidebar {
       !session.limited &&
       !state.invitation &&
       outline.favorites.length === 0
-    const showReloadMenu = !compact && !split && tab && developer(session, tab)
-    const toggle = compact
-      ? nothing
-      : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)
-    const actions = html`
-        ${split || toolbar ? nothing : navigation(session, tab, compact)}
-        ${
-          showReloadMenu
-            ? html`<button class="reload-options" title="Reload Options"
-            aria-label="Reload Options" @click="${(e: MouseEvent) => this.reloadMenu(e, tab)}">
-          ${glyph('disclosure', 13)}
-        </button>`
-            : nothing
-        }
-        ${compact && !split ? button('dots', 'More', (e: MouseEvent) => this.createMenu(e)) : nothing}
-    `
-    const toggleLibrary = () => {
-      this.panels.showLibrary(session.incognito ? 'Downloads' : undefined)
-    }
     return html`<aside class="${compact ? 'compact' : ''} ${addingSplit ? 'adding-split' : ''}"
         aria-label="Sidebar" ?inert="${this.panels.library || (!state.docked && !this.overlay)}"
         @dblclick="${(e: MouseEvent) => {
@@ -2259,46 +2111,16 @@ export class Sidebar {
                 }
               }
         }">
-      <header>
-        ${this.onRight ? actions : toggle}
-        <div class="spacer"></div>
-        ${this.onRight ? toggle : actions}
-      </header>
+      ${this.header(tab, compact, split, toolbar)}
       ${
         this.panels.draft
           ? this.panels.form()
           : html`
-        <div ?hidden="${toolbar}" class="address ${tab ? '' : 'empty'}" id="address" @contextmenu="${(
-          e: MouseEvent
-        ) => {
-          if (tab) {
-            this.panels.site.addressMenu(e, tab, this.copy)
-          } else {
-            e.preventDefault()
-          }
-        }}">
-          <button id="locationIcon" class="icon" title="${tab ? 'Site Controls' : ''}" aria-label="${tab ? 'Site Controls' : 'Search'}"
-              aria-haspopup="dialog" aria-expanded="${this.panels.site.open}" ?disabled="${!tab}"
-              @click="${(e: MouseEvent) => this.panels.site.show(e)}">
-            <span data-extension-anchor="">${tab ? glyph('site', 18) : icon('search', 16)}</span>
-          </button>
-          <button class="address-text" title="${tab?.url ?? 'Open Command Bar'}"
-              @click="${() => this.command(Boolean(tab), true)}">
-            ${tab ? (this.panels.extensions.nameForURL(tab.url) ?? host(tab.url)) : 'Search or Enter URL…'}
-          </button>
-          ${
-            tab
-              ? html`<button class="icon copy-url" aria-label="Copy URL  ⇧⌘C" aria-keyshortcuts="Meta+Shift+C"
-            @click="${() => this.copy(tab)}">${icon('link', 17)}
-            <span aria-hidden="true">Copy URL <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd></span>
-          </button>`
-              : nothing
-          }
-        </div>
+        ${sidebarAddress(tab, toolbar, this.panels, this.copy, this.command)}
         ${showPins ? this.panels.extensions.toolbar() : nothing}
-        ${this.tiles(outline)}
+        ${this.tree.tiles(outline)}
         <div class="list-area">
-          <div class="outline" data-space="${session.current.id}" data-appearance="${session.current.theme.appearance}">${this.outline(session.current, outline)}</div>
+          <div class="outline" data-space="${session.current.id}" data-appearance="${session.current.theme.appearance}">${this.tree.spaceOutline(session.current, outline)}</div>
         </div>
         ${
           offerFavorite
@@ -2310,36 +2132,7 @@ export class Sidebar {
       ${this.players.render()}
       ${this.panels.shelf.sidebarTransfers()}
       ${this.hoverPreview()}
-      <footer>
-        <button class="icon library-button" aria-label="${session.incognito ? 'Downloads' : 'Library  ⇧⌘L'}" title="${this.panels.shelf.progressTitle}"
-          aria-description="${this.panels.shelf.progressTitle}"
-          @pointerenter="${(e: PointerEvent) => this.schedulePreview(e)}"
-          @pointerleave="${() => this.leavePreview()}"
-          @click="${toggleLibrary}">
-          ${icon('library', 19)}
-          ${this.panels.shelf.indicator()}
-        </button>
-        <div class="dock">
-          ${
-            session.limited
-              ? nothing
-              : state.spaces.map(
-                  s => html`<button title="${s.name}" aria-label="${s.name}"
-              data-drop="${s.id}" aria-current="${s === session.current}"
-              @contextmenu="${(e: MouseEvent) => this.spaceMenu(e, s)}"
-              @click="${() => {
-                this.panels.close()
-                void session.switchSpace(s)
-              }}">
-            ${symbolIcon(s.icon) || html`<span></span>`}
-          </button>`
-                )
-          }
-        </div>
-        <button class="icon create-button" title="Create" aria-label="Create" aria-haspopup="menu"
-            aria-expanded="${this.menu.items === this.createItems}"
-            @click="${(e: MouseEvent) => this.createMenu(e)}">${icon('plus', 19)}</button>
-      </footer>
+      ${this.footer()}
       <div class="seam" role="separator" tabindex="0" aria-orientation="vertical"
           aria-label="Sidebar width" aria-valuemin="164" aria-valuenow="${this.width}"
           aria-valuemax="${this.maxWidth}"
