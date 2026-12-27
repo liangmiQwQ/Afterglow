@@ -5,6 +5,7 @@
 
 import {
   AsyncDirective,
+  Directive,
   directive,
   html,
   noChange,
@@ -34,52 +35,88 @@ export function dashes(radius = 12) {
   </svg>`
 }
 
-export function tabRows(session: Session, actions: RowActions) {
+type RowSession = Pick<
+  Session,
+  | 'active'
+  | 'peek'
+  | 'incognito'
+  | 'limited'
+  | 'selected'
+  | 'state'
+  | 'live'
+  | 'developerEnabled'
+  | 'pin'
+  | 'close'
+  | 'activate'
+>
+
+export function tabRows(session: RowSession, actions: RowActions) {
   // Split panes can reuse a part and restored tabs can reuse an ID.
   // The entry itself identifies the current subscriber.
-  const connected = new WeakMap<Entry, () => void>()
-  const row = directive(
-    class extends AsyncDirective {
-      private tab?: Entry
-      private previous?: unknown[]
-      private compactPath = false
+  const connected = new WeakMap<Entry, Row>()
+  class Row extends AsyncDirective {
+    private tab?: Entry
+    private matches?: () => boolean
+    private compactPath = false
+    private owner?: Directive
+    private key?: string
 
-      override render(tab: Entry, current?: Entry, compactPath = false) {
-        if (this.tab !== tab) {
-          this.disconnected()
-          this.tab = tab
-          this.previous = undefined
-          if (this.isConnected) {
-            this.reconnected()
-          }
-        }
-        this.compactPath = compactPath
-        const next = inputs(tab, current)
-        const last = this.previous
-        if (last && next?.every((value, index) => value === last[index])) {
-          return noChange
-        }
-        this.previous = next
-        return view(tab, current, compactPath)
+    unchanged(owner: Directive | undefined, tab: Entry, current?: Entry) {
+      return (
+        this.owner === owner &&
+        this.tab === tab &&
+        this.key === tab.id &&
+        tab !== current &&
+        !actions.editing() &&
+        this.matches?.()
+      )
+    }
+
+    override render(tab: Entry, current?: Entry, compactPath = false, owner?: Directive) {
+      // Split panes are positional. Keyed lists check the cache before creating the child part.
+      if (!owner && this.unchanged(owner, tab, current)) {
+        return noChange
       }
-
-      private readonly refresh = () => {
-        // A later full draw can restore the values from before this update.
-        this.previous = undefined
-        this.setValue(view(this.tab!, session.active, this.compactPath))
-      }
-
-      protected override disconnected() {
-        if (this.tab && connected.get(this.tab) === this.refresh) {
-          connected.delete(this.tab)
+      if (this.tab !== tab) {
+        this.disconnected()
+        this.tab = tab
+        if (this.isConnected) {
+          this.reconnected()
         }
       }
+      this.compactPath = compactPath
+      this.owner = owner
+      this.key = tab.id
+      return this.draw(tab, current)
+    }
 
-      protected override reconnected() {
-        connected.set(this.tab!, this.refresh)
+    private draw(tab: Entry, current?: Entry) {
+      // Active rows can show Peek, hints or live editors. System symbols load asynchronously.
+      this.matches =
+        this.key !== tab.id ||
+        tab === current ||
+        actions.editing() ||
+        tab.customIcon?.startsWith('sf:')
+          ? undefined
+          : snapshot(tab)
+      return view(tab, current, this.compactPath)
+    }
+
+    refresh() {
+      this.setValue(this.draw(this.tab!, session.active))
+    }
+
+    protected override disconnected() {
+      if (this.tab && connected.get(this.tab) === this) {
+        connected.delete(this.tab)
       }
     }
-  )
+
+    protected override reconnected() {
+      connected.set(this.tab!, this)
+    }
+  }
+  const row = directive(Row)
 
   function refresh(tabs: ReadonlySet<Entry>) {
     // Fall back as a group when a tab is hidden or awaiting its first render.
@@ -89,52 +126,64 @@ export function tabRows(session: Session, actions: RowActions) {
       }
     }
     for (const tab of tabs) {
-      connected.get(tab)!()
+      connected.get(tab)!.refresh()
     }
     return true
   }
 
-  function list(tabs: Entry[], active: Entry | undefined, { splits }: WorkspaceOutline) {
-    return repeat(
-      tabs.filter(t => !t.split || splits.get(t.split)![0] === t),
-      t => t.split || t.id,
-      t =>
-        t.split
-          ? html`<div class="group" aria-pressed="${active?.split === t.split}">
+  const list = directive(
+    class extends Directive {
+      override render(tabs: Entry[], active: Entry | undefined, { splits }: WorkspaceOutline) {
+        return repeat(
+          tabs.filter(t => !t.split || splits.get(t.split)![0] === t),
+          t => t.split || t.id,
+          t => {
+            if (t.split) {
+              return html`<div class="group" aria-pressed="${active?.split === t.split}">
         ${splits.get(t.split)!.map(p => row(p, active))}
       </div>`
-          : row(t, active)
-    )
-  }
+            }
+            // A move between folders creates a new part even when the inputs match.
+            if (connected.get(t)?.unchanged(this, t, active)) {
+              return noChange
+            }
+            // Lit's repeat only disconnects children of a removed keyed part.
+            return [row(t, active, false, this)]
+          }
+        )
+      }
+    }
+  )
 
-  function inputs(tab: Entry, active?: Entry) {
+  // Capture only the values used by the template. A cache hit needs no new array.
+  function snapshot(tab: Entry) {
+    const { section, split, url, name, title, icon, customIcon, original, unread } = tab
     const page = session.live(tab)
-    // Active rows can show Peek, hints or live editors. System symbols load asynchronously.
-    const dynamic =
-      active === tab || Boolean(actions.editing()) || tab.customIcon?.startsWith('sf:')
-    return dynamic
-      ? undefined
-      : [
-          tab,
-          tab.id,
-          tab.section,
-          tab.split,
-          tab.url,
-          tab.name,
-          tab.title,
-          tab.icon,
-          tab.customIcon,
-          tab.original,
-          tab.unread,
-          page,
-          page?.audible,
-          page?.muted,
-          page?.media?.playback.playing,
-          session.developerEnabled(tab),
-          session.limited,
-          session.selected.has(tab),
-          session.selected.size > 1
-        ]
+    const audible = page?.audible
+    const muted = page?.muted
+    const playing = page?.media?.playback.playing
+    const developer = session.developerEnabled(tab)
+    const limited = session.limited
+    const selected = session.selected.has(tab)
+    const batch = session.selected.size > 1
+    return () =>
+      section === tab.section &&
+      split === tab.split &&
+      url === tab.url &&
+      name === tab.name &&
+      title === tab.title &&
+      icon === tab.icon &&
+      customIcon === tab.customIcon &&
+      original === tab.original &&
+      unread === tab.unread &&
+      page === session.live(tab) &&
+      audible === page?.audible &&
+      muted === page?.muted &&
+      playing === page?.media?.playback.playing &&
+      developer === session.developerEnabled(tab) &&
+      limited === session.limited &&
+      selected === session.selected.has(tab) &&
+      batch === session.selected.size > 1
   }
 
   function view(tab: Entry, current: Entry | undefined, compactPath = false) {

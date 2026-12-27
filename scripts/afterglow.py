@@ -282,7 +282,8 @@ def build(version, mode):
     limit = ["-j", jobs] if jobs else []
     ninja = [TOOLS / "autoninja", "-C", out.relative_to(SRC), *limit]
     if interface:
-        run(*ninja, "chrome/browser/resources/webui_browser:resources")
+        # Row lifecycle tests use the same Lit bundle as Chromium's WebUI.
+        run(*ninja, "chrome/browser/resources/webui_browser:resources", "third_party/lit/v3_0:build_min_js")
         run("vp", "run", "test", cwd=UI)
         run("vp", "check", cwd=UI)
     elif mode == "native":

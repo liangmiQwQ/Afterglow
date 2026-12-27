@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import { liangmi } from '@liangmi/vp-config'
 
 // Chromium supplies these modules from the same WebUI origin at runtime.
@@ -9,6 +11,14 @@ const nativeModules = [
 ]
 
 export default liangmi({
+  test: {
+    alias: {
+      'chrome://resources/lit/v3_0/lit.rollup.js': resolve(
+        import.meta.dirname,
+        '../chromium/src/out/Interface/gen/third_party/lit/v3_0/minified/lit.rollup.js'
+      )
+    }
+  },
   build: {
     lib: {
       entry: 'src/afterglow.ts',

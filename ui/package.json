@@ -12,6 +12,7 @@
     "@texel/color": "^1.1.11",
     "@types/node": "^26.6.12",
     "emojilib": "^4.0.3",
+    "happy-dom": "^21.0.4",
     "idb": "^8.0.4",
     "typescript": "^7.1.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
