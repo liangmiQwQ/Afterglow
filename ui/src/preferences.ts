@@ -7,16 +7,16 @@ import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js
 
 import type { BrowserPreferences } from './browser.mojom-webui.js'
 import { BrowserPreference, browserProxyFactory } from './browser.mojom-webui.js'
-import type { Icon } from './controls.js'
-import { button, icon, loadSymbols, paneIcon, wrapDialogFocus } from './controls.js'
+import { icon, loadSymbols, paneIcon, wrapDialogFocus } from './controls.js'
 import type { Extensions } from './extensions.js'
 import { frameTask } from './frame_task.js'
+import { preferencePanes, tile } from './preference_panes.js'
 import { profileEditor, profileSettings, settingsWindow } from './profile_settings.js'
+import { routeSettings } from './route_settings.js'
 import type { Session } from './session.js'
-import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
-import type { Shortcut } from './shortcuts.js'
+import { shortcutSettings } from './shortcut_settings.js'
 import { profileChoices } from './space_profiles.js'
-import type { Route, Space } from './workspace.js'
+import type { Space } from './workspace.js'
 
 const panes = [
   ['General', 'gear'],
@@ -28,31 +28,13 @@ const panes = [
 
 export type SettingsPane = (typeof panes)[number][0] | 'Extensions' | 'Security'
 
-function focusRoute(doc: Document, index: number) {
-  doc.defaultView?.requestAnimationFrame(() => {
-    const fields = doc.querySelectorAll<HTMLInputElement>('.route input')
-    const target = fields[Math.min(index, fields.length - 1)]
-    if (target) {
-      target.focus()
-      target.select()
-    } else {
-      doc.querySelector<HTMLButtonElement>('.routes button')?.focus()
-    }
-  })
-}
-
-function tile(glyph: Icon, color: string) {
-  return html`<span class="preference-icon" style="--color:${color}">${icon(glyph, 15)}</span>`
-}
-
 export class Preferences {
   private popup?: Window
   private frame?: ReturnType<typeof frameTask>
   private routing = false
   private pane: SettingsPane = 'General'
-  private query = ''
-  private selected = 'ctrl+shift+='
-  private essentials = false
+  private readonly shortcuts: ReturnType<typeof shortcutSettings>
+  private readonly panes: ReturnType<typeof preferencePanes>
   private presented = ''
   private browser?: BrowserPreferences
   private selectedSpace?: Space
@@ -63,12 +45,17 @@ export class Preferences {
   constructor(
     private readonly session: Session,
     private readonly extensions: Extensions
-  ) {}
+  ) {
+    this.shortcuts = shortcutSettings(
+      session,
+      () => this.refresh(),
+      () => this.popup?.document
+    )
+    this.panes = preferencePanes(session, () => this.close())
+  }
 
   showShortcuts(chord = 'ctrl+shift+=') {
-    this.query = ''
-    this.essentials = false
-    this.selected = chord
+    this.shortcuts.show(chord)
     this.show('Shortcuts')
   }
 
@@ -100,7 +87,7 @@ export class Preferences {
       }
     }, win)
     this.presented = ''
-    this.query = ''
+    this.shortcuts.resetSearch()
     this.extensions.clearSearch()
     this.routing = pane === 'Links'
     const doc = win.document
@@ -252,25 +239,6 @@ export class Preferences {
     }
   }
 
-  private applePasskeys() {
-    if (!this.browser) {
-      return nothing
-    }
-    const { applePasskeys, applePasskeySuggestions } = this.browser
-    let description =
-      'Choose Apple Passwords when you sign in. macOS may ask to suggest saved passkeys.'
-    if (!applePasskeys) {
-      description =
-        'This build can’t use Touch ID for Apple Passwords on this Mac. If the site offers “Use a phone or tablet”, scan the code with your iPhone.'
-    } else if (applePasskeySuggestions === false) {
-      description =
-        'Passkey suggestions are off. You can still choose Apple Passwords when you sign in.'
-    } else if (applePasskeySuggestions) {
-      description = 'macOS can suggest saved passkeys from Apple Passwords when you sign in.'
-    }
-    return html`<h3>Apple Passwords</h3><p class="passkey-access">${description}</p>`
-  }
-
   private nativeToggle(name: BrowserPreference, title: string) {
     const quit = name === BrowserPreference.kConfirmQuit
     const enabled = quit ? this.browser?.confirmQuit : this.browser?.searchSuggestions
@@ -286,381 +254,8 @@ export class Preferences {
     </label>`
   }
 
-  private keyList() {
-    const state = this.session.state
-    const rows = shortcutRows(state.spaces, this.essentials, this.query, state.alternateKeys)
-    const selected = rows.find(row => row[1] === this.selected) ?? rows[0]
-    return html`<div class="learn-keys">
-        ${this.essentials ? 'Essential shortcuts' : 'Start with the basics'}
-        <button @click="${() => {
-          this.essentials = !this.essentials
-          this.query = ''
-          this.selected = this.essentials ? 'cmd+t' : 'ctrl+shift+='
-          this.refresh()
-        }}">${this.essentials ? 'Show All Shortcuts' : '⌘ Learn the Essential Shortcuts'}</button>
-      </div>
-      <div class="key-list">
-      <div class="commands">
-        <label>${icon('search')}
-          <input type="search" placeholder="Type a feature name or shortcut"
-              aria-label="Search shortcuts" .value="${this.query}" @input="${(e: Event) => {
-                this.query = (e.target as HTMLInputElement).value
-                this.refresh()
-              }}">
-        </label>
-        <small>${this.essentials ? 'Essential Shortcuts' : 'Default Shortcuts'}</small>
-        <div class="command-scroll">
-        ${rows.map(
-          row => html`<button aria-pressed="${selected === row}"
-            @click="${() => {
-              this.selected = row[1]
-              this.refresh()
-            }}">
-          <span class="title">${row[0]}</span> <kbd>${keys(row[1]).join('')}</kbd>
-        </button>`
-        )}
-        ${rows.length === 0 ? html`<p>No matching shortcuts</p>` : nothing}
-        </div>
-      </div>
-      ${selected ? this.shortcutDetail(selected) : nothing}
-    </div>`
-  }
-
-  private recordShortcut(event: KeyboardEvent, command: string) {
-    if (
-      event.isComposing ||
-      ['Tab', 'Escape', 'Meta', 'Control', 'Shift', 'Alt'].includes(event.key)
-    ) {
-      return
-    }
-    event.preventDefault()
-    const input = event.currentTarget as HTMLInputElement
-    const { alternateKeys } = this.session.state
-    const report = input.nextElementSibling!
-    if (event.key === 'Backspace' || event.key === 'Delete') {
-      delete alternateKeys[command]
-    } else {
-      const modifiers = [
-        event.metaKey && 'cmd',
-        event.ctrlKey && 'ctrl',
-        event.altKey && 'alt',
-        event.shiftKey && 'shift'
-      ]
-      const letter = event.code.replace(/^Key/, '').toLowerCase()
-      const chord = [...modifiers.filter(Boolean), letter].join('+')
-      const error = shortcutConflict(chord, command, alternateKeys)
-      if (error) {
-        report.textContent = error
-        return
-      }
-      alternateKeys[command] = chord
-    }
-    report.textContent = ''
-    this.session.changed()
-  }
-
-  private shortcutDetail([title, chord, description]: Shortcut) {
-    const state = this.session.state
-    return html`<div class="key-detail">
-        <div class="key-caps">${keys(chord).map(key => html`<kbd>${key}</kbd>`)}</div>
-        <h3>${title}</h3>
-        <p>${description}</p>
-        <hr>
-        <input class="shortcut-recorder" aria-label="Additional shortcut" readonly
-          placeholder="Record an additional shortcut"
-          .value="${keys(state.alternateKeys[chord] ?? '').join('')}"
-          @blur="${(event: Event) => {
-            ;(event.target as HTMLInputElement).nextElementSibling!.textContent = ''
-          }}"
-          @keydown="${(event: KeyboardEvent) => this.recordShortcut(event, chord)}">
-        <p role="status" class="shortcut-warning"></p>
-        <select aria-label="Shortcut priority" @change="${(e: Event) => {
-          const value = (e.target as HTMLSelectElement).value
-          if (value === 'automatic') {
-            delete state.shortcutMode[chord]
-          } else {
-            state.shortcutMode[chord] = value
-          }
-          this.session.changed()
-        }}">
-          ${[
-            ...(chord === 'ctrl+d' ? [['automatic', 'Prefer editing text']] : []),
-            ['browser', 'Prefer Afterglow'],
-            ['site', 'Pass Through'],
-            ['both', 'Use Both']
-          ].map(
-            ([value, name]) => html`<option value="${value}"
-                ?selected="${value === (state.shortcutMode[chord] ?? (chord === 'ctrl+d' ? 'automatic' : 'browser'))}">${name}</option>`
-          )}
-        </select>
-        ${
-          state.shortcutMode[chord] === 'both'
-            ? html`<p>Press once to pass the key
-          through. Press twice quickly to run the Afterglow shortcut.</p>`
-            : nothing
-        }
-        <button ?disabled="${!state.alternateKeys[chord] && (!state.shortcutMode[chord] || (chord !== 'ctrl+d' && state.shortcutMode[chord] === 'browser'))}"
-            @click="${() => {
-              delete state.shortcutMode[chord]
-              delete state.alternateKeys[chord]
-              this.popup?.document.querySelector<HTMLSelectElement>('.key-detail select')?.focus()
-              this.session.changed()
-            }}">
-          Reset Shortcut to Default</button>
-      </div>`
-  }
-
-  private destination(route?: Route) {
-    const state = this.session.state
-    const current = route ? route.destination : state.fallback
-    const options = [
-      { id: 'recent', name: 'Most Recent Space' },
-      ...state.spaces,
-      { id: 'little', name: 'Little Afterglow' }
-    ]
-    return html`<select aria-label="${route ? 'Open in' : 'Default'}"
-        @change="${(e: Event) => {
-          const value = (e.target as HTMLSelectElement).value
-          if (route) {
-            route.destination = value
-          } else {
-            state.fallback = value
-          }
-          this.session.changed()
-        }}">
-      ${options.map(
-        s => html`<option value="${s.id}" ?selected="${s.id === current}">
-        ${s.name}</option>`
-      )}
-    </select>`
-  }
-
-  private routes() {
-    const routes = this.session.state.routes
-    return html`<div class="routes">
-      <div>
-        <b>Air Traffic Control</b>
-        <button @click="${(event: Event) => {
-          routes.push({ operator: 'Contains', pattern: '', destination: 'recent' })
-          this.session.changed()
-          focusRoute((event.currentTarget as HTMLElement).ownerDocument, routes.length - 1)
-        }}">New Route</button>
-        ${button('close', 'Close Routes', () => {
-          this.routing = false
-          this.refresh()
-        })}
-      </div>
-      <div>
-        ${routes.length === 0 ? html`<p class="empty-routes">Choose where links from other apps open. Afterglow uses the first matching rule, then falls back to the default below.</p>` : nothing}
-        ${routes.map(
-          (route, i) => html`<div class="route">
-          <div>${icon('link')} URL
-            <select aria-label="Match URL" @change="${(e: Event) => {
-              route.operator = (e.target as HTMLSelectElement).value as Route['operator']
-              this.session.changed()
-            }}">
-              ${['Contains', 'Starts With', 'Ends With', 'Is'].map(
-                op => html`
-                <option ?selected="${op === route.operator}">${op}</option>`
-              )}
-            </select>
-            <input aria-label="URL pattern" placeholder="example.org" .value="${route.pattern}"
-                @input="${(e: Event) => {
-                  route.pattern = (e.target as HTMLInputElement).value
-                  this.session.changed()
-                }}">
-            ${button('minus', 'Remove Route', (event: MouseEvent) => {
-              routes.splice(i, 1)
-              this.session.changed()
-              focusRoute((event.currentTarget as HTMLElement).ownerDocument, i)
-            })}
-          </div>
-          <label>Open in ${this.destination(route)}</label>
-        </div>`
-        )}
-      </div>
-      <label>Default ${this.destination()}</label>
-    </div>`
-  }
-
-  private interval(key: 'expiry' | 'littleExpiry') {
-    const state = this.session.state
-    const hours = key === 'expiry' ? [12, 24, 168, 720] : [1, 6, 12, 24, 0]
-    return html`<select @change="${(e: Event) => {
-      state[key] = Number((e.target as HTMLSelectElement).value)
-      this.session.changed()
-    }}">
-      ${hours.map(
-        n => html`<option value="${n}" ?selected="${n === state[key]}">
-        ${
-          n === 0 ? 'Never' : n > 24 ? `${n / 24} days` : n === 1 ? '1 hour' : `${n} hours`
-        }</option>`
-      )}
-    </select>`
-  }
-
-  private toggle(
-    key:
-      | 'automaticPip'
-      | 'topDrag'
-      | 'haptics'
-      | 'resumeTab'
-      | 'restoreWindows'
-      | 'shiftPeek'
-      | 'littleLinks'
-      | 'peek'
-      | 'toolbar'
-      | 'fullURL'
-      | 'previews',
-    title: string,
-    glyph?: Icon,
-    color = '#2775f6'
-  ) {
-    const state = this.session.state
-    return html`<label>${glyph ? tile(glyph, color) : nothing}${title}
-      <input type="checkbox" role="switch" .checked="${state[key]}"
-        @change="${(event: Event) => {
-          state[key] = (event.target as HTMLInputElement).checked
-          this.session.changed()
-        }}">
-    </label>`
-  }
-
-  private links(items: [string, string, Icon?, string?][]) {
-    return html`<div class="option-group">${items.map(
-      ([name, url, symbol, color]) => html`
-      <button @click="${() => {
-        this.close()
-        const existing = this.session.state.tabs.find(
-          tab => tab.url === url && tab.space === this.session.current.id
-        )
-        if (existing) {
-          void this.session.activate(existing)
-        } else {
-          void this.session.open(url)
-        }
-      }}">${symbol ? tile(symbol, color ?? '#297dfa') : nothing}${name} ${icon('next', 14)}</button>
-    `
-    )}</div>`
-  }
-
-  private content() {
-    switch (this.pane) {
-      case 'Links': {
-        const { state } = this.session
-        return html`<div class="little-example">
-            <div>${icon('lock', 13)} example.org
-              <span>Open in ${this.session.current.name} ⌘O</span></div>
-          </div>
-          <p>Open Little Afterglow with ⌥⌘N for a quick lookup.
-            Move the page into your Space with ⌘O.</p>
-          ${
-            this.session.managesWindows
-              ? html`<label>Use ⌥⌘N from other apps while Afterglow is running
-            <input type="checkbox" role="switch" .checked="${state.globalLittle}" @change="${async (
-              e: Event
-            ) => {
-              const field = e.target as HTMLInputElement
-              field.disabled = true
-              await this.session.listenForLittle(field.checked)
-              field.checked = state.globalLittle
-              field.disabled = false
-            }}"></label>`
-              : nothing
-          }
-          ${this.toggle('littleLinks', 'Open links in Little Afterglow with ⌥⌘ click')}
-          ${this.toggle('shiftPeek', 'Open links in Peek with ⇧ click')}
-          <label>Open unmatched links from other apps in Little Afterglow
-            <input type="checkbox" role="switch" .checked="${this.session.state.fallback === 'little'}"
-              @change="${(e: Event) => {
-                this.session.state.fallback = (e.target as HTMLInputElement).checked
-                  ? 'little'
-                  : 'recent'
-                this.session.changed()
-              }}">
-          </label>
-          <label>Close inactive Little Afterglow windows after ${this.interval('littleExpiry')}</label>
-          ${this.toggle('peek', 'Peek at links to other sites from Favorites and pinned tabs')}
-          <button @click="${() => {
-            this.routing = true
-            this.refresh()
-          }}">
-            Air Traffic Control ${icon('next')}</button>`
-      }
-      case 'Shortcuts': {
-        return this.keyList()
-      }
-      case 'Extensions': {
-        return this.extensions.settings()
-      }
-      case 'Security': {
-        return html`<h3>Passwords and Autofill</h3>${this.links([
-          ['Passwords and Passkeys', 'chrome://password-manager/passwords'],
-          ['Password Manager Settings', 'chrome://password-manager/settings'],
-          ['Addresses and Payment Methods', 'chrome://settings/autofill']
-        ])}
-        ${this.applePasskeys()}
-        <h3>Website Permissions</h3>${this.links([
-          ['Camera', 'chrome://settings/content/camera'],
-          ['Microphone', 'chrome://settings/content/microphone'],
-          ['Location', 'chrome://settings/content/location'],
-          ['Notifications', 'chrome://settings/content/notifications'],
-          ['Clipboard', 'chrome://settings/content/clipboard'],
-          ['All Site Settings', 'chrome://settings/content'],
-          ['Chromium Privacy Settings', 'chrome://settings/privacy']
-        ])}`
-      }
-      case 'Profiles': {
-        const { spaces } = this.session.state
-        const selected =
-          this.selectedSpace && spaces.includes(this.selectedSpace)
-            ? this.selectedSpace
-            : this.session.current
-        const available = this.browser?.profiles ?? []
-        const profiles = profileChoices(selected, available)
-        const locked = this.session.profileLocked(selected)
-        if (locked || (this.selectedSpace && selected !== this.selectedSpace)) {
-          this.editor = undefined
-        }
-        const others = available.filter(profile => !profile.current)
-        let hint = 'Spaces in the same profile share sign-ins and site data.'
-        if (this.session.incognito) {
-          hint = 'This window keeps its own temporary workspace.'
-        } else if (locked) {
-          hint =
-            'Close or move all tabs, including pins and favorites, to change this Space’s profile.'
-        }
-        return profileSettings({
-          spaces,
-          selected,
-          select: space => {
-            this.editor = undefined
-            this.selectedSpace = space
-            this.profileMessage = ''
-            this.refresh()
-          },
-          profiles:
-            profiles.length > 0
-              ? profiles
-              : [
-                  {
-                    id: '',
-                    title: this.session.incognito ? 'Incognito' : 'Current Profile',
-                    current: true
-                  }
-                ],
-          change: profile => {
-            this.profileMessage = ''
-            this.session.assignProfile(selected, profile.id)
-            this.refresh()
-          },
-          status: this.profileMessage,
-          hint,
-          locked,
-          editor: this.editor,
-          create:
-            this.browser?.canCreateProfile && !locked ? () => this.newProfile(selected) : undefined,
-          more: html`
+  private profileOptions(others: BrowserPreferences['profiles']) {
+    return html`
             <h3>Search</h3>
             <div class="option-group">
               <button @click="${() => {
@@ -682,8 +277,8 @@ export class Preferences {
                 ${tile('shield', '#32ad73')} Privacy and Security ${icon('next', 14)}
               </button>
             </div>
-            <div class="option-group"><label>Archive tabs after ${this.interval('expiry')}</label></div>
-            ${this.links([
+            <div class="option-group"><label>Archive tabs after ${this.panes.interval('expiry')}</label></div>
+            ${this.panes.links([
               ['Download Location', 'chrome://settings/downloads', 'download', '#3785ee'],
               ['Payment Methods', 'chrome://settings/payments', 'library', '#2bb86a'],
               ['Clear Browsing Data', 'chrome://settings/clearBrowserData', 'history', '#9b67cb']
@@ -718,48 +313,89 @@ export class Preferences {
                   : nothing
               }
           `
+  }
+
+  private profiles() {
+    const { spaces } = this.session.state
+    const selected =
+      this.selectedSpace && spaces.includes(this.selectedSpace)
+        ? this.selectedSpace
+        : this.session.current
+    const available = this.browser?.profiles ?? []
+    const profiles = profileChoices(selected, available)
+    const locked = this.session.profileLocked(selected)
+    if (locked || (this.selectedSpace && selected !== this.selectedSpace)) {
+      this.editor = undefined
+    }
+    const others = available.filter(profile => !profile.current)
+    let hint = 'Spaces in the same profile share sign-ins and site data.'
+    if (this.session.incognito) {
+      hint = 'This window keeps its own temporary workspace.'
+    } else if (locked) {
+      hint = 'Close or move all tabs, including pins and favorites, to change this Space’s profile.'
+    }
+    return profileSettings({
+      spaces,
+      selected,
+      select: space => {
+        this.editor = undefined
+        this.selectedSpace = space
+        this.profileMessage = ''
+        this.refresh()
+      },
+      profiles:
+        profiles.length > 0
+          ? profiles
+          : [
+              {
+                id: '',
+                title: this.session.incognito ? 'Incognito' : 'Current Profile',
+                current: true
+              }
+            ],
+      change: profile => {
+        this.profileMessage = ''
+        this.session.assignProfile(selected, profile.id)
+        this.refresh()
+      },
+      status: this.profileMessage,
+      hint,
+      locked,
+      editor: this.editor,
+      create:
+        this.browser?.canCreateProfile && !locked ? () => this.newProfile(selected) : undefined,
+      more: this.profileOptions(others)
+    })
+  }
+
+  private content() {
+    switch (this.pane) {
+      case 'Links': {
+        return this.panes.linkSettings(() => {
+          this.routing = true
+          this.refresh()
         })
       }
+      case 'Shortcuts': {
+        return this.shortcuts.render()
+      }
+      case 'Extensions': {
+        return this.extensions.settings()
+      }
+      case 'Security': {
+        return this.panes.security(this.browser)
+      }
+      case 'Profiles': {
+        return this.profiles()
+      }
       case 'Advanced': {
-        return html`<div class="option-group">
-          ${this.toggle('haptics', 'Use haptics for resizing, tab reordering, Space swipes and theme controls', 'auto', '#387af7')}
-          ${this.toggle('topDrag', 'Drag the window from the top edge', 'expand', '#888991')}
-          ${this.session.managesWindows ? this.toggle('restoreWindows', 'Reopen other saved windows on launch', 'history', '#af58ca') : nothing}
-          ${this.session.incognito ? nothing : this.toggle('resumeTab', 'Resume the last active tab on launch', 'history', '#af58ca')}
-          ${this.toggle('fullURL', 'Show the full URL when the toolbar is visible', 'link', '#419edc')}
-          ${this.toggle('automaticPip', 'Automatically enter Picture in Picture for playing videos', 'media', '#f15c4e')}
-        </div>
-        ${this.links([
-          ['Picture in Picture Site Permissions', 'chrome://settings/content/autoPictureInPicture'],
-          ['Handlers for External Links', 'chrome://settings/handlers'],
-          ['More Settings', 'chrome://settings/']
-        ])}`
+        return this.panes.advanced()
       }
       default: {
-        return html`<div class="brand">
-          <img src="chrome://theme/current-channel-logo@2x" alt="" width="54" height="54">
-          <div><h2>Afterglow</h2><span>${this.session.incognito ? 'Incognito' : (this.browser?.version ?? '')}</span></div>
-          <button @click="${() => {
-            this.close()
-            void this.session.open('chrome://settings/help')
-          }}">About Afterglow</button>
-        </div>
-        <div class="option-group">
-          ${this.nativeToggle(BrowserPreference.kConfirmQuit, 'Warn before quitting')}
-          ${this.session.incognito ? nothing : this.toggle('previews', 'Show tab previews in the Tab Switcher')}
-          ${this.toggle('toolbar', 'Always show the toolbar')}
-          <label>Sidebar position
-            <select aria-label="Sidebar position" @change="${(event: Event) => {
-              this.session.state.sidebarOnRight =
-                (event.currentTarget as HTMLSelectElement).value === 'right'
-              this.session.changed()
-            }}">
-              <option value="left" ?selected="${!this.session.state.sidebarOnRight}">Left</option>
-              <option value="right" ?selected="${this.session.state.sidebarOnRight}">Right</option>
-            </select>
-          </label>
-        </div>
-        ${this.links([['Default Browser', 'chrome://settings/defaultBrowser', 'globe']])}`
+        return this.panes.general(
+          this.browser,
+          this.nativeToggle(BrowserPreference.kConfirmQuit, 'Warn before quitting')
+        )
       }
     }
   }
@@ -770,7 +406,10 @@ export class Preferences {
         @keydown="${(event: KeyboardEvent) => Preferences.key(event)}">
       ${
         this.routing
-          ? this.routes()
+          ? routeSettings(this.session, () => {
+              this.routing = false
+              this.refresh()
+            })
           : html`
         <nav role="tablist" aria-label="Settings panes">
           ${panes.map(
