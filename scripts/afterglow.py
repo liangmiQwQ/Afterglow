@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 import patches
+import ui_types
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "depot_tools"
@@ -285,6 +286,7 @@ def build(version, mode):
         run(*ninja, "chrome/browser/resources/webui_browser:resources")
         run("vp", "run", "test", cwd=UI)
         run("vp", "check", cwd=UI)
+        ui_types.save(version, snapshot(version))
     elif mode == "native":
         targets = [f"chrome/browser/ui/webui_browser:{name}" for name in NATIVE_TESTS]
         run(*ninja, *targets)

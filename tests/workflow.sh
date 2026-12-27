@@ -14,6 +14,9 @@ git init -q "$tmp/upstream"
 (
     cd "$tmp/upstream"
     echo original > file.cc
+    mkdir -p third_party/node
+    touch LICENSE third_party/node/TYPES_LICENSE
+    echo 'declare const browser: Browser;' > browser.d.ts
     echo unused > old.cc
     echo /out/ > .gitignore
     mkdir -p tools v8/tools/builtins-pgo
@@ -173,8 +176,44 @@ test -f out/Local/build.ninja && touch out/Local/Afterglow.app
 SH
 chmod +x depot_tools/*
 
+mkdir -p ui/node_modules/.bin
+cat > ui/node_modules/.bin/tsc <<'SH'
+#!/bin/sh
+set -eu
+while test "$1" != --outDir; do shift; done
+mkdir -p "$2/chromium/src/out"
+echo 'interface Browser {}' > "$2/chromium/src/out/api.d.ts"
+cd ../chromium/src
+printf '%s\n' "$PWD/browser.d.ts" "$PWD/out/api.ts"
+SH
+chmod +x ui/node_modules/.bin/tsc
+
 just setup
 just ui
+
+# A fresh CI checkout needs both existing and compiler-emitted declarations.
+mkdir -p "$tmp/ci/ui"
+cp -R scripts patches chromium_version.txt "$tmp/ci/"
+cp ui/chromium-types.zip "$tmp/ci/ui/"
+(
+    cd "$tmp/ci"
+    python3 scripts/ui_types.py
+    cmp chromium/src/browser.d.ts "$tmp/app/chromium/src/browser.d.ts"
+    grep -qx 'interface Browser {}' chromium/src/out/api.d.ts
+    if python3 scripts/ui_types.py 2> error; then exit 1; fi
+    grep -q 'existing Chromium checkout' error
+    mv chromium restored
+
+    echo 1.0.0.1 > chromium_version.txt
+    if python3 scripts/ui_types.py 2> error; then exit 1; fi
+    grep -q 'stale' error
+    echo 1.0.0.0 > chromium_version.txt
+    echo 'diff --git a/api.mojom b/api.mojom' > patches/059-bindings.patch
+    if python3 scripts/ui_types.py 2> error; then exit 1; fi
+    grep -q 'stale' error
+    test ! -e chromium
+)
+
 just build | grep -q '/Afterglow.app$'
 src=chromium/src
 test -f "$src/out/Local/Afterglow.app"

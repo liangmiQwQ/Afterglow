@@ -50,6 +50,12 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 | `just save` | Export local Chromium changes to `patches/`. |
 | `just upgrade [version]` | Upgrade Chromium to the latest stable macOS release or a specified version. |
 
+### UI checks
+
+GitHub Actions runs formatting, lint and type checks, tests, and the UI build in parallel. The lint job uses `ui/chromium-types.zip` so it can check calls to Chromium APIs without a browser checkout.
+
+`just ui` checks against the local Chromium bindings and refreshes the archive on success. After upgrading Chromium, changing WebUI bindings or importing a new Chromium module, run `just ui` and commit the updated archive. CI rejects a snapshot if the Chromium version or the TypeScript, Mojo or GN patches have changed.
+
 ## Limitations
 
 Verified Media Path (VMP) and Apple passkeys are currently unavailable.
