@@ -35,18 +35,6 @@ function clock(seconds: number) {
   return `${minutes}:${pad(seconds)}`
 }
 
-function playbackControls({ page, playback }: MediaCard, activate: () => unknown) {
-  const { tab, view, muted } = page
-  const { playing, canPrevious, canNext } = playback
-  return html`<div class="media-controls">
-        <button class="icon" aria-label="Go to Tab" title="${label(tab)}" @click="${activate}">${favicon(tab)}</button>
-        ${button('previousTrack', 'Previous Track', () => view.changeTrack(false), !canPrevious, 16)}
-        ${button(playing ? 'pause' : 'play', playing ? 'Pause' : 'Play', () => view.setPlayback(!playing))}
-        ${button('nextTrack', 'Next Track', () => view.changeTrack(true), !canNext, 16)}
-        ${button(muted ? 'speakerOff' : 'sound', muted ? 'Unmute' : 'Mute', () => view.setMuted(!muted), false, 16)}
-      </div>`
-}
-
 export function mediaPlayers(session: Session) {
   const area = document.createElement('div')
   const frame = frameTask(draw)
@@ -170,8 +158,8 @@ export function mediaPlayers(session: Session) {
 
   function player(card: MediaCard, now: number) {
     const { page, playback } = card
-    const { tab, view } = page
-    const { playing, inPip, canEnterPip, artist } = playback
+    const { tab, view, muted } = page
+    const { playing, inPip, canEnterPip, canPrevious, canNext, artist } = playback
     const title = playback.title || label(tab)
     const activate = () => session.activate(tab)
     const close = () => {
@@ -205,7 +193,13 @@ export function mediaPlayers(session: Session) {
           ${progress(card, now)}
         </div>
       </div>
-      ${playbackControls(card, activate)}
+      <div class="media-controls">
+        <button class="icon" aria-label="Go to Tab" title="${label(tab)}" @click="${activate}">${favicon(tab)}</button>
+        ${button('previousTrack', 'Previous Track', () => view.changeTrack(false), !canPrevious, 16)}
+        ${button(playing ? 'pause' : 'play', playing ? 'Pause' : 'Play', () => view.setPlayback(!playing))}
+        ${button('nextTrack', 'Next Track', () => view.changeTrack(true), !canNext, 16)}
+        ${button(muted ? 'speakerOff' : 'sound', muted ? 'Unmute' : 'Mute', () => view.setMuted(!muted), false, 16)}
+      </div>
     </div>`
   }
 

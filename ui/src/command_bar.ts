@@ -38,16 +38,8 @@ import {
   searchSite,
   tabMatches
 } from './command_matches.js'
-import {
-  commandHelp,
-  commandInput,
-  commandResult,
-  resultIcon,
-  splitPlaceholder
-} from './command_view.js'
-import type { Result } from './command_view.js'
 import type { Action } from './controls.js'
-import { button, consumePress, favicon, icon } from './controls.js'
+import { button, consumePress, favicon, faviconImage, icon } from './controls.js'
 import { frameTask } from './frame_task.js'
 import type { Session } from './session.js'
 import { profileSpaceIds } from './space_profiles.js'
@@ -63,6 +55,14 @@ import {
 } from './workspace.js'
 
 type Mode = 'new' | 'edit' | 'split'
+
+interface Result extends Action {
+  remove?: () => void
+  website?: Website
+  group?: Entry[]
+  subtitle?: string
+  destination?: { verb: string; path: string; color?: string }
+}
 
 function queryField() {
   return document.querySelector<HTMLInputElement>('#query')!
@@ -97,6 +97,61 @@ function refineCompletions(matches: AutocompleteMatch[], previous: string, query
     })
   }
   return kept
+}
+
+function glyph(item: Result) {
+  if (item.destination?.verb === 'Pin to') {
+    return html`<span class="pin-arrow">${icon('up')}</span>`
+  }
+  if (item.destination) {
+    return html`<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+      fill="none" stroke="currentColor" stroke-linejoin="round">
+      <circle cx="8" cy="8" r="6"></circle>
+      <path d="M5.4 10.6 7 7l3.6-1.6L9 9Z"></path>
+    </svg>`
+  }
+  if (item.group && item.group.length > 1) {
+    return html`<span class="result-split">${item.group.map(
+      tab => html`<span>${favicon(tab)}</span>`
+    )}</span>`
+  }
+  const tab = item.tab ?? item.group?.[0]
+  if (tab) {
+    return favicon(tab)
+  }
+  const src = item.website?.image
+  if (!src && item.website?.domain && item.title.length === 1) {
+    return html`<span class="site-letter">${item.title}</span>`
+  }
+  return src ? faviconImage(src) : icon(item.icon ?? 'globe')
+}
+
+function resultTitle(item: Result) {
+  if (item.destination) {
+    const { verb, path, color } = item.destination
+    return html`${verb}<b class="command-destination">
+        ${
+          color
+            ? html`<svg width="8" height="8" aria-hidden="true">
+          <circle cx="4" cy="4" r="4" fill="${color}"></circle>
+        </svg>`
+            : nothing
+        }${path}</b>`
+  }
+  if (item.group && item.group.length > 1) {
+    return item.group.map((tab, n) => html`${n ? html`<span> | </span>` : nothing}${label(tab)}`)
+  }
+  const domain = item.website?.domain ?? item.subtitle
+  if (domain && item.website && domain !== item.title) {
+    // Reserve room for the destination, including the end of a long path.
+    // Keep the site title isolated from the URL even for bidirectional text.
+    const slash = domain.indexOf('/')
+    return html`<bdi>${item.title}</bdi><span class="result-address">
+        — <bdi><bdi dir="ltr">${slash === -1 ? domain : domain.slice(0, slash)}</bdi></bdi>${
+          slash === -1 ? nothing : html`<bdi><bdi dir="ltr">${domain.slice(slash)}</bdi></bdi>`
+        }</span>`
+  }
+  return html`${item.title}${domain && domain !== item.title ? html`<span> — ${domain}</span>` : nothing}`
 }
 
 export class CommandBar {
@@ -1167,9 +1222,46 @@ export class CommandBar {
     queryField().focus()
   }
 
-  private readonly selection = {
-    index: () => this.index,
-    select: (index: number) => this.select(index)
+  private row(item: Result, i: number) {
+    const plain =
+      Boolean(item.tab ?? item.website) ||
+      item.icon === 'globe' ||
+      item.icon === 'search' ||
+      (Boolean(item.subtitle) && item.icon !== 'mail')
+    const shortcut = item.detail && /^[⌘⌃⌥⇧]/.test(item.detail)
+    const addressLabel = item.website?.domain
+    const accessible =
+      addressLabel && addressLabel !== item.title ? `${item.title} — ${addressLabel}` : nothing
+    return html`<button id="result-${i}" role="option" aria-label="${accessible}" ?disabled="${item.disabled}"
+        tabindex="-1" aria-selected="${this.index === i}"
+        @pointermove="${(e: PointerEvent) => {
+          if (i !== this.index && !item.disabled && (e.movementX || e.movementY)) {
+            this.select(i)
+          }
+        }}"
+        @pointerdown="${(e: Event) => {
+          e.preventDefault()
+          if (!item.disabled) {
+            this.select(i)
+          }
+        }}"
+        @click="${item.run}">
+      <span class="result-icon ${plain ? 'plain' : ''}">
+        ${glyph(item)}
+      </span>
+      <span class="result-title">${resultTitle(item)}</span>
+      ${item.detail && !item.destination ? html`<span class="detail">${shortcut ? html`<kbd>${item.detail}</kbd>` : item.detail}</span>` : nothing}
+      ${
+        item.remove
+          ? html`<span class="remove-match" title="Remove Suggestion  ⇧⌦"
+        @click="${(e: MouseEvent) => {
+          e.stopPropagation()
+          item.remove?.()
+        }}">${icon('close', 14)}</span>`
+          : nothing
+      }
+      ${item.tab ? html`<span class="return">${icon('forward', 18)}</span>` : nothing}
+    </button>`
   }
 
   render(editorBounds?: string) {
@@ -1194,7 +1286,18 @@ export class CommandBar {
         @pointerdown="${(e: PointerEvent) => {
           void this.dismissOutside(e)
         }}">
-      ${split ? splitPlaceholder() : nothing}
+      ${
+        split
+          ? html`<div class="split-placeholder" aria-hidden="true">
+        <div class="pending-toolbar">
+          <button disabled>${icon('back', 17)}</button>
+          <button disabled>${icon('forward', 17)}</button>
+          <span>Search or Enter URL…</span>
+          <button disabled>${icon('close', 17)}</button>
+        </div>
+      </div>`
+          : nothing
+      }
       <div class="command" style="${editorBounds ?? nothing}" role="dialog" aria-label="Command Bar"
           @pointerdown="${(e: Event) => e.stopPropagation()}">
         <div class="query"
@@ -1207,7 +1310,7 @@ export class CommandBar {
               }
             }}">
           <span class="query-icon">
-            ${editorBounds && this.editing ? icon('info') : queryTab ? favicon(queryTab) : selected ? resultIcon(selected) : icon('search')}
+            ${editorBounds && this.editing ? icon('info') : queryTab ? favicon(queryTab) : selected ? glyph(selected) : icon('search')}
           </span>
           ${
             this.site
@@ -1216,32 +1319,35 @@ export class CommandBar {
               : nothing
           }
           ${this.actionsOnly ? html`<button class="actions-chip" @click="${() => this.setActions(false)}">Actions</button>` : nothing}
-          ${commandInput(placeholder, results.length > 0 ? this.index : undefined, {
-            pointerDown: (e: PointerEvent) => {
-              if (e.button === 0 && !e.ctrlKey) {
-                this.acceptCompletion()
-              }
-            },
-            contextMenu: (e: MouseEvent) => void this.contextMenu(e),
-            paste: (e: ClipboardEvent) => this.paste(e),
-            compositionStart: () => {
-              this.automatic = false
-              this.invalidateResults()
-              this.composing = true
-              this.pending = undefined
-              this.queryId++
-              this.inline = false
-            },
-            compositionEnd: (e: CompositionEvent) => {
-              this.composing = false
-              this.input(e.target as HTMLInputElement, 'insertText')
-            },
-            input: (e: InputEvent) => {
-              this.composing = e.isComposing
-              this.input(e.target as HTMLInputElement, e.inputType)
-            },
-            keyDown: (e: KeyboardEvent) => this.key(e)
-          })}
+          <input id="query" type="text" inputmode="url" autocomplete="off"
+              autocorrect="off" autocapitalize="off" spellcheck="false"
+              placeholder="${placeholder}" aria-label="${placeholder}" role="combobox"
+              aria-expanded="true" aria-controls="results" aria-autocomplete="both"
+              aria-activedescendant="${results.length > 0 ? `result-${this.index}` : nothing}"
+              @pointerdown="${(e: PointerEvent) => {
+                if (e.button === 0 && !e.ctrlKey) {
+                  this.acceptCompletion()
+                }
+              }}"
+              @contextmenu="${(e: MouseEvent) => void this.contextMenu(e)}"
+              @paste="${(e: ClipboardEvent) => this.paste(e)}"
+              @compositionstart="${() => {
+                this.automatic = false
+                this.invalidateResults()
+                this.composing = true
+                this.pending = undefined
+                this.queryId++
+                this.inline = false
+              }}"
+              @compositionend="${(e: CompositionEvent) => {
+                this.composing = false
+                this.input(e.target as HTMLInputElement, 'insertText')
+              }}"
+              @input="${(e: InputEvent) => {
+                this.composing = e.isComposing
+                this.input(e.target as HTMLInputElement, e.inputType)
+              }}"
+              @keydown="${(e: KeyboardEvent) => this.key(e)}">
           ${
             hint
               ? html`<button class="site-hint" @click="${() => this.setSite(hint)}">
@@ -1256,18 +1362,23 @@ export class CommandBar {
                   : button('info', 'Search tabs, URLs and commands', () => this.toggleHelp())
           }
         </div>
-        <div id="results" role="listbox">${results.map((item, i) => commandResult(item, i, this.selection))}</div>
+        <div id="results" role="listbox">${results.map((item, i) => this.row(item, i))}</div>
         ${
           this.help
-            ? commandHelp(
-                this.helpDetails,
-                () => {
-                  this.helpDetails = !this.helpDetails
-                  this.refresh()
-                },
-                () => this.submitSettings(),
-                () => this.toggleHelp()
-              )
+            ? html`<div class="command-help">
+          <span>${
+            this.helpDetails
+              ? html`Press Tab for local actions. For web suggestions, your search engine may receive what you type before you press Return.`
+              : html`Search tabs, enter an address or press Tab for actions.<br>
+              Suggestions may send text to your search engine.`
+          }
+            <button class="learn" aria-expanded="${this.helpDetails}" @click="${() => {
+              this.helpDetails = !this.helpDetails
+              this.refresh()
+            }}">${this.helpDetails ? 'Show less' : 'Learn more'}</button></span>
+          <button @click="${() => this.submitSettings()}">Search Settings</button>
+          <button @click="${() => this.toggleHelp()}">Dismiss</button>
+        </div>`
             : nothing
         }
       </div>

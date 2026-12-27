@@ -139,30 +139,6 @@ export class SymbolPicker {
     }
   }
 
-  private grid() {
-    const entries = this.emoji ? findEmoji(this.query) : symbolNames()
-    const more = (event: Event) => {
-      const grid = event.currentTarget as HTMLElement
-      if (
-        grid.scrollHeight - grid.scrollTop - grid.clientHeight < 96 &&
-        this.limit < entries.length
-      ) {
-        this.limit += pageSize
-        this.refresh()
-      }
-    }
-    return html`<div class="symbol-grid ${this.emoji ? 'emoji' : ''}" @scroll="${more}">
-        ${entries.slice(0, this.limit).map(
-          (item, i) => html`<button
-          aria-pressed="${this.value === item}" aria-label="${symbolTitle(item)}"
-          tabindex="${i === 0 ? 0 : -1}"
-          title="${this.value === item ? 'Remove Icon' : symbolTitle(item)}"
-          @click="${() => this.choose(item)}">${symbolIcon(item)}</button>`
-        )}
-        ${entries.length === 0 ? html`<p role="status">${this.emoji ? 'No matching emoji' : 'Loading icons…'}</p>` : nothing}
-      </div>`
-  }
-
   render() {
     const target = this.target
     const anchor = document.querySelector<HTMLElement>(
@@ -181,6 +157,17 @@ export class SymbolPicker {
     const x = box
       ? box.left + (anchor?.matches('.tile, .name button') ? box.width / 2 : 18)
       : (document.querySelector('aside')?.getBoundingClientRect().left ?? 0) + 26
+    const entries = this.emoji ? findEmoji(this.query) : symbolNames()
+    const more = (event: Event) => {
+      const grid = event.currentTarget as HTMLElement
+      if (
+        grid.scrollHeight - grid.scrollTop - grid.clientHeight < 96 &&
+        this.limit < entries.length
+      ) {
+        this.limit += pageSize
+        this.refresh()
+      }
+    }
     return html`<div role="dialog" aria-label="Change Icon" aria-modal="true"
         @keydown="${(e: KeyboardEvent) => this.key(e)}"
         class="symbols floating ${compact ? 'folder-icons' : ''} ${above ? 'above' : ''}" style="${y};--anchor-x:${x}px">
@@ -206,7 +193,16 @@ export class SymbolPicker {
       </label>`
           : nothing
       }
-      ${this.grid()}
+      <div class="symbol-grid ${this.emoji ? 'emoji' : ''}" @scroll="${more}">
+        ${entries.slice(0, this.limit).map(
+          (item, i) => html`<button
+          aria-pressed="${this.value === item}" aria-label="${symbolTitle(item)}"
+          tabindex="${i === 0 ? 0 : -1}"
+          title="${this.value === item ? 'Remove Icon' : symbolTitle(item)}"
+          @click="${() => this.choose(item)}">${symbolIcon(item)}</button>`
+        )}
+        ${entries.length === 0 ? html`<p role="status">${this.emoji ? 'No matching emoji' : 'Loading icons…'}</p>` : nothing}
+      </div>
     </div>`
   }
 }

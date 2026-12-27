@@ -9,11 +9,7 @@ import type { Session } from './session.js'
 import { keys, shortcutConflict, shortcutRows } from './shortcuts.js'
 import type { Shortcut } from './shortcuts.js'
 
-export function shortcutSettings(
-  session: Session,
-  refresh: () => void,
-  getDocument: () => Document | undefined
-) {
+export function shortcutSettings(session: Session, refresh: () => void) {
   let selectedChord = 'ctrl+shift+='
   let query = ''
   let essentials = false
@@ -132,10 +128,11 @@ export function shortcutSettings(
             : nothing
         }
         <button ?disabled="${!state.alternateKeys[chord] && (!state.shortcutMode[chord] || (chord !== 'ctrl+d' && state.shortcutMode[chord] === 'browser'))}"
-            @click="${() => {
+            @click="${(event: MouseEvent) => {
               delete state.shortcutMode[chord]
               delete state.alternateKeys[chord]
-              getDocument()?.querySelector<HTMLSelectElement>('.key-detail select')?.focus()
+              const button = event.currentTarget as HTMLButtonElement
+              button.closest('.key-detail')?.querySelector('select')?.focus()
               session.changed()
             }}">
           Reset Shortcut to Default</button>

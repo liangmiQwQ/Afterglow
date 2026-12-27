@@ -9,6 +9,7 @@ import { html, nothing } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import type { SpacePackage, WorkspaceDestination } from './browser.mojom-webui.js'
 import { browserProxyFactory } from './browser.mojom-webui.js'
 import type { Action, ContextMenu } from './controls.js'
+import { button, icon, symbolIcon, wrapDialogFocus } from './controls.js'
 import type { Extensions } from './extensions.js'
 import { Library } from './library.js'
 import type { SettingsPane } from './preferences.js'
@@ -18,7 +19,6 @@ import { packSpace, retireSpace, spaceDesign } from './profile_spaces.js'
 import type { Session } from './session.js'
 import { reducedMotion } from './sidebar_motion.js'
 import { SiteControls } from './site_controls.js'
-import { migrationDialog, spaceForm } from './space_form.js'
 import { profileChoices } from './space_profiles.js'
 import { Studio } from './studio.js'
 import { SymbolPicker } from './symbol_picker.js'
@@ -236,14 +236,21 @@ export class Panels {
   private confirmMigration() {
     const { profile, source, transfer } = this.migration!
     const { links } = transfer
-    return migrationDialog(
-      source,
-      profile,
-      links,
-      this.sending,
-      () => this.escape(),
-      () => this.migrate()
-    )
+    return html`<div class="scrim"><section class="floating migration" role="dialog" aria-modal="true" aria-label="Move to Profile Window" @keydown="${wrapDialogFocus}">
+      <h2>Move Space “${source.name}” to profile “${profile.title}”?</h2>
+      <p>This opens the Space in the other profile’s window with its folders, names, splits and theme.</p>
+      ${
+        links.length > 0
+          ? html`
+        <p>The other profile will also save ${links.length} full ${links.length === 1 ? 'address' : 'addresses'}, including query strings.</p>
+        <ol>${links.map(link => html`<li>${link.url}</li>`)}</ol>
+      `
+          : nothing
+      }
+      <p>Open pages stay in this profile in another Space. Favorites, history, logins and form data stay here too.</p>
+      <footer><button ?disabled="${this.sending}" @click="${() => this.escape()}">Cancel</button>
+      <button ?disabled="${this.sending}" class="primary" @click="${() => this.migrate()}">${this.sending ? 'Moving…' : 'Move Space'}</button></footer>
+    </section></div>`
   }
 
   profileMenu(source: Space): Action[] {
@@ -377,25 +384,65 @@ export class Panels {
       this.destination?.title ??
       this.creationProfiles.find(p => p.current)?.title ??
       loadTimeData.getString('profileName')
-    return spaceForm(draft, name, this.newProfileName, this.sending, {
-      create: () => this.create(),
-      pickIcon: target => this.pickIcon(target),
-      refresh: this.refresh,
-      chooseProfile: e => this.chooseProfile(e),
-      profileName: value => {
-        this.newProfileName = value
-        this.refresh()
-      },
-      useExisting: () => {
-        this.newProfileName = undefined
-        this.refresh()
-        requestAnimationFrame(() =>
-          document.querySelector<HTMLButtonElement>('.create .profile')?.focus()
-        )
-      },
-      editTheme: () => this.editTheme(),
-      escape: () => this.escape()
-    })
+    const submit = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        if (!event.repeat) {
+          void this.create()
+        }
+      }
+    }
+    return html`<div class="create" ?inert="${this.sending}">
+      <div class="cards" aria-hidden="true"><span>🌴</span><span>💻</span><span>📚</span></div>
+      <h2>Create a Space</h2>
+      <p>Separate your tabs for life,<br>work, projects, and more.</p>
+      <div class="name">
+        <button aria-label="Change Space Icon" title="Change Space Icon"
+            @click="${() => this.pickIcon(draft)}">
+          ${symbolIcon(draft.icon) || icon('plus')}</button>
+        <input placeholder="Space name…" aria-label="Space Name" id="name" maxlength="64" .value="${draft.name}"
+            @input="${(e: InputEvent) => {
+              draft.name = (e.target as HTMLInputElement).value
+              this.refresh()
+            }}"
+            @keydown="${submit}">
+      </div>
+      ${
+        this.newProfileName === undefined
+          ? html`<button class="setting profile" title="${name} · Spaces in a profile share sign-ins and site data."
+              aria-haspopup="menu" @click="${(e: MouseEvent) => this.chooseProfile(e)}">
+            ${icon('face')} Profile <small><span>${name}</span> ${icon('chevron', 14)}</small> ${icon('info')}
+          </button>`
+          : html`<div class="name">
+              ${icon('face')}
+              <input id="profile-name" aria-label="Profile Name" placeholder="New profile name…"
+                  maxlength="64" autocomplete="off" .value=${this.newProfileName}
+                  @input=${(event: Event) => {
+                    this.newProfileName = (event.target as HTMLInputElement).value
+                    this.refresh()
+                  }} @keydown=${submit}>
+              ${button(
+                'close',
+                'Use Existing Profile',
+                () => {
+                  this.newProfileName = undefined
+                  this.refresh()
+                  requestAnimationFrame(() =>
+                    document.querySelector<HTMLButtonElement>('.create .profile')?.focus()
+                  )
+                },
+                false,
+                12
+              )}
+            </div>`
+      }
+      <button class="setting theme-button" @click="${() => this.editTheme()}">
+        ${icon('theme')} Choose a Theme
+      </button>
+      <button class="primary" ?disabled="${!draft.name.trim() || this.newProfileName?.trim() === ''}"
+          @click="${() => this.create()}">${this.sending ? 'Opening Profile…' : 'Create Space'}</button>
+      <button @click="${() => this.escape()}">Cancel</button>
+    </div>`
   }
 
   editTheme() {

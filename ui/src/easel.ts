@@ -123,7 +123,8 @@ export class EaselEditor {
     )
   }
 
-  private tools(url: string) {
+  render(url: string) {
+    const { notes, strokes } = this.item
     return html`<div class="easel-tools">
       <button @click="${() => this.add()}">+ Note</button>
       <button ?disabled="${!webOrigin(url)}" @click="${() => this.add(url)}">+ Current page</button>
@@ -140,11 +141,17 @@ export class EaselEditor {
       )}
       <button ?disabled="${this.undo.length === 0}" @click="${() => this.step(true)}">Undo</button>
       <button ?disabled="${this.redo.length === 0}" @click="${() => this.step(false)}">Redo</button>
-    </div>`
-  }
-
-  private sticky(notes: Note[], note: Note, index: number) {
-    return html`<section class="sticky" style="left:${note.x}px;top:${note.y}px;background:${note.color}">
+    </div>
+    <div class="paper-scroll"><div class="paper" style="width:${width}px;height:${height}px" ?data-draw="${this.pen}">
+      <svg tabindex="-1" width="${width}" height="${height}" @pointerdown="${(event: PointerEvent) => this.draw(event)}">
+        ${strokes.map(s => html`<svg width="${width}" height="${height}"><path d="${s.points}" fill="none" stroke="${s.color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`)}
+      </svg>
+      ${notes.length === 0 && strokes.length === 0 ? html`<p>Add a note, pin the current page or draw on this Easel.</p>` : nothing}
+      ${notes.map(
+        (
+          note,
+          index
+        ) => html`<section class="sticky" style="left:${note.x}px;top:${note.y}px;background:${note.color}">
         <header><button aria-label="Move note" @pointerdown="${(e: PointerEvent) => this.move(e, note)}"
           @keydown="${(e: KeyboardEvent) => {
             if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -175,17 +182,7 @@ export class EaselEditor {
         }}"></textarea>
         ${note.link ? html`<button class="note-link" title="${note.link}" @click="${() => this.open(note.link)}">${note.link}</button>` : nothing}
       </section>`
-  }
-
-  render(url: string) {
-    const { notes, strokes } = this.item
-    return html`${this.tools(url)}
-    <div class="paper-scroll"><div class="paper" style="width:${width}px;height:${height}px" ?data-draw="${this.pen}">
-      <svg tabindex="-1" width="${width}" height="${height}" @pointerdown="${(event: PointerEvent) => this.draw(event)}">
-        ${strokes.map(s => html`<svg width="${width}" height="${height}"><path d="${s.points}" fill="none" stroke="${s.color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`)}
-      </svg>
-      ${notes.length === 0 && strokes.length === 0 ? html`<p>Add a note, pin the current page or draw on this Easel.</p>` : nothing}
-      ${notes.map((note, index) => this.sticky(notes, note, index))}
+      )}
     </div></div>`
   }
 }

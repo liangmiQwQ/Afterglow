@@ -94,15 +94,6 @@ interface ProfileSettings {
   status?: string
 }
 
-function spaceChoice(space: Space, selected: Space, options: ProfileSettings) {
-  return html`<button @click=${() => options.select(space)}
-            aria-current=${selected === space}>
-          <span class="space-mark" style="--swatch:${space.theme.colors[0]}">${symbolIcon(space.icon)}</span>
-          <span class="title">${space.name}</span>
-          ${selected === space ? icon('check', 14) : nothing}
-        </button>`
-}
-
 export function profileSettings(options: ProfileSettings) {
   const { spaces, selected, profiles, change, create, editor } = options
   const current = profiles.find(profile => profile.current)
@@ -119,7 +110,14 @@ export function profileSettings(options: ProfileSettings) {
     <div>
       <h3>Spaces</h3>
       <div class="option-group profile-spaces">
-        ${spaces.map(space => spaceChoice(space, selected, options))}
+        ${spaces.map(
+          space => html`<button @click=${() => options.select(space)}
+            aria-current=${selected === space}>
+          <span class="space-mark" style="--swatch:${space.theme.colors[0]}">${symbolIcon(space.icon)}</span>
+          <span class="title">${space.name}</span>
+          ${selected === space ? icon('check', 14) : nothing}
+        </button>`
+        )}
       </div>
     </div>
     <div>

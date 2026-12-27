@@ -10,36 +10,25 @@ import { tabRows } from '../src/tab_rows'
 import type { Entry } from '../src/workspace'
 import { entry, fresh, workspaceOutline } from '../src/workspace'
 
-vi.mock('../src/controls.js', () => ({ button: () => null, favicon: () => null }))
-
 function fixture() {
   const state = fresh()
   const tab = entry('https://example.com/', state.current)
   const host = document.createElement('div')
   const titles: string[] = []
+  const editor = { open: false }
   const rows = tabRows(
     {
-      state,
       selected: new Set<Entry>(),
-      incognito: false,
       limited: false,
       live: vi.fn<Session['live']>(),
-      close: vi.fn<Session['close']>(),
-      activate: vi.fn<Session['activate']>(),
-      pin: vi.fn<Session['pin']>(),
       developerEnabled: () => false
     },
-    {
-      editing: vi.fn<() => undefined>(),
-      hint: vi.fn<() => undefined>(),
-      title(item) {
-        titles.push(item.title)
-        return html`${item.title}`
-      },
-      lift: () => assert.fail(),
-      rename: () => assert.fail(),
-      click: () => assert.fail(),
-      menu: () => assert.fail()
+    () => editor.open,
+    item => {
+      titles.push(item.title)
+      return html`<div class="row">
+        ${editor.open ? html`<input .value=${item.title}>` : item.title}
+      </div>`
     }
   )
   function draw(...tabs: Entry[]) {
@@ -53,8 +42,42 @@ function fixture() {
     )
   }
   draw(tab)
-  return { tab, host, titles, draw, rows, refresh: (item = tab) => rows.refresh(new Set([item])) }
+  return {
+    tab,
+    host,
+    titles,
+    draw,
+    rows,
+    editor,
+    refresh: (item = tab) => rows.refresh(new Set([item]))
+  }
 }
+
+it('shows and dismisses the rename field even when the title stays the same', () => {
+  const { tab, host, draw, editor } = fixture()
+  editor.open = true
+  draw(tab)
+  assert.equal(host.querySelector('input')?.value, tab.title)
+  editor.open = false
+  draw(tab)
+  assert.equal(host.querySelector('input'), null)
+  assert.equal(host.textContent.trim(), tab.title)
+})
+
+it('updates the second pane of a split without replacing the first', () => {
+  const { tab, host, draw, refresh } = fixture()
+  const other = entry('https://example.org/', tab.space)
+  tab.split = 'pair'
+  other.split = 'pair'
+  draw(tab, other)
+  const first = host.querySelector('.group .row')
+  assert.ok(first)
+  other.title = 'Updated'
+  assert.equal(refresh(other), true)
+  assert.equal(host.querySelector('.group .row'), first)
+  assert.equal(first.textContent.trim(), tab.title)
+  assert.equal(first.nextElementSibling?.textContent.trim(), 'Updated')
+})
 
 it('stops refreshing removed rows and subscribes again when they return', () => {
   const { tab, host, draw, refresh } = fixture()

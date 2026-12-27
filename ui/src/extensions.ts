@@ -23,9 +23,9 @@ import {
   pinDestination,
   pinSlot
 } from './extension_order.js'
-import { extensionRow, extensionTile } from './extension_view.js'
 import type { Session } from './session.js'
 
+const segments = new Intl.Segmenter()
 const searchThreshold = 5
 
 interface PinDrag {
@@ -35,6 +35,29 @@ interface PinDrag {
   y: number
   moved: boolean
   target?: HTMLElement
+}
+
+function artwork(item: ExtensionTool) {
+  if (item.badge && item.tileIcon) {
+    return html`<span class="extension-mark">
+      <img class="extension-art" alt="" draggable="false" src="${item.tileIcon}">
+      <span class="extension-badge" aria-hidden="true"
+        style="background:${item.badgeColor};color:${item.badgeTextColor}">${item.badge}</span></span>`
+  }
+  // Chromium paints the tab's badge into the image before sending it to us.
+  if (item.icon) {
+    return html`<img class="extension-art" alt="" draggable="false" src="${item.icon}">`
+  }
+  const initial = segments.segment(item.name).containing(0)?.segment
+  return html`<span class="extension-initial" aria-hidden="true">${initial}
+    ${
+      item.badge
+        ? html`<span style="background:${item.badgeColor};color:${item.badgeTextColor}">
+      ${item.badge}
+    </span>`
+        : nothing
+    }
+  </span>`
 }
 
 export class Extensions {
@@ -363,29 +386,37 @@ export class Extensions {
       event.stopPropagation()
       void this.command(Operation.kContextMenu, item, tab)
     }
-    return extensionTile(item, {
-      drag: event => this.drag(event),
-      finish: event => this.endDrag(event),
-      keydown: event => this.keydown(event, item.id),
-      context,
-      beginDrag: (event, movable) => this.beginDrag(event, movable),
-      click: (e: PointerEvent) => {
-        e.stopPropagation()
-        if (this.suppressClick === e.currentTarget && e.detail > 0) {
-          this.suppressClick = undefined
-          return
-        }
-        if (this.highlights.get(e.currentTarget as HTMLElement)?.shouldSkipClick(e)) {
-          return
-        }
-        if (item.canRun) {
-          this.tracker.notifyElementActivated(e.currentTarget as HTMLElement)
-          void this.command(Operation.kRun, item, tab)
-        } else {
-          context(e)
-        }
-      }
-    })
+    const label = [item.tooltip || item.title || item.name, item.badge].filter(Boolean).join(', ')
+    const movable = item.canPin && item.pinned
+    const finish = (event: PointerEvent) => this.endDrag(event)
+    return html`<button class="extension-tile" data-extension-anchor="${item.id}"
+        aria-label="${label}" aria-haspopup="${item.hasPopup ? 'dialog' : nothing}"
+        title="${item.tooltip || label}" data-available="${item.canRun}"
+        draggable="false" ?data-movable=${movable}
+        aria-keyshortcuts="${movable ? 'Alt+ArrowLeft Alt+ArrowRight' : nothing}"
+        @pointermove=${(event: PointerEvent) => this.drag(event)}
+        @pointerup=${finish} @pointercancel=${finish} @lostpointercapture=${finish}
+        @keydown="${(event: KeyboardEvent) => this.keydown(event, item.id)}"
+        @contextmenu="${context}"
+        @pointerdown=${(e: PointerEvent) => this.beginDrag(e, movable)}
+        @click="${(e: PointerEvent) => {
+          e.stopPropagation()
+          if (this.suppressClick === e.currentTarget && e.detail > 0) {
+            this.suppressClick = undefined
+            return
+          }
+          if (this.highlights.get(e.currentTarget as HTMLElement)?.shouldSkipClick(e)) {
+            return
+          }
+          if (item.canRun) {
+            this.tracker.notifyElementActivated(e.currentTarget as HTMLElement)
+            void this.command(Operation.kRun, item, tab)
+          } else {
+            context(e)
+          }
+        }}">
+      ${artwork(item)}
+    </button>`
   }
 
   tiles() {
@@ -437,8 +468,61 @@ export class Extensions {
     </div>`
   }
 
-  private readonly runCommand = (operation: Operation, item: ExtensionTool, tab?: string | null) =>
-    this.command(operation, item, tab)
+  private row(item: ExtensionTool) {
+    const tab = this.tabId
+    const pin = item.canPin
+      ? item.pinned
+        ? 'Unpin from Toolbar'
+        : 'Pin to Toolbar'
+      : this.session.incognito
+        ? 'Change pins in a regular window'
+        : 'Managed by your administrator'
+    const context = (event: MouseEvent) => {
+      if (item.enabled) {
+        event.stopPropagation()
+        event.preventDefault()
+        void this.command(Operation.kContextMenu, item, tab)
+      } else {
+        this.menu.show(event, [
+          { title: 'Manage Extension…', run: () => this.command(Operation.kDetails, item) }
+        ])
+      }
+    }
+    return html`<div class="extension-row" @contextmenu="${context}">
+      <button class="extension-details" title="Manage ${item.name}"
+          @click="${() => this.command(Operation.kDetails, item)}">
+        ${artwork(item)}
+        <span><strong>${item.name}</strong>
+          <small>${item.enabled ? item.version : `Disabled · ${item.version}`}</small>
+        </span>
+      </button>
+      ${
+        item.hasOptions
+          ? html`<button class="extension-options" aria-label="Options for ${item.name}"
+        @click="${() => this.command(Operation.kOptions, item)}">Options…</button>`
+          : nothing
+      }
+      ${
+        item.enabled
+          ? html`<button class="extension-pin"
+          title="${pin}" aria-label="${pin} · ${item.name}" aria-pressed="${item.pinned}"
+          ?disabled="${!item.canPin}"
+          @click="${() => this.command(item.pinned ? Operation.kUnpin : Operation.kPin, item)}">
+        ${icon('pin', 16)}
+      </button>`
+          : nothing
+      }
+      ${
+        item.enabled
+          ? html`<button class="extension-more" data-extension-anchor="${item.id}"
+        title="Actions and Site Access" aria-label="Actions and site access for ${item.name}"
+        aria-haspopup="menu" @click="${() => this.command(Operation.kContextMenu, item, tab)}">
+        ${icon('dots', 16)}
+      </button>`
+          : nothing
+      }
+    </div>`
+  }
 
   clearSearch() {
     this.query = ''
@@ -480,7 +564,7 @@ export class Extensions {
         ${repeat(
           installed,
           item => item.id,
-          item => extensionRow(item, this.tabId, this.session.incognito, this.menu, this.runCommand)
+          item => this.row(item)
         )}
         ${
           !this.loaded || installed.length > 0
