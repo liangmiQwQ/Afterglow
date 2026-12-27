@@ -22,6 +22,7 @@ import { members, separate } from './workspace.js'
 export class Stage {
   adding = false
   fullscreen = false
+  positioning = false
   private readonly hints = new Map<
     LivePage,
     {
@@ -212,6 +213,7 @@ export class Stage {
   }
 
   sync() {
+    this.positioning = false
     const session = this.session
     if (this.expanded !== session.active || !session.active?.split || this.adding || session.peek) {
       this.expanded = undefined
@@ -293,6 +295,8 @@ export class Stage {
         view.setPeekEnabled(allowPeek)
       }
       if (page.visible !== show || (changed && show)) {
+        // The next draw enables transitions once a newly visible pane has bounds.
+        this.positioning ||= show && !page.visible
         if (!show || tab !== session.focused) {
           view.setActive(false)
         }

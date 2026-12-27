@@ -3,69 +3,45 @@
 // Found in the LICENSE file.
 
 // Read the latest state at paint time. Cancel child work before a full draw.
-export function frameTask(
-  paint: () => void,
+export function frameTask<T = never>(
+  paint: (items?: ReadonlySet<T>) => void,
   clock: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'> = globalThis
 ) {
   let frame: number | undefined
+  let items: Set<T> | undefined
   const run = () => {
+    const batch = items
     frame = undefined
-    paint()
-  }
-  function cancel() {
-    if (frame !== undefined) {
-      clock.cancelAnimationFrame(frame)
-      frame = undefined
-    }
+    items = undefined
+    paint(batch)
   }
   return {
     get pending() {
       return frame !== undefined
     },
-    request() {
-      frame ??= clock.requestAnimationFrame(run)
-    },
-    cancel,
-    flush() {
-      if (frame !== undefined) {
-        cancel()
-        paint()
-      }
-    }
-  }
-}
-
-// A request without an item supersedes every local update in the same frame.
-export function itemFrameTask<T>(
-  paint: (items?: ReadonlySet<T>) => void,
-  clock: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'> = globalThis
-) {
-  let items: Set<T> | undefined
-  const frame = frameTask(() => {
-    const batch = items
-    items = undefined
-    paint(batch)
-  }, clock)
-  return {
-    get pending() {
-      return frame.pending
-    },
     request(item?: T) {
+      // A full draw supersedes every local update in the same frame.
       if (item === undefined) {
         items = undefined
-      } else if (frame.pending) {
-        items?.add(item)
-      } else {
+      } else if (frame === undefined) {
         items = new Set([item])
+      } else {
+        items?.add(item)
       }
-      frame.request()
+      frame ??= clock.requestAnimationFrame(run)
     },
     cancel() {
-      items = undefined
-      frame.cancel()
+      if (frame !== undefined) {
+        clock.cancelAnimationFrame(frame)
+        frame = undefined
+        items = undefined
+      }
     },
     flush() {
-      frame.flush()
+      if (frame !== undefined) {
+        clock.cancelAnimationFrame(frame)
+        run()
+      }
     }
   }
 }

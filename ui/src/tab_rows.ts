@@ -51,139 +51,122 @@ type RowSession = Pick<
 >
 
 export function tabRows(session: RowSession, actions: RowActions) {
-  // Split panes can reuse a part and restored tabs can reuse an ID.
-  // The entry itself identifies the current subscriber.
-  const connected = new WeakMap<Entry, Row>()
-  class Row extends AsyncDirective {
-    private tab?: Entry
-    private matches?: () => boolean
-    private compactPath = false
-    private owner?: Directive
-    private key?: string
-
-    unchanged(owner: Directive | undefined, tab: Entry, current?: Entry) {
-      return (
-        this.owner === owner &&
-        this.tab === tab &&
-        this.key === tab.id &&
-        tab !== current &&
-        !actions.editing() &&
-        this.matches?.()
-      )
-    }
-
-    override render(tab: Entry, current?: Entry, compactPath = false, owner?: Directive) {
-      // Split panes are positional. Keyed lists check the cache before creating the child part.
-      if (!owner && this.unchanged(owner, tab, current)) {
-        return noChange
-      }
-      if (this.tab !== tab) {
-        this.disconnected()
-        this.tab = tab
-        if (this.isConnected) {
-          this.reconnected()
-        }
-      }
-      this.compactPath = compactPath
-      this.owner = owner
-      this.key = tab.id
-      return this.draw(tab, current)
-    }
-
-    private draw(tab: Entry, current?: Entry) {
-      // Active rows can show Peek, hints or live editors. System symbols load asynchronously.
-      this.matches =
-        this.key !== tab.id ||
-        tab === current ||
-        actions.editing() ||
-        tab.customIcon?.startsWith('sf:')
-          ? undefined
-          : snapshot(tab)
-      return view(tab, current, this.compactPath)
-    }
-
-    refresh() {
-      this.setValue(this.draw(this.tab!, session.active))
-    }
-
-    protected override disconnected() {
-      if (this.tab && connected.get(this.tab) === this) {
-        connected.delete(this.tab)
-      }
-    }
-
-    protected override reconnected() {
-      connected.set(this.tab!, this)
-    }
-  }
-  const row = directive(Row)
-
-  function refresh(tabs: ReadonlySet<Entry>) {
-    // Fall back as a group when a tab is hidden or awaiting its first render.
-    for (const tab of tabs) {
-      if (!connected.has(tab)) {
-        return false
-      }
-    }
-    for (const tab of tabs) {
-      connected.get(tab)!.refresh()
-    }
-    return true
+  function inputs(tab: Entry) {
+    const page = session.live(tab)
+    return [
+      tab,
+      tab.id,
+      tab.section,
+      tab.split,
+      tab.url,
+      tab.name,
+      tab.title,
+      tab.icon,
+      tab.customIcon,
+      tab.original,
+      tab.unread,
+      page,
+      page?.audible,
+      page?.muted,
+      page?.media?.playback.playing,
+      session.developerEnabled(tab),
+      session.limited,
+      session.selected.has(tab),
+      session.selected.size > 1
+    ]
   }
 
-  const list = directive(
+  // Lit keeps this cache on the row's part, so a remounted row always renders.
+  const row = directive(
     class extends Directive {
-      override render(tabs: Entry[], active: Entry | undefined, { splits }: WorkspaceOutline) {
-        return repeat(
-          tabs.filter(t => !t.split || splits.get(t.split)![0] === t),
-          t => t.split || t.id,
-          t => {
-            if (t.split) {
-              return html`<div class="group" aria-pressed="${active?.split === t.split}">
-        ${splits.get(t.split)!.map(p => row(p, active))}
-      </div>`
-            }
-            // A move between folders creates a new part even when the inputs match.
-            if (connected.get(t)?.unchanged(this, t, active)) {
-              return noChange
-            }
-            // Lit's repeat only disconnects children of a removed keyed part.
-            return [row(t, active, false, this)]
-          }
-        )
+      private previous?: ReturnType<typeof inputs>
+
+      override render(tab: Entry, active?: Entry) {
+        // Active rows can show Peek, hints or editors. System symbols load asynchronously.
+        const dynamic =
+          tab === active || Boolean(actions.editing()) || tab.customIcon?.startsWith('sf:')
+        const previous = this.previous
+        const next = dynamic ? undefined : inputs(tab)
+        if (previous && next?.every((value, i) => previous[i] === value)) {
+          return noChange
+        }
+        this.previous = next
+        return view(tab, active)
       }
     }
   )
 
-  // Capture only the values used by the template. A cache hit needs no new array.
-  function snapshot(tab: Entry) {
-    const { section, split, url, name, title, icon, customIcon, original, unread } = tab
-    const page = session.live(tab)
-    const audible = page?.audible
-    const muted = page?.muted
-    const playing = page?.media?.playback.playing
-    const developer = session.developerEnabled(tab)
-    const limited = session.limited
-    const selected = session.selected.has(tab)
-    const batch = session.selected.size > 1
-    return () =>
-      section === tab.section &&
-      split === tab.split &&
-      url === tab.url &&
-      name === tab.name &&
-      title === tab.title &&
-      icon === tab.icon &&
-      customIcon === tab.customIcon &&
-      original === tab.original &&
-      unread === tab.unread &&
-      page === session.live(tab) &&
-      audible === page?.audible &&
-      muted === page?.muted &&
-      playing === page?.media?.playback.playing &&
-      developer === session.developerEnabled(tab) &&
-      limited === session.limited &&
-      selected === session.selected.has(tab) &&
-      batch === session.selected.size > 1
+  // Subscribe once per list so removing a keyed row needs no subscription cleanup.
+  const mounted = new Set<List>()
+  class List extends AsyncDirective {
+    tabs: Entry[] = []
+    private splits!: WorkspaceOutline['splits']
+
+    override render(tabs: Entry[], active: Entry | undefined, { splits }: WorkspaceOutline) {
+      this.tabs = tabs
+      this.splits = splits
+      if (this.isConnected) {
+        mounted.add(this)
+      }
+      return this.rows(active)
+    }
+
+    private rows(active?: Entry, dirty?: ReadonlySet<Entry>) {
+      const { tabs, splits } = this
+      const item = (tab: Entry) => (dirty && !dirty.has(tab) ? noChange : row(tab, active))
+      return repeat(
+        splits.size > 0 ? tabs.filter(t => !t.split || splits.get(t.split)![0] === t) : tabs,
+        t => t.split || t.id,
+        t => {
+          if (!t.split) {
+            return item(t)
+          }
+          const panes = splits.get(t.split)!
+          if (dirty && !panes.some(p => dirty.has(p))) {
+            return noChange
+          }
+          return html`<div class="group" aria-pressed="${active?.split === t.split}">
+        ${panes.map(item)}
+      </div>`
+        }
+      )
+    }
+
+    refresh(dirty: ReadonlySet<Entry>) {
+      this.setValue(this.rows(session.active, dirty))
+    }
+
+    protected override disconnected() {
+      mounted.delete(this)
+    }
+
+    protected override reconnected() {
+      mounted.add(this)
+    }
+  }
+
+  function refresh(dirty: ReadonlySet<Entry>) {
+    const affected: List[] = []
+    let found = 0
+    for (const list of mounted) {
+      const before = found
+      for (const tab of list.tabs) {
+        if (dirty.has(tab)) {
+          found++
+        }
+      }
+      if (found > before) {
+        affected.push(list)
+      }
+    }
+    // Hidden rows and collapsed folder breadcrumbs need the full sidebar.
+    if (found !== dirty.size) {
+      return false
+    }
+    for (const list of affected) {
+      list.refresh(dirty)
+    }
+    return true
   }
 
   function view(tab: Entry, current: Entry | undefined, compactPath = false) {
@@ -322,5 +305,5 @@ export function tabRows(session: RowSession, actions: RowActions) {
     </div>`
   }
 
-  return { list, row, refresh }
+  return { list: directive(List), row: view, refresh }
 }

@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942eb69fa030 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..76b73434501b619b78f99e23fe04d23127a662a4 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,4759 @@
+@@ -2,207 +2,4827 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -2441,6 +2441,74 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
 +      WaitForWorkspaceSelector(workspace,
 +                               ".row[data-current=true][title='Updated title'] "
 +                               "[aria-label=Unmute]"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarDuringPendingOpen) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ":root.ready cr-tab-webview.visible:focus"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    (async () => {
++      const {browserProxyFactory} = await import('./browser.mojom-webui.js');
++      const {handler, callbackRouter} = browserProxyFactory.getInstance();
++      const open = handler.openWorkspacePage.bind(handler);
++      const update = handler.setWorkspaceMenuState.bind(handler);
++      const mute = callbackRouter.tabMuteChanged.createReceiverHandler(false);
++      let menuTabs;
++      handler.setWorkspaceMenuState = state => {
++        if (state.tabs.length) menuTabs = state.tabs.length;
++        update(state);
++      };
++      // Sample the mute frame before Chromium creates the new tab.
++      window.pendingRows = new Promise(resolve => {
++        handler.openWorkspacePage = async (...args) => {
++          mute(document.querySelector('cr-tab-webview.visible').tabId, true);
++          await new Promise(requestAnimationFrame);
++          resolve([menuTabs, document.querySelectorAll('.row[data-current]').length]);
++          return open(...args);
++        };
++      });
++      await new Promise(requestAnimationFrame);
++    })()
++  )JS"));
++  shell->page()->ExternalLink(
++      embedded_https_test_server().GetURL("/title2.html"), "");
++  EXPECT_EQ(
++      "[2,2]",
++      content::EvalJs(workspace,
++                      "window.pendingRows.then(rows => JSON.stringify(rows))"));
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".row[data-current=false] [aria-label=Unmute]"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RestoredSplitAfterTabUpdate) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_https_test_server().GetURL("/title1.html")));
++  auto* first = browser()->tab_strip_model()->GetActiveWebContents();
++  OpenTransferTab();
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* workspace = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, ".new + .row[data-current=true] + .row"));
++  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
++    document.querySelector('.row[data-current=true]').dispatchEvent(
++        new MouseEvent('click', {altKey: true}));
++  )JS"));
++  constexpr char kBoth[] = "cr-tab-webview.visible ~ cr-tab-webview.visible";
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, kBoth));
++  shell->page()->Shortcut("expand-split");
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      workspace, "#pages:not(:has(.visible ~ .visible)) .visible"));
++  shell->page()->Shortcut("expand-split");
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, kBoth));
++  first->SetAudioMuted(true);
++  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, ".row [aria-label=Unmute]"));
++  EXPECT_EQ(2, content::EvalJs(workspace, R"JS(
++    document.querySelectorAll('cr-tab-webview.visible.positioned').length
++  )JS"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarPlayback) {
@@ -4961,7 +5029,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +4941,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5009,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5634,7 +5702,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5594,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5662,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -5659,7 +5727,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5618,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5686,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -5668,7 +5736,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5627,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5695,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -5697,7 +5765,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +5780,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +5848,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -5715,7 +5783,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..958d946e2fa27a739ba8f200b2a1942e
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +5819,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +5887,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import { it } from 'vite-plus/test'
 
-import { frameTask, itemFrameTask } from '../src/frame_task'
+import { frameTask } from '../src/frame_task'
 
 function fakeClock() {
   const outstanding = new Map<number, FrameRequestCallback>()
@@ -86,7 +86,7 @@ it('allows reentrant invalidation and isolates popup clocks', () => {
 it('updates each dirty row once unless a full draw takes over the frame', () => {
   const clock = fakeClock()
   const paints: (string[] | undefined)[] = []
-  const frame = itemFrameTask<string>(tabs => {
+  const frame = frameTask<string>(tabs => {
     paints.push(tabs && [...tabs])
     if (tabs?.has('first')) {
       frame.request('next')

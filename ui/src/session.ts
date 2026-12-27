@@ -219,6 +219,11 @@ export class Session {
   private writer?: WorkspaceWriter
   private primary = false
 
+  // A row can be inserted or removed before Chromium acknowledges a tab change.
+  get changingTabs() {
+    return this.pending !== undefined || this.activating > 0 || this.closingTabs.size > 0
+  }
+
   get managesWindows() {
     return this.primary
   }
@@ -953,10 +958,8 @@ export class Session {
       foregroundChanged &&
       this.focused !== tab &&
       !opening &&
-      !this.pending &&
       !this.dismissing &&
-      !this.activating &&
-      this.closingTabs.size === 0
+      !this.changingTabs
     ) {
       if (this.peek) {
         // A foreground link from Peek may rely on its opener.

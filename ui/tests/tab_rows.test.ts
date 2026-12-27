@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import assert from 'node:assert/strict'
 
-import { html, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
+import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import { it, vi } from 'vite-plus/test'
 
+import { frameTask } from '../src/frame_task'
 import type { Session } from '../src/session'
 import { tabRows } from '../src/tab_rows'
 import type { Entry } from '../src/workspace'
@@ -47,12 +48,13 @@ function fixture() {
     const first = tabs.filter(item => !item.folder)
     const second = tabs.filter(item => item.folder)
     render(
-      html`<div>${rows.list(first, undefined, outline)}</div><div>${rows.list(second, undefined, outline)}</div>`,
+      html`<div>${rows.list(first, undefined, outline)}</div>
+        <div>${second.length > 0 ? rows.list(second, undefined, outline) : nothing}</div>`,
       host
     )
   }
   draw(tab)
-  return { tab, host, titles, draw, refresh: (item = tab) => rows.refresh(new Set([item])) }
+  return { tab, host, titles, draw, rows, refresh: (item = tab) => rows.refresh(new Set([item])) }
 }
 
 it('stops refreshing removed rows and subscribes again when they return', () => {
@@ -81,7 +83,30 @@ it('reuses a local update on the next full draw and still renders a reverted tit
   assert.equal(host.textContent.trim(), original)
 })
 
-it('keeps the new subscription when a row moves to an earlier list', () => {
+it('skips titles restored before the frame while drawing other changed rows', () => {
+  const { tab, host, draw, titles, rows } = fixture()
+  const other = entry('https://example.org/', tab.space)
+  draw(tab, other)
+  titles.length = 0
+  const frame = frameTask<Entry>(items => {
+    assert.ok(items && rows.refresh(items))
+  })
+  const original = tab.title
+  tab.title = 'Temporary'
+  frame.request(tab)
+  other.title = 'Updated'
+  frame.request(other)
+  tab.title = original
+  frame.request(tab)
+  frame.flush()
+  assert.deepEqual(titles, ['Updated'])
+  assert.deepEqual(
+    Array.from(host.querySelectorAll('.row'), row => row.textContent.trim()),
+    [original, 'Updated']
+  )
+})
+
+it('updates the destination when moving the last row out of a folder removes its list', () => {
   const { tab, host, draw, refresh } = fixture()
   tab.folder = 'folder'
   draw(tab)

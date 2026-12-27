@@ -18,7 +18,7 @@ import { CommandBar } from './command_bar.js'
 import type { Action } from './controls.js'
 import { ContextMenu, loadSymbols } from './controls.js'
 import { Extensions } from './extensions.js'
-import { frameTask, itemFrameTask } from './frame_task.js'
+import { frameTask } from './frame_task.js'
 import { Panels } from './panels.js'
 import { Permissions } from './permissions.js'
 import { fromDesign, unpackSpace } from './profile_spaces.js'
@@ -50,7 +50,7 @@ const sidePanel = document.querySelector('side-panel')!
 const { handler, callbackRouter } = browserProxyFactory.getInstance()
 let systemDark = false
 
-const workspaceFrame = itemFrameTask<Entry>(drawWorkspace)
+const workspaceFrame = frameTask<Entry>(drawWorkspace)
 const commandFrame = frameTask(() => {
   // Keep the command bar's place in the frame queue when a full redraw takes over.
   if (workspaceFrame.pending) {
@@ -1102,6 +1102,8 @@ function drawWorkspace(tabs?: ReadonlySet<Entry>) {
     !command.mode &&
     !switchVisible &&
     !session.peek &&
+    !session.changingTabs &&
+    !stage.positioning &&
     session.focused === presented &&
     !root.matches('.space-swiping, .choosing, .undocking') &&
     sidebar.refreshTabs(tabs)
