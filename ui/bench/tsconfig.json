@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@solidjs/h"
+  },
+  "include": [
+    "*.ts",
+    "*.tsx",
+    "../../chromium/src/chrome/browser/resources/webui_browser/chrome_browser.d.ts"
+  ]
+}

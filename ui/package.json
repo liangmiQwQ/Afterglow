@@ -3,16 +3,21 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "bench:rows": "tsc -p bench && node bench/run.mjs",
     "build": "vp run cbuild",
     "check": "vp run ccheck",
     "test": "vp run ctest"
   },
   "devDependencies": {
     "@liangmi/vp-config": "^1.1.1",
+    "@solidjs/h": "2.0.3",
+    "@solidjs/web": "2.0.6",
     "@texel/color": "^1.1.11",
     "@types/node": "^26.6.12",
     "emojilib": "^4.0.3",
     "idb": "^8.0.4",
+    "playwright-core": "1.66.1",
+    "solid-js": "2.0.6",
     "typescript": "^7.1.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vite-plus": "1.11.1"
