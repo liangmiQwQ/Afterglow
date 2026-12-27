@@ -34,3 +34,38 @@ export function frameTask(
     }
   }
 }
+
+// A request without an item supersedes every local update in the same frame.
+export function itemFrameTask<T>(
+  paint: (items?: ReadonlySet<T>) => void,
+  clock: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'> = globalThis
+) {
+  let items: Set<T> | undefined
+  const frame = frameTask(() => {
+    const batch = items
+    items = undefined
+    paint(batch)
+  }, clock)
+  return {
+    get pending() {
+      return frame.pending
+    },
+    request(item?: T) {
+      if (item === undefined) {
+        items = undefined
+      } else if (frame.pending) {
+        items?.add(item)
+      } else {
+        items = new Set([item])
+      }
+      frame.request()
+    },
+    cancel() {
+      items = undefined
+      frame.cancel()
+    },
+    flush() {
+      frame.flush()
+    }
+  }
+}

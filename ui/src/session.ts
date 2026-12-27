@@ -229,7 +229,7 @@ export class Session {
 
   constructor(
     private readonly host: HTMLElement,
-    private readonly refresh: () => void,
+    readonly refresh: (tab?: Entry) => void,
     private readonly notice: (text: string, options?: { undo: () => void; count: number }) => void,
     private readonly previewAt: (point: { x: number; y: number }) => void
   ) {
@@ -640,10 +640,14 @@ export class Session {
     return this.writer && !this.closing ? this.writer.flush() : !this.storageError
   }
 
-  changed(tab?: Entry) {
+  private persist(tab?: Entry) {
     if (!this.closing) {
       this.writer?.changed(tab)
     }
+  }
+
+  changed(tab?: Entry) {
+    this.persist(tab)
     this.refresh()
   }
 
@@ -965,23 +969,21 @@ export class Session {
     if (data.isActive || page.visible) {
       void this.updateNavigation(page)
     }
-    // The constructor passes its initial snapshot through this same path.
-    // Progress notifications often leave both the row and the page unchanged.
+    // Creation, navigation and native page state still need the whole workspace.
+    const navigation = previous === data || url !== tab.url || originalPage !== tab.originalPage
+    const renamed = title !== tab.title
+    if (navigation || renamed) {
+      this.persist(tab)
+    }
     if (
-      previous === data ||
-      url !== tab.url ||
-      title !== tab.title ||
-      originalPage !== tab.originalPage
-    ) {
-      this.changed(tab)
-    } else if (
+      navigation ||
       foregroundChanged ||
-      icon !== tab.icon ||
-      audible !== page.audible ||
       previous.isBlocked !== data.isBlocked ||
       previous.networkState !== data.networkState
     ) {
       this.refresh()
+    } else if (renamed || icon !== tab.icon || audible !== page.audible) {
+      this.refresh(tab)
     }
   }
 
@@ -1291,7 +1293,7 @@ export class Session {
     const page = this.byNative(nativeId)
     if (page && page.muted !== muted) {
       page.muted = muted
-      this.refresh()
+      this.refresh(page.tab)
     }
   }
 

@@ -18,7 +18,7 @@ import { CommandBar } from './command_bar.js'
 import type { Action } from './controls.js'
 import { button, ContextMenu, favicon, icon, loadSymbols } from './controls.js'
 import { Extensions } from './extensions.js'
-import { frameTask } from './frame_task.js'
+import { frameTask, itemFrameTask } from './frame_task.js'
 import { Panels } from './panels.js'
 import { Permissions } from './permissions.js'
 import { fromDesign, unpackSpace } from './profile_spaces.js'
@@ -49,7 +49,7 @@ const sidePanel = document.querySelector('side-panel')!
 const { handler, callbackRouter } = browserProxyFactory.getInstance()
 let systemDark = false
 
-const workspaceFrame = frameTask(draw)
+const workspaceFrame = itemFrameTask<Entry>(drawWorkspace)
 const commandFrame = frameTask(() => {
   // Keep the command bar's place in the frame queue when a full redraw takes over.
   if (workspaceFrame.pending) {
@@ -93,6 +93,10 @@ let confirmingPeek: Entry | undefined
 let lastUse = Date.now()
 
 function refresh() {
+  refreshSession()
+}
+
+function refreshSession(tab?: Entry) {
   // A resize can arrive before we know which saved Space to show.
   if (phase === 'opening') {
     return
@@ -102,9 +106,10 @@ function refresh() {
     panels.preferences.refresh()
   }
   command.invalidateResults()
+  // A full draw also fulfills any deferred overlay and material work.
+  workspaceFrame.request(switcherFrame.pending || materialFrame.pending ? undefined : tab)
   switcherFrame.cancel()
   materialFrame.cancel()
-  workspaceFrame.request()
   // Animation frames can pause in a covered window on macOS.
   // Present a newly selected page before the next keyboard event.
   if (phase === 'ready' && session.focused && session.focused !== presented && !selectionQueued) {
@@ -186,7 +191,7 @@ callbackRouter.pageZoomChanged.addListener(percent => {
 })
 
 const menu = new ContextMenu(refresh)
-const session = new Session(pageArea, refresh, notify, origin => {
+const session = new Session(pageArea, refreshSession, notify, origin => {
   stage.peekOrigin = origin
 })
 const state = session.state
@@ -1113,6 +1118,24 @@ function syncMaterial() {
   paint(surface, dark, active)
   if (!session.incognito) {
     handler.setWindowMaterial(surface.frame, adjusting, preview)
+  }
+}
+
+function drawWorkspace(tabs?: ReadonlySet<Entry>) {
+  if (
+    tabs &&
+    phase === 'ready' &&
+    !command.mode &&
+    !switchVisible &&
+    !session.peek &&
+    session.focused === presented &&
+    !root.matches('.space-swiping, .choosing, .undocking') &&
+    sidebar.refreshTabs(tabs)
+  ) {
+    // The native Window menu also displays tab titles.
+    bindWindow(workspaceOutline(state))
+  } else {
+    draw()
   }
 }
 

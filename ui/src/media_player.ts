@@ -35,7 +35,7 @@ function clock(seconds: number) {
   return `${minutes}:${pad(seconds)}`
 }
 
-export function mediaPlayers(session: Session, refresh: () => void) {
+export function mediaPlayers(session: Session) {
   const area = document.createElement('div')
   const frame = frameTask(draw)
   const request = () => frame.request()
@@ -65,9 +65,9 @@ export function mediaPlayers(session: Session, refresh: () => void) {
       card.playback = playback
       card.updatedAt = now
     }
-    // Only the tab speaker and site controls need a workspace redraw.
+    // Playback changes affect the row speaker and any open site controls.
     if (wasPlaying !== playback?.playing) {
-      refresh()
+      session.refresh(page.tab)
     } else if (!page.visible) {
       request()
     }
