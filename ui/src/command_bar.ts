@@ -58,6 +58,7 @@ type Mode = 'new' | 'edit' | 'split'
 
 interface Result extends Action {
   remove?: () => void
+  search?: 'query' | 'suggestion'
   website?: Website
   group?: Entry[]
   subtitle?: string
@@ -182,6 +183,7 @@ export class CommandBar {
   private history: CommandVisit[] = []
   private incognitoSuggestions: string[] = []
   private items?: Result[]
+  private displayedSearch?: (string | undefined)[]
   private readonly scroll = frameTask(() => {
     document.querySelector(`#result-${this.index}`)?.scrollIntoView({ block: 'nearest' })
   })
@@ -247,6 +249,7 @@ export class CommandBar {
           address(m.destinationUrl) &&
           (m.isSearchType || !privateAddress(m.destinationUrl))
       )
+      globalThis.clearTimeout(this.suggestionTimer)
       this.waitingOmnibox = false
       this.updateSuggestions()
     })
@@ -391,6 +394,7 @@ export class CommandBar {
     this.history = []
     globalThis.clearTimeout(this.suggestionTimer)
     this.incognitoSuggestions = []
+    this.displayedSearch = undefined
     if (!query) {
       this.containsPaste = false
     }
@@ -470,6 +474,7 @@ export class CommandBar {
       return {
         title: match.fillIntoEdit || primaryText.text,
         ...this.removal(match),
+        search: 'suggestion',
         icon: 'search',
         run: () => this.submit(url)
       }
@@ -534,7 +539,12 @@ export class CommandBar {
       ]
     }
     const direct = commandAddress(query, this.home)
-    const search: Result = { title: query, icon: 'search', run: () => this.search(query) }
+    const search: Result = {
+      title: query,
+      search: 'query',
+      icon: 'search',
+      run: () => this.search(query)
+    }
     if (localAddress(query) && !this.editing && !this.actionsOnly) {
       if (!direct) {
         return [{ title: 'This local address is unavailable', icon: 'lock', disabled: true }]
@@ -859,7 +869,7 @@ export class CommandBar {
       return
     }
     field.setCustomValidity('')
-    const { query: previous, history, completions, incognitoSuggestions } = this
+    const { query: previous, history, completions, incognitoSuggestions, displayedSearch } = this
     this.reset(field.value)
     this.transferred = type === 'insertFromPaste' || type === 'insertFromDrop'
     this.containsPaste ||= this.transferred
@@ -913,6 +923,13 @@ export class CommandBar {
       if (!this.composing && (this.site || localWebAddress(this.query.trim()) !== 'loopback')) {
         if (continuing && !this.site) {
           this.completions = refineCompletions(completions, previous, this.query)
+          if (displayedSearch) {
+            this.displayedSearch = displayedSearch
+            this.suggestionTimer = globalThis.setTimeout(() => {
+              this.displayedSearch = undefined
+              this.refresh()
+            }, 100)
+          }
         }
         this.waitingOmnibox = true
         this.proxy.handler.queryAutocomplete(
@@ -1222,7 +1239,31 @@ export class CommandBar {
     queryField().focus()
   }
 
-  private row(item: Result, i: number) {
+  private rows(results: Result[]) {
+    const rows = results.map((item, i) => this.row(item, i))
+    if (this.help || results[0]?.search !== 'query') {
+      this.displayedSearch = undefined
+    } else if (!this.waitingOmnibox) {
+      this.displayedSearch = results.some(item => item.search === 'suggestion')
+        ? results.map(item => (item.search === 'suggestion' ? item.title : undefined))
+        : undefined
+    } else if (this.displayedSearch && rows.length < this.displayedSearch.length) {
+      // Chromium can carry search terms into its first reply for the new input.
+      // Keep their positions without adding stale actions to the ranked results.
+      const current = new Set(results.map(item => item.title.toLowerCase()))
+      for (const [i, title] of this.displayedSearch.entries()) {
+        if (rows.length >= this.displayedSearch.length) {
+          break
+        }
+        if (title && !current.has(title.toLowerCase())) {
+          rows.splice(i, 0, this.row({ title, icon: 'search' }))
+        }
+      }
+    }
+    return rows
+  }
+
+  private row(item: Result, i?: number) {
     const plain =
       Boolean(item.tab ?? item.website) ||
       item.icon === 'globe' ||
@@ -1232,16 +1273,18 @@ export class CommandBar {
     const addressLabel = item.website?.domain
     const accessible =
       addressLabel && addressLabel !== item.title ? `${item.title} — ${addressLabel}` : nothing
-    return html`<button id="result-${i}" role="option" aria-label="${accessible}" ?disabled="${item.disabled}"
+    const disabled = i === undefined || item.disabled
+    return html`<button id="${i === undefined ? nothing : `result-${i}`}" role="option" aria-label="${accessible}"
+        ?disabled="${disabled}" ?inert="${i === undefined}"
         tabindex="-1" aria-selected="${this.index === i}"
         @pointermove="${(e: PointerEvent) => {
-          if (i !== this.index && !item.disabled && (e.movementX || e.movementY)) {
+          if (i !== this.index && !disabled && (e.movementX || e.movementY)) {
             this.select(i)
           }
         }}"
         @pointerdown="${(e: Event) => {
           e.preventDefault()
-          if (!item.disabled) {
+          if (!disabled) {
             this.select(i)
           }
         }}"
@@ -1362,7 +1405,7 @@ export class CommandBar {
                   : button('info', 'Search tabs, URLs and commands', () => this.toggleHelp())
           }
         </div>
-        <div id="results" role="listbox">${results.map((item, i) => this.row(item, i))}</div>
+        <div id="results" role="listbox">${this.rows(results)}</div>
         ${
           this.help
             ? html`<div class="command-help">

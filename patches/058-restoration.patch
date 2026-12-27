@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31c40e1950 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..6e30ed3f1ba13e94b45e1318a385ef19152df318 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,4927 @@
+@@ -2,207 +2,4960 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -937,6 +937,39 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
 +      await paint();
 +      if (field.value !== 'zzqu' || titles().join('|') !== 'zzqu|zzqu latest')
 +        return 'updated: ' + field.value + ' | ' + titles();
++
++      // Chromium can carry the same search terms into its first reply for
++      // each keystroke. Check the intervening paint as well as the reply.
++      field.select();
++      type('N2 H2 reaction');
++      const terms = ['name', 'diagram', 'type', 'catalyst'].map(
++          word => 'n2 h2 reaction ' + word);
++      const matches = terms.map(search);
++      reply({queryId, matches});
++      await paint();
++      const height = () =>
++          document.querySelector('.command').getBoundingClientRect().height;
++      const full = height();
++      for (const text of [' d', 'f']) {
++        type(text);
++        await paint();
++        const expected = [field.value, ...terms].join('|');
++        const enabled = [...document.querySelectorAll('#results button:enabled')]
++            .map(row => row.innerText.trim());
++        const current = terms.filter(term => term.startsWith(field.value.toLowerCase()));
++        if (height() !== full || titles().join('|') !== expected ||
++            enabled.join('|') !== [field.value, ...current].join('|') ||
++            document.querySelector('#results .remove-match'))
++          return 'pending search: ' + titles() + ' enabled: ' + enabled;
++        reply({queryId, matches});
++        await paint();
++        if (height() !== full || titles().join('|') !== expected)
++          return 'changed on reply: ' + titles();
++      }
++      reply({queryId, matches: []});
++      await paint();
++      if (height() >= full || titles().join('|') !== field.value)
++        return 'did not shrink after final reply: ' + titles();
 +      return 'ok';
 +    })()
 +  )JS"));
@@ -5129,7 +5162,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5109,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5142,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5802,7 +5835,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5762,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5795,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -5827,7 +5860,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5786,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5819,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -5836,7 +5869,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5795,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5828,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -5865,7 +5898,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +5948,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +5981,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -5883,7 +5916,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..ed8e8a5d85811a83f8d2eb35c1a86c31
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +5987,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6020,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
