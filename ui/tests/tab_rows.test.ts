@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import assert from 'node:assert/strict'
 
-import { html, nothing, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
+import { html, render } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import { it, vi } from 'vite-plus/test'
 
 import { frameTask } from '../src/frame_task'
@@ -46,10 +46,9 @@ function fixture() {
     state.tabs = tabs
     const outline = workspaceOutline(state)
     const first = tabs.filter(item => !item.folder)
-    const second = tabs.filter(item => item.folder)
     render(
       html`<div>${rows.list(first, undefined, outline)}</div>
-        <div>${second.length > 0 ? rows.list(second, undefined, outline) : nothing}</div>`,
+        <div>${rows.list(outline.pins.get('folder'), undefined, outline)}</div>`,
       host
     )
   }
@@ -108,6 +107,7 @@ it('skips titles restored before the frame while drawing other changed rows', ()
 
 it('updates the destination when moving the last row out of a folder removes its list', () => {
   const { tab, host, draw, refresh } = fixture()
+  tab.section = 'pinned'
   tab.folder = 'folder'
   draw(tab)
   assert.equal(host.lastElementChild?.textContent.trim(), tab.title)
@@ -117,6 +117,23 @@ it('updates the destination when moving the last row out of a folder removes its
   assert.equal(refresh(), true)
   assert.equal(host.firstElementChild?.textContent.trim(), 'Moved')
   assert.equal(host.lastElementChild.textContent.trim(), '')
+})
+
+it('leaves the entire batch for a full draw when a changed tab is hidden', () => {
+  const { tab, host, draw, rows } = fixture()
+  const pinned = entry('https://example.org/', tab.space)
+  pinned.section = 'pinned'
+  pinned.folder = 'folder'
+  const hidden = entry('https://example.net/', tab.space)
+  draw(tab, pinned)
+  const previous = host.textContent
+  tab.title = 'Today'
+  pinned.title = 'Pinned'
+  assert.equal(rows.refresh(new Set([tab, pinned, hidden])), false)
+  assert.equal(host.textContent, previous)
+  assert.equal(rows.refresh(new Set([tab, pinned])), true)
+  assert.equal(host.firstElementChild?.textContent.trim(), 'Today')
+  assert.equal(host.lastElementChild?.textContent.trim(), 'Pinned')
 })
 
 it('routes updates to the restored entry when Lit reuses its key', () => {

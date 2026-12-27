@@ -60,6 +60,7 @@ export function sidebarTree(
     active: Entry | undefined,
     path: Folder[]
   ): TemplateResult {
+    const children = folder.expanded && outline.children.get(folder.id)
     const toggle = (expanded = !folder.expanded) => actions.toggleFolder(folder, expanded)
     return html`<div class="branch">
       <div class="row folder" data-drop="${folder.id}" role="button"
@@ -94,14 +95,14 @@ export function sidebarTree(
         ${actions.title(folder)}
       </div>
       <div class="nested">
+        ${folder.expanded ? rows.list(outline.pins.get(folder.id), active, outline) : nothing}
         ${
-          folder.expanded
-            ? html`${rows.list(outline.pins.get(folder.id) ?? [], active, outline)}
-          ${repeat(
-            outline.children.get(folder.id) ?? [],
-            f => f.id,
-            f => branch(f, outline, active, path)
-          )}`
+          children
+            ? repeat(
+                children,
+                f => f.id,
+                f => branch(f, outline, active, path)
+              )
             : nothing
         }
         ${!folder.expanded && active && path.includes(folder) ? rows.row(active, active, active.folder !== folder.id) : nothing}
@@ -116,7 +117,7 @@ export function sidebarTree(
     const active = space === session.current ? session.active : tabs.find(t => t.id === space.last)
     const path = active?.folder ? pathToFolder(state, active.folder) : []
     const collapsed = space === session.current && session.pinnedCollapsed
-    const pins = outline.pins.get('') ?? []
+    const pins = outline.pins.get('')
     const folders = outline.children.get('') ?? []
     const clear =
       today.length > 0

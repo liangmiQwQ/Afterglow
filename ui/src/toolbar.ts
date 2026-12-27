@@ -75,10 +75,6 @@ function toolbarColor(color?: string) {
   return `--page-color:${color};color-scheme:${light ? 'light' : 'dark'}`
 }
 
-export function developer(session: Session, tab: Entry) {
-  return session.developerEnabled(tab)
-}
-
 function historyButton(session: Session, page: LivePage | undefined, back: boolean) {
   const title = back ? 'Back  ⌘[' : 'Forward  ⌘]'
   const show = async (target: HTMLButtonElement) => {

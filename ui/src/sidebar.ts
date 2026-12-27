@@ -32,7 +32,7 @@ import { sidebarTree } from './sidebar_tree.js'
 import type { SidebarDrag } from './sidebar_view.js'
 import { dragPreview, renameField, folderSearch, sidebarAddress } from './sidebar_view.js'
 import { tabRows } from './tab_rows.js'
-import { developer, glyph, navigation } from './toolbar.js'
+import { glyph, navigation } from './toolbar.js'
 import type { Entry, Folder, Space, WorkspaceOutline } from './workspace.js'
 import {
   address,
@@ -110,6 +110,7 @@ export class Sidebar {
   private readonly scrollPositions = new Map<string, number>()
   private spaceIndex = 0
   private spaceId = ''
+  private selectionSize = 0
   private edgeTimer?: ReturnType<typeof globalThis.setTimeout>
   private watchingEdge = false
   private gesture?: {
@@ -725,8 +726,13 @@ export class Sidebar {
     })
   }
 
-  // Edits, gestures and previews can show additional copies of a tab.
   refreshTabs(tabs: ReadonlySet<Entry>) {
+    // Switching canvases or cancelling a close can change the sidebar before native focus returns.
+    const { state, selected } = this.session
+    if (this.spaceId !== state.current || this.selectionSize !== selected.size) {
+      return false
+    }
+    // Edits, gestures and previews can show additional copies of a tab.
     if (this.editing || this.drag || this.gesture || this.previewOpen || this.panels.open) {
       return false
     }
@@ -796,6 +802,7 @@ export class Sidebar {
     }
     const rows = list.querySelector<HTMLElement>('.rows')!
     this.spaceIndex = index
+    this.selectionSize = session.selected.size
     if (this.spaceId !== session.current.id) {
       this.spaceId = session.current.id
       rows.scrollTop = this.scrollPositions.get(session.current.id) ?? 0
@@ -1999,7 +2006,7 @@ export class Sidebar {
 
   private header(tab: Entry | undefined, compact: boolean, split: boolean, toolbar: boolean) {
     const { session } = this
-    const showReloadMenu = !compact && !split && tab && developer(session, tab)
+    const showReloadMenu = !compact && !split && tab && session.developerEnabled(tab)
     const toggle = compact
       ? nothing
       : button('sidebar', 'Toggle Sidebar  ⌘S', this.toggle, false, 21)
@@ -2070,7 +2077,7 @@ export class Sidebar {
     const showPins = split
       ? state.docked || this.overlay
       : !state.toolbar && (!tab || !session.developerEnabled(tab))
-    const toolbar = state.toolbar && (!tab || !developer(session, tab)) && !session.peek
+    const toolbar = state.toolbar && (!tab || !session.developerEnabled(tab)) && !session.peek
     const offerFavorite =
       this.drag &&
       !this.drag.folder &&

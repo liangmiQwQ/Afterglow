@@ -15,7 +15,7 @@ import type { Panels } from './panels.js'
 import type { LivePage, Session } from './session.js'
 import { webDrop, webUrls } from './sidebar_drop.js'
 import { dragDivider, splitLayout } from './split_layout.js'
-import { developer, pageToolbars } from './toolbar.js'
+import { pageToolbars } from './toolbar.js'
 import type { Entry } from './workspace.js'
 import { members, separate } from './workspace.js'
 
@@ -150,7 +150,7 @@ export class Stage {
       const area = `(100% - ${gaps}px)`
       const origin = (fraction: number) => `${axis}:calc(${area} * ${fraction} + ${inset}px);`
       const bounds = `${origin(start)}${extent}:calc(${area} * ${size});`
-      const dev = developer(session, tab)
+      const dev = session.developerEnabled(tab)
       const visible =
         !this.fullscreen && (dev || split || Boolean(this.expanded) || session.state.toolbar)
       return {

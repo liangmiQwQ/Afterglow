@@ -145,6 +145,11 @@ export function tabRows(session: RowSession, actions: RowActions) {
     }
   }
 
+  const renderList = directive(List)
+  function list(tabs: Entry[] | undefined, active: Entry | undefined, outline: WorkspaceOutline) {
+    return tabs?.length ? renderList(tabs, active, outline) : nothing
+  }
+
   function refresh(dirty: ReadonlySet<Entry>) {
     const affected: List[] = []
     let found = 0
@@ -153,10 +158,16 @@ export function tabRows(session: RowSession, actions: RowActions) {
       for (const tab of list.tabs) {
         if (dirty.has(tab)) {
           found++
+          if (found === dirty.size) {
+            break
+          }
         }
       }
       if (found > before) {
         affected.push(list)
+      }
+      if (found === dirty.size) {
+        break
       }
     }
     // Hidden rows and collapsed folder breadcrumbs need the full sidebar.
@@ -260,7 +271,7 @@ export function tabRows(session: RowSession, actions: RowActions) {
           }
         }}"
         @contextmenu="${(e: MouseEvent) => actions.menu(e, tab)}">
-      ${dev && active && !tab.split ? dashes(11) : nothing}
+      ${dev && active ? dashes(11) : nothing}
       ${tab.original ? html`<span class="pin-icon">${favicon(tab)}</span>` : favicon(tab)}
       ${audio && !actions.editing() ? html`<span class="tab-audio">${mute}</span>` : nothing}
       ${compactPath ? html`<span class="breadcrumb">${path.at(-1)?.name} /</span>` : nothing}
@@ -305,5 +316,5 @@ export function tabRows(session: RowSession, actions: RowActions) {
     </div>`
   }
 
-  return { list: directive(List), row: view, refresh }
+  return { list, row: view, refresh }
 }

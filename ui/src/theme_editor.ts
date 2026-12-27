@@ -144,15 +144,16 @@ export class ThemeEditor {
   }
 
   private setNoise(dial: HTMLElement, value: number, continuous = false) {
+    const theme = this.current()
     const level = clamp(Math.round(value / noiseStep), 0, noiseTicks)
-    const crossed = Math.abs(level - Math.round(this.current().noise / noiseStep))
-    if (this.current().noise === level * noiseStep) {
+    if (theme.noise === level * noiseStep) {
       return
     }
-    this.current().noise = level * noiseStep
+    const crossed = Math.abs(level - Math.round(theme.noise / noiseStep))
+    theme.noise = level * noiseStep
     dial.style.setProperty('--level', String(level))
-    dial.querySelector('input')!.valueAsNumber = this.current().noise
-    paintNoise(this.current(), this.session.incognito)
+    dial.querySelector('input')!.valueAsNumber = theme.noise
+    paintNoise(theme, this.session.incognito)
     this.tickNoise(continuous ? crossed : Math.min(1, crossed))
     if (!document.documentElement.classList.contains('adjusting')) {
       this.session.changed()
