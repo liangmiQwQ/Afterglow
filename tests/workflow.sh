@@ -167,7 +167,7 @@ TEST
             chmod +x "out/Local/$name"
         done
         exit 0 ;;
-    "-C out/Interface chrome/browser/resources/webui_browser:resources")
+    "-C out/Interface chrome/browser/resources/webui_browser:resources third_party/lit/v3_0:build_min_js")
         test -f out/Interface/build.ninja
         exit "$?" ;;
     *) exit 1 ;;

@@ -3,33 +3,44 @@
 // Found in the LICENSE file.
 
 // Read the latest state at paint time. Cancel child work before a full draw.
-export function frameTask(
-  paint: () => void,
+export function frameTask<T = never>(
+  paint: (items?: ReadonlySet<T>) => void,
   clock: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'> = globalThis
 ) {
   let frame: number | undefined
+  let items: Set<T> | undefined
   const run = () => {
+    const batch = items
     frame = undefined
-    paint()
-  }
-  function cancel() {
-    if (frame !== undefined) {
-      clock.cancelAnimationFrame(frame)
-      frame = undefined
-    }
+    items = undefined
+    paint(batch)
   }
   return {
     get pending() {
       return frame !== undefined
     },
-    request() {
+    request(item?: T) {
+      // A full draw supersedes every local update in the same frame.
+      if (item === undefined) {
+        items = undefined
+      } else if (frame === undefined) {
+        items = new Set([item])
+      } else {
+        items?.add(item)
+      }
       frame ??= clock.requestAnimationFrame(run)
     },
-    cancel,
+    cancel() {
+      if (frame !== undefined) {
+        clock.cancelAnimationFrame(frame)
+        frame = undefined
+        items = undefined
+      }
+    },
     flush() {
       if (frame !== undefined) {
-        cancel()
-        paint()
+        clock.cancelAnimationFrame(frame)
+        run()
       }
     }
   }
