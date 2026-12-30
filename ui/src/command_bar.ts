@@ -15,9 +15,11 @@ import type { CommandVisit } from './browser.mojom-webui.js'
 import { browserProxyFactory, CommandMenuResult } from './browser.mojom-webui.js'
 import type { HistoryPage } from './command_history.js'
 import {
+  hasTypedPath,
   historyMatches,
   historyQuery,
   locationLabel,
+  originCompletion,
   pageMatcher,
   refineHistory
 } from './command_history.js'
@@ -670,10 +672,16 @@ export class CommandBar {
           (key === 'split' && title === 'add split view')
         )
       })
+    const completion = history.primary ?? known
     const titleMatch =
       !direct &&
       !this.transferred &&
-      switches.find(item => item.local && item.title.toLowerCase() === key)
+      switches.find(
+        item =>
+          item.local &&
+          item.title.toLowerCase() === key &&
+          (!completion?.suffix || pageLabel(item.tab.url) !== pageLabel(completion.url))
+      )
     const results: Result[] = []
     if (this.accepted) {
       results.push(this.website(this.accepted.page))
@@ -693,10 +701,25 @@ export class CommandBar {
       !first.isSearchType &&
       (first.destinationUrl === direct || (this.inline && first.inlineAutocompletion))
     ) {
-      results.push(this.suggestion(first))
-    } else if (direct) {
+      // Chromium may reply before local history or supply a bookmark.
+      const url = URL.parse(first.destinationUrl)
+      if (
+        url &&
+        /^https?:$/.test(url.protocol) &&
+        url.href !== `${url.origin}/` &&
+        !hasTypedPath(query)
+      ) {
+        const home = originCompletion(query, url)
+        if (home) {
+          results.push(this.historyResult(home))
+        }
+      } else {
+        results.push(this.suggestion(first))
+      }
+    }
+    if (results.length === 0 && direct) {
       results.push(this.website({ title: query, url: direct }))
-    } else if (priority) {
+    } else if (results.length === 0 && priority) {
       results.push(priority)
     }
     const selected = results[0]?.website
