@@ -195,9 +195,12 @@ SERIES = {
         b"content/public/browser/surface_embed_connector.h",
     ),
     "075-rendering": (
-        b"cc/input/input_handler.cc",
+        b"cc/trees/compositor_commit_data.cc",
         b"cc/trees/compositor_commit_data.h",
+        b"cc/trees/proxy_impl.cc",
+        b"cc/trees/proxy_impl.h",
         b"third_party/blink/renderer/core/frame/web_frame_widget_impl.cc",
+        b"third_party/blink/renderer/core/layout/DEPS",
         b"third_party/blink/renderer/core/layout/inline/line_break_candidate.cc",
         b"third_party/blink/renderer/core/layout/layout_view.cc",
         b"third_party/blink/renderer/core/layout/layout_view.h",
