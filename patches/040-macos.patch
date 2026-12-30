@@ -3680,10 +3680,33 @@ index 4ab8a9cf166665a3dee3069e237d36788c15447a..58fb70085824df248f1e618cb6318771
  
  void BrowserCompositorMac::SetBackgroundColor(SkColor background_color) {
 diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
-index 031d41c19c84c4af95f701b56a6c1f4dd7dfa05b..5f3060aaf3efc8baa28e7672e601a14271965bcd 100644
+index 031d41c19c84c4af95f701b56a6c1f4dd7dfa05b..2648b150aa45d90c1a9d95c7ec21df84beb53699 100644
 --- a/content/browser/renderer_host/render_widget_host_view_mac.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
-@@ -2352,15 +2352,12 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+@@ -2222,6 +2222,10 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+   blink::WebMouseWheelEvent web_event = const_web_event;
+   ui::LatencyInfo latency_info;
+   latency_info.AddLatencyNumber(ui::INPUT_EVENT_LATENCY_UI_COMPONENT);
++  if (web_event.phase == blink::WebMouseWheelEvent::kPhaseCancelled) {
++    // AppKit delivered the cancellation here, so drop the monitor's fallback.
++    mouse_wheel_phase_handler_.IgnorePendingWheelEndEvent();
++  }
+   mouse_wheel_phase_handler_.AddPhaseIfNeededAndScheduleEndEvent(
+       web_event, ShouldRouteEvents(), /*is_fling_capable=*/true);
+   if (web_event.phase == blink::WebMouseWheelEvent::kPhaseEnded) {
+@@ -2250,6 +2254,11 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+ void RenderWidgetHostViewMac::ForwardWheelEvent(
+     const blink::WebMouseWheelEvent& const_web_event) {
+   blink::WebMouseWheelEvent web_event = const_web_event;
++  // The original view's monitor may be the only receiver of a cancellation.
++  // Schedule the same fallback as a lift so rubber-banding can spring back.
++  if (web_event.phase == blink::WebMouseWheelEvent::kPhaseCancelled) {
++    web_event.phase = blink::WebMouseWheelEvent::kPhaseEnded;
++  }
+   mouse_wheel_phase_handler_.AddPhaseIfNeededAndScheduleEndEvent(
+       web_event,
+       /*should_route_event=*/false,
+@@ -2352,15 +2361,12 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
      return;
    }
  
@@ -3702,7 +3725,7 @@ index 031d41c19c84c4af95f701b56a6c1f4dd7dfa05b..5f3060aaf3efc8baa28e7672e601a142
    if (!view) {
      return;
    }
-@@ -2377,6 +2374,7 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
+@@ -2377,6 +2383,7 @@ void CombineTextNodesAndMakeCallback(SpeechCallback callback,
    int32_t target_widget_process_id =
        widget_host->GetProcess()->GetDeprecatedID();
    int32_t target_widget_routing_id = widget_host->GetRoutingID();

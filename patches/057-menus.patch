@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..173ef227bc79149323f3002db6840322c8d732cb
+index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828a8c6995a
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2814 @@
+@@ -0,0 +1,2838 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1707,6 +1707,30 @@ index 0000000000000000000000000000000000000000..173ef227bc79149323f3002db6840322
 +  EXPECT_TRUE(base::test::RunUntil([&] {
 +    return content::EvalJs(page, "scrollX > 60").ExtractBool();
 +  })) << content::EvalJs(page, "scrollX");
++}
++
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, SidebarScrollCancelledOutsideView) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* window = WebUIBrowserWindow::FromBrowser(browser());
++  auto* shell = window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  auto* view = shell->GetRenderWidgetHostView();
++  NSView* root = view->GetNativeView().GetNativeNSView();
++  AlignScrollWindow(root.window);
++  content::WaitForHitTestData(shell->GetPrimaryMainFrame());
++  auto* host = view->GetRenderWidgetHost();
++  using Type = blink::WebInputEvent::Type;
++  content::InputEventAckWaiter update(host, Type::kGestureScrollUpdate);
++  [root scrollWheel:cocoa_test_event_utils::TestScrollEvent(
++                        NSMakePoint(105, 180), root.window, 0, 820, true,
++                        NSEventPhaseBegan, NSEventPhaseNone)];
++  update.Wait();
++
++  // Only the original view's wheel monitor sees this cancellation.
++  content::InputEventAckWaiter end(host, Type::kGestureScrollEnd);
++  [NSApp sendEvent:cocoa_test_event_utils::TestScrollEvent(
++                       NSMakePoint(-10, -10), root.window, 0, 0, true,
++                       NSEventPhaseCancelled, NSEventPhaseNone)];
++  end.Wait();
 +}
 +
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, TrackpadSecondaryClick) {

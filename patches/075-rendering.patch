@@ -1,3 +1,94 @@
+diff --git a/cc/input/input_handler.cc b/cc/input/input_handler.cc
+index 8eab4b36294cf20b98782ee4fbc3bd078da96774..8d93c34f363bf8465f50304a24af0e72995de2d8 100644
+--- a/cc/input/input_handler.cc
++++ b/cc/input/input_handler.cc
+@@ -679,6 +679,12 @@ InputHandlerScrollEndResult InputHandler::ScrollEnd(
+              .IsZero();
+     if (overscroll_node) {
+       deferred_scroll_ends_.insert(latched_node->element_id);
++#if BUILDFLAG(IS_MAC)
++      // Keep hit testing in sync when the spring moves without wheel input.
++      if (!GetViewport().ShouldScroll(*latched_node)) {
++        SetNeedsCommit();
++      }
++#endif
+       return result;
+     }
+ 
+@@ -1355,6 +1361,16 @@ void InputHandler::ProcessCommitDeltas(
+       snapped_elements, main_thread_mutator_host);
+ 
+   commit_data->scroll_type = last_latched_scroll_source_type_;
++#if BUILDFLAG(IS_MAC)
++  const auto& transforms = ActiveTree().property_trees()->transform_tree();
++  for (const auto& [id, offset] : transforms.drawn_elastic_overscroll()) {
++    if (id != inner_viewport_scroll_element_id) {
++      commit_data->drawn_elastic_overscroll.emplace(id, offset);
++      commit_data->elastic_overscroll_rebounding |=
++          deferred_scroll_ends_.contains(id);
++    }
++  }
++#endif
+ 
+   // Record and reset scroll source flags.
+   DCHECK(!commit_data->manipulation_info);
+diff --git a/cc/trees/compositor_commit_data.h b/cc/trees/compositor_commit_data.h
+index faeb0cf72ec26d851cbfa33ec4cfb36c246646cf..dc35d6c6f90bf65fe9a7daf54af084764c6ae3b1 100644
+--- a/cc/trees/compositor_commit_data.h
++++ b/cc/trees/compositor_commit_data.h
+@@ -9,7 +9,9 @@
+ #include <optional>
+ #include <vector>
+ 
++#include "base/containers/flat_map.h"
+ #include "base/containers/flat_set.h"
++#include "build/build_config.h"
+ #include "cc/cc_export.h"
+ #include "cc/input/browser_controls_state.h"
+ #include "cc/input/scroll_snap_data.h"
+@@ -69,6 +71,12 @@ struct CC_EXPORT CompositorCommitData {
+   // the pixels that the page is rubber-banned/stretched by.
+   gfx::Vector2dF elastic_overscroll_delta;
+ 
++#if BUILDFLAG(IS_MAC)
++  // Elastic offsets applied to the contents of non-viewport scrollers.
++  base::flat_map<ElementId, gfx::Vector2dF> drawn_elastic_overscroll;
++  bool elastic_overscroll_rebounding = false;
++#endif
++
+   // Unconsumed scroll delta used to send overscroll events to the latched
+   // element on the main thread;
+   gfx::Vector2dF overscroll_delta;
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+index 61e0a27104cc4f07f128332159b4af05206606ac..c08ecdab0e50a57cae776bd60222666ae4f72267 100644
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -142,6 +142,7 @@
+ #include "third_party/blink/renderer/core/layout/layout_object.h"
+ #include "third_party/blink/renderer/core/layout/layout_shift_tracker.h"
+ #include "third_party/blink/renderer/core/layout/layout_text.h"
++#include "third_party/blink/renderer/core/layout/layout_view.h"
+ #include "third_party/blink/renderer/core/loader/document_loader.h"
+ #include "third_party/blink/renderer/core/loader/interactive_detector.h"
+ #include "third_party/blink/renderer/core/page/context_menu_controller.h"
+@@ -1636,6 +1637,17 @@ void WebFrameWidgetImpl::UpdateCompositorScrollState(
+     const cc::CompositorCommitData& commit_data) {
+   is_scroll_gesture_active_ = commit_data.is_scroll_active;
+   scroll_latched_element_id_ = commit_data.scroll_latched_element_id;
++#if BUILDFLAG(IS_MAC)
++  LocalFrame* frame = LocalRootImpl()->GetFrame();
++  LayoutView* layout = frame ? frame->ContentLayoutObject() : nullptr;
++  if (layout && layout->GetDocument().Url().ProtocolIs("chrome") &&
++      layout->GetDocument().Url().Host() == "webui-browser") {
++    layout->SetElasticOverscroll(commit_data.drawn_elastic_overscroll);
++    if (commit_data.elastic_overscroll_rebounding) {
++      LayerTreeHost()->SetNeedsAnimate(cc::BeginMainFrameReason::kScroll);
++    }
++  }
++#endif
+   if (WebDevToolsAgentImpl* devtools =
+           LocalRootImpl()->DevToolsAgentImpl(/*create_if_necessary=*/false)) {
+     devtools->SetPageIsScrolling(is_scroll_gesture_active_);
 diff --git a/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc b/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
 index 90d4d557f41f842f274caeaa312b3d3fd7e83025..e1bd9c64e86e942ddf6b9ff40265b3402d5ddec5 100644
 --- a/third_party/blink/renderer/core/layout/inline/line_break_candidate.cc
@@ -24,6 +115,97 @@ index 90d4d557f41f842f274caeaa312b3d3fd7e83025..e1bd9c64e86e942ddf6b9ff40265b340
    if (last_item_result) {
      DCHECK(last_item_result->can_break_after);
      DCHECK(candidates_.back().offset == last_item_result->End() ||
+diff --git a/third_party/blink/renderer/core/layout/layout_view.cc b/third_party/blink/renderer/core/layout/layout_view.cc
+index 1dd4b3eab95eab8d4ff0781e0b0ff3b36d1affe6..7edc28a54827de666fc10eae10ab6c30111cf922 100644
+--- a/third_party/blink/renderer/core/layout/layout_view.cc
++++ b/third_party/blink/renderer/core/layout/layout_view.cc
+@@ -141,8 +141,50 @@ bool LayoutView::HitTest(const HitTestLocation& location,
+   if (!FirstFragment().HasLocalBorderBoxProperties())
+     return false;
+ 
+-  return HitTestNoLifecycleUpdate(location, result);
++  const bool hit = HitTestNoLifecycleUpdate(location, result);
++#if BUILDFLAG(IS_MAC)
++  if (!hit || elastic_overscroll_.empty() || location.IsRectBasedTest() ||
++      result.GetHitTestRequest().ListBased()) {
++    return hit;
++  }
++
++  // Undo the compositor's translation only inside the original scroll clip.
++  for (const auto& [id, offset] : elastic_overscroll_) {
++    auto* area = GetFrameView()->ScrollableAreaWithElementId(id);
++    auto* scroller = area ? area->EventTargetNode() : nullptr;
++    if (!scroller || !scroller->contains(result.InnerNode())) {
++      continue;
++    }
++
++    HitTestLocation adjusted(location,
++                             PhysicalOffset::FromVector2dFRound(offset));
++    HitTestResult target(result.GetHitTestRequest(), adjusted);
++    HitTestNoLifecycleUpdate(adjusted, target);
++    if (scroller->contains(target.InnerNode())) {
++      result = target;
++    } else {
++      // The exposed gap belongs to the scroller, never the adjacent toolbar.
++      result = HitTestResult(result.GetHitTestRequest(), location);
++      result.SetNodeAndPosition(
++          scroller,
++          area->GetLayoutBox()->AbsoluteToLocalPoint(location.Point()));
++    }
++    break;
++  }
++#endif
++  return hit;
++}
++
++#if BUILDFLAG(IS_MAC)
++void LayoutView::SetElasticOverscroll(
++    const base::flat_map<CompositorElementId, gfx::Vector2dF>& offsets) {
++  NOT_DESTROYED();
++  if (elastic_overscroll_ != offsets) {
++    elastic_overscroll_ = offsets;
++    GetFrame()->GetEventHandler().MarkHoverStateDirty();
++  }
+ }
++#endif
+ 
+ bool LayoutView::HitTestNoLifecycleUpdate(const HitTestLocation& location,
+                                           HitTestResult& result) {
+diff --git a/third_party/blink/renderer/core/layout/layout_view.h b/third_party/blink/renderer/core/layout/layout_view.h
+index 56e23385af96d83f30e298d9fb7c70f7c7a15421..b03b31ffa18cb625cb475a649c74454fc60376ec 100644
+--- a/third_party/blink/renderer/core/layout/layout_view.h
++++ b/third_party/blink/renderer/core/layout/layout_view.h
+@@ -23,7 +23,9 @@
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_LAYOUT_LAYOUT_VIEW_H_
+ 
+ #include "base/check_op.h"
++#include "base/containers/flat_map.h"
+ #include "base/dcheck_is_on.h"
++#include "build/build_config.h"
+ #include "third_party/blink/public/mojom/scroll/scrollbar_mode.mojom-blink.h"
+ #include "third_party/blink/renderer/core/core_export.h"
+ #include "third_party/blink/renderer/core/layout/layout_block_flow.h"
+@@ -94,6 +96,10 @@ class CORE_EXPORT LayoutView : public LayoutBlockFlow {
+   }
+ 
+   void ClearHitTestCache();
++#if BUILDFLAG(IS_MAC)
++  void SetElasticOverscroll(
++      const base::flat_map<CompositorElementId, gfx::Vector2dF>& offsets);
++#endif
+ 
+   const char* GetName() const override {
+     NOT_DESTROYED();
+@@ -416,6 +422,9 @@ class CORE_EXPORT LayoutView : public LayoutBlockFlow {
+   unsigned hit_test_count_;
+   unsigned hit_test_cache_hits_;
+   Member<HitTestCache> hit_test_cache_;
++#if BUILDFLAG(IS_MAC)
++  base::flat_map<CompositorElementId, gfx::Vector2dF> elastic_overscroll_;
++#endif
+ 
+   // FrameViewAutoSizeInfo controls scrollbar appearance manually rather than
+   // relying on layout. These members are used to override the ScrollbarModes
 diff --git a/third_party/blink/renderer/platform/graphics/color.cc b/third_party/blink/renderer/platform/graphics/color.cc
 index 925833ad166e6b8f699baced43a76e76c439bc7a..2b28d7baad34d31aa1e27f7a243d6b507a51f5eb 100644
 --- a/third_party/blink/renderer/platform/graphics/color.cc
