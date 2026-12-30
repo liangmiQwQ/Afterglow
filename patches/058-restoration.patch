@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1fed9c46f 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..774e49e4066d5b9669c13bf62ce4517928ae5dc4 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,5103 @@
+@@ -2,207 +2,5109 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -1335,7 +1335,16 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
 +      return visible.y() > point.y() + row_height;
 +    });
 +  };
++  // Probe immediately after readback, before mouse movement can refresh Blink.
++  auto hits_background_tab = [&](gfx::Point position) {
++    return content::EvalJs(shell,
++                           content::JsReplace(R"JS(
++      !!document.elementFromPoint($1, $2)?.closest('.row[data-current=false]')
++    )JS",
++                                              position.x(), position.y()));
++  };
 +  ASSERT_TRUE(pull());
++  EXPECT_EQ(true, hits_background_tab(visible));
 +
 +  // 4. New Tab moves back under the stationary pointer as the gap closes.
 +  content::SimulateMouseEvent(shell, Type::kMouseMove, gap);
@@ -1343,15 +1352,12 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
 +      WaitForWorkspaceSelector(shell, ".rows:hover:not(:has(.row:hover))"));
 +  wheel(Wheel::kPhaseEnded);
 +  ASSERT_TRUE(base::test::RunUntil(at_rest));
++  EXPECT_EQ(true, hits_background_tab(point));
 +  EXPECT_TRUE(WaitForWorkspaceSelector(shell, ".rows .new:hover"));
 +
 +  // 5. Hover and click where the user sees the background tab mid-gesture.
 +  ASSERT_TRUE(pull());
-+  EXPECT_EQ(true, content::EvalJs(
-+                      shell, content::JsReplace(R"JS(
-+    !!document.elementFromPoint($1, $2)?.closest('.row[data-current=false]')
-+  )JS",
-+                                                visible.x(), visible.y())));
++  EXPECT_EQ(true, hits_background_tab(visible));
 +  content::SimulateMouseEvent(shell, Type::kMouseMove, visible);
 +  EXPECT_TRUE(
 +      WaitForWorkspaceSelector(shell, ".rows .row[data-current=false]:hover"));
@@ -5305,7 +5311,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5285,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5291,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5978,7 +5984,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5938,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5944,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -6003,7 +6009,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5962,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5968,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -6012,7 +6018,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5971,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5977,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -6041,7 +6047,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +6124,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +6130,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -6059,7 +6065,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +6163,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6169,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
