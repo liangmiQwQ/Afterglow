@@ -1,4 +1,3 @@
-// oxlint-disable max-classes-per-file -- Lit requires a directive class.
 // Copyright 2026 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
@@ -13,6 +12,7 @@ import {
   repeat
 } from 'chrome://resources/lit/v3_0/lit.rollup.js'
 import type { TemplateResult } from 'chrome://resources/lit/v3_0/lit.rollup.js'
+import type { DirectiveResult } from 'lit-html/directive.js'
 
 import type { Session } from './session.js'
 import type { Entry, WorkspaceOutline } from './workspace.js'
@@ -116,7 +116,11 @@ export function tabRows(
   }
 
   const renderList = directive(List)
-  function list(tabs: Entry[] | undefined, active: Entry | undefined, outline: WorkspaceOutline) {
+  function list(
+    tabs: Entry[] | undefined,
+    active: Entry | undefined,
+    outline: WorkspaceOutline
+  ): DirectiveResult | typeof nothing {
     return tabs?.length ? renderList(tabs, active, outline) : nothing
   }
 

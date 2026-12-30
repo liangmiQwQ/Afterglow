@@ -17,6 +17,25 @@ const nativeModules = [
 ]
 
 export default liangmi({
+  lint: [
+    {
+      files: ['src/**/*.ts'],
+      rules: {
+        'max-classes-per-file': 'off',
+        'typescript/parameter-properties': ['error', { allow: ['private readonly', 'readonly'] }]
+      }
+    },
+    {
+      // LivePage updates its public tab and data as Chromium sends changes.
+      files: ['src/session.ts'],
+      rules: {
+        'typescript/parameter-properties': [
+          'error',
+          { allow: ['private readonly', 'readonly', 'public'] }
+        ]
+      }
+    }
+  ],
   test: {
     environment: 'node',
     alias: {
