@@ -1,0 +1,28 @@
+name: Chromium bindings
+
+on:
+  push:
+    branches: [main]
+    paths: &binding-paths
+      - 'chromium_version.txt'
+      - 'patches/*.patch'
+      - 'scripts/ui_types.py'
+      - 'scripts/patches.py'
+      - '.github/workflows/bindings.yml'
+  pull_request:
+    paths: *binding-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bindings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify Chromium declarations
+        run: python3 scripts/ui_types.py

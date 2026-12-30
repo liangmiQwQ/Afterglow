@@ -21,8 +21,18 @@ export default liangmi({
     {
       files: ['src/**/*.ts'],
       rules: {
-        'max-classes-per-file': 'off',
-        'typescript/parameter-properties': 'off'
+        'max-classes-per-file': ['error', { max: 2 }],
+        'typescript/parameter-properties': ['error', { allow: ['private readonly', 'readonly'] }]
+      }
+    },
+    {
+      // LivePage updates its public tab and data as Chromium sends changes.
+      files: ['src/session.ts'],
+      rules: {
+        'typescript/parameter-properties': [
+          'error',
+          { allow: ['private readonly', 'readonly', 'public'] }
+        ]
       }
     }
   ],

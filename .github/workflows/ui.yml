@@ -3,50 +3,32 @@ name: UI
 on:
   push:
     branches: [main]
-    paths:
+    paths: &ui-paths
       - 'ui/**'
-      - 'chromium_version.txt'
-      - 'patches/*.patch'
-      - 'scripts/ui_types.py'
-      - 'scripts/patches.py'
+      - '!ui/**/*.md'
+      - '!ui/AppIcon.icon/**'
       - '.node-version'
       - '.github/workflows/ui.yml'
   pull_request:
-    paths:
-      - 'ui/**'
-      - 'chromium_version.txt'
-      - 'patches/*.patch'
-      - 'scripts/ui_types.py'
-      - 'scripts/patches.py'
-      - '.node-version'
-      - '.github/workflows/ui.yml'
+    paths: *ui-paths
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ui:
-    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Format
-            command: pnpm exec vp fmt --check
-          - name: Lint and types
-            command: |
-              pnpm exec vp lint
-              pnpm exec tsc --noEmit --skipLibCheck false
-          - name: Test
-            command: pnpm test
-          - name: Build
-            command: pnpm build
     defaults:
       run:
         working-directory: ui
     steps:
       - uses: actions/checkout@v6
+      - name: Verify and restore Chromium declarations
+        run: python3 ../scripts/ui_types.py
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
@@ -56,7 +38,8 @@ jobs:
           cache: true
           cache_dependency_path: ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Verify and restore Chromium declarations
-        if: matrix.name == 'Lint and types'
-        run: python3 ../scripts/ui_types.py
-      - run: ${{ matrix.command }}
+      - run: pnpm check
+      - name: Check Chromium declarations
+        run: pnpm exec tsc --noEmit --skipLibCheck false
+      - run: pnpm test
+      - run: pnpm build

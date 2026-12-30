@@ -52,7 +52,7 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 
 ### UI checks
 
-GitHub Actions runs formatting, lint and type checks, tests, and the UI build in parallel. The lint job uses `ui/chromium-types.zip` so it can check calls to Chromium APIs without a browser checkout.
+For UI changes, GitHub Actions installs dependencies once and checks formatting, lint, types, tests and the build. It uses `ui/chromium-types.zip` to check calls to Chromium APIs without a browser checkout. Changes limited to Chromium patches, the version pin or the declaration scripts run only the Python check for stale declarations.
 
 `just ui` checks against the local Chromium bindings and refreshes the archive on success. After upgrading Chromium, changing WebUI bindings or importing a new Chromium module, run `just ui` and commit the updated archive. CI rejects a snapshot if the Chromium version or the TypeScript, Mojo or GN patches have changed.
 
