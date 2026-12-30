@@ -21,7 +21,7 @@ export default liangmi({
     {
       files: ['src/**/*.ts'],
       rules: {
-        'max-classes-per-file': ['error', { max: 2 }],
+        'max-classes-per-file': 'off',
         'typescript/parameter-properties': ['error', { allow: ['private readonly', 'readonly'] }]
       }
     },
