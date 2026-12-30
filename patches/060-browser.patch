@@ -148,7 +148,7 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f360d4aee0 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b62934541e8cd8ce 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 @@ -4,13 +4,62 @@
@@ -1381,7 +1381,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
      return;
    }
  
-@@ -219,6 +1290,654 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +1290,661 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1486,13 +1486,20 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
 +        if (url.is_empty() || !seen.insert(url).second) {
 +          continue;
 +        }
++        // A redirect with a query or fragment can precede the clean URL
++        // in this chain. Keep the clean page's own title and visit counts.
++        history::URLRow clean;
++        const bool has_clean_page = url != hop.url() &&
++                                    db->GetRowForURL(url, &clean) &&
++                                    !CommandAddress(clean).is_empty();
++        const auto& page = has_clean_page ? clean : hop;
 +        results.push_back(webui_browser::mojom::CommandVisit::New(
 +            url, landing.is_empty() ? url : landing,
-+            base::UTF16ToUTF8(hop.title().empty() && !landing.is_empty()
++            base::UTF16ToUTF8(page.title().empty() && !landing.is_empty()
 +                                  ? last.title()
-+                                  : hop.title()),
-+            hop.visit_count(), hop.typed_count(),
-+            hop.last_visit().InMillisecondsFSinceUnixEpochIgnoringNull()));
++                                  : page.title()),
++            page.visit_count(), page.typed_count(),
++            page.last_visit().InMillisecondsFSinceUnixEpochIgnoringNull()));
 +        if (results.size() == kMaxAddresses) {
 +          std::move(reply).Run(std::move(results));
 +          return;
@@ -2036,7 +2043,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1964,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +1971,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -2047,7 +2054,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +2013,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +2020,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -2058,7 +2065,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +2027,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +2034,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -2105,7 +2112,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..b9a62309c3b71ed7f4dc98b2d11085f3
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +2089,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +2096,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),

@@ -4,7 +4,7 @@
 
 import type { CommandVisit } from './browser.mojom-webui.js'
 import type { Website } from './command_matches.js'
-import { address, localWebAddress, matchesDeviceHome, pageLabel } from './workspace.js'
+import { address, localWebAddress, matchesDeviceHome } from './workspace.js'
 
 // Chromium canonicalizes the host to lowercase. Paths remain case-sensitive.
 export function historyPrefix(input: string): string {
@@ -94,6 +94,22 @@ export interface HistoryPage extends Website {
   landing: string
 }
 
+export function hasTypedPath(input: string) {
+  return input.replace(/^https?:\/\//i, '').includes('/')
+}
+
+// A page can supply the host even if its homepage has never been visited.
+// Keep the page itself available as an explicit choice below the completion.
+export function originCompletion(input: string, url: URL): HistoryPage | undefined {
+  const suffix = completion(input, url, '/')
+  if (!suffix) {
+    return undefined
+  }
+  const domain = url.host.replace(/^www\./, '')
+  const home = `${url.origin}/`
+  return { url: home, landing: home, title: domain, domain, suffix }
+}
+
 function historyTitle(row: CommandVisit, host: string, path: string) {
   const title = row.title.trim()
   if (path === '/' && row.url !== row.landing) {
@@ -145,7 +161,7 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
   }
   const direct = address(input)
   const score = pageMatcher(input)
-  const enteredHost = direct && !historyPrefix(input).includes('/') ? pageLabel(direct) : ''
+  const hasPath = hasTypedPath(input)
   const candidates = []
   for (const row of rows) {
     if (!/^https?:\/\//.test(row.url) || !address(row.url)) {
@@ -155,11 +171,11 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
     if (url.search || url.hash) {
       continue
     }
-    const suffix = completion(input, url)
+    const suffix = completion(input, url, hasPath ? url.pathname : '/')
     const host = url.host.replace(/^www\./, '')
     const destination = direct && matchesDisplayedPath(direct, row.url) ? direct : row.url
     const exact = direct === destination || (inline && !direct && matchesDeviceHome(input, row.url))
-    const primary = exact || (inline && Boolean(suffix) && enteredHost !== host)
+    const primary = exact || (inline && Boolean(suffix))
     const domain = displayLocation(host, url.pathname)
     const title = historyTitle(row, host, url.pathname)
     const page: HistoryPage = {
@@ -172,7 +188,7 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
     const key = host + url.pathname.replace(/\/$/, '')
     // Rank keyword hits by the full indexed title, even for shortened aliases.
     const relevance = !primary && suffix === undefined ? score(row.url, row.title) : 0
-    candidates.push({ row, page, primary, exact, suffix, key, relevance })
+    candidates.push({ row, page, url, primary, exact, suffix, key, relevance })
   }
   candidates.sort(
     (a, b) =>
@@ -199,6 +215,15 @@ export function historyMatches(input: string, rows: CommandVisit[], inline: bool
       pages.push(page)
     }
   }
-  const primary = candidates[0]?.primary ? pages.shift() : undefined
+  const first = candidates[0]
+  if (first?.primary && !hasPath && first.url.pathname !== '/') {
+    const home = originCompletion(input, first.url)
+    if (home) {
+      const index = pages.findIndex(page => page.url === home.url)
+      const primary = index === -1 ? home : pages.splice(index, 1)[0]
+      return { primary, more: pages }
+    }
+  }
+  const primary = first?.primary ? pages.shift() : undefined
   return { primary, more: pages }
 }

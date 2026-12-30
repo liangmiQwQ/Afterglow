@@ -31,14 +31,32 @@ it('Redirect aliases keep their own address, title and landing page for favicons
     alias.more.map(page => page.url),
     [landing, mail, accounts]
   )
-  const page = historyMatches('work', rows, true)
-  assert.equal(page.primary?.suffix, 'space.example.org/intl/en-us/inbox')
+  const page = historyMatches('workspace.example.org/in', rows, true)
+  assert.equal(page.primary?.suffix, 'tl/en-us/inbox')
   assert.equal(page.primary.url, landing)
   assert.equal(page.primary.domain, 'workspace.example.org/intl/en-us/inbox')
   assert.equal(page.more[0]?.url, source)
-  const step = historyMatches('mail.', rows, true)
+  const step = historyMatches('mail.example.org/m', rows, true)
   assert.equal(step.primary?.url, mail)
-  assert.equal(step.primary.suffix, 'example.org/mail/u/0')
+  assert.equal(step.primary.suffix, 'ail/u/0')
+})
+
+it('A frequent deep page completes only the host until a slash is typed', () => {
+  const home = visit('https://chat.example.org/')
+  const chat = { ...visit(`${home.url}c/123`), typed: 10 }
+  const rows = [chat, home]
+  for (const input of ['chat', 'https://chat']) {
+    const { primary, more } = historyMatches(input, rows, true)
+    assert.equal(primary?.url, home.url)
+    assert.equal(primary.suffix, '.example.org')
+    assert.equal(primary.title, home.title)
+    assert.deepEqual(
+      more.map(page => page.url),
+      [chat.url]
+    )
+  }
+  assert.equal(historyMatches('chat.example.org/', [chat], true).primary?.url, chat.url)
+  assert.equal(historyMatches('chat.example.org/c/', rows, true).primary?.suffix, '123')
 })
 
 it('A complete host stays a host while a partial path completes with original case', () => {
@@ -66,7 +84,7 @@ it('A service keeps the short name on its redirecting homepage and the full titl
     result.more.map(page => page.title),
     [title, title]
   )
-  assert.equal(historyMatches('work', rows, true).more[0]?.title, 'Inbox')
+  assert.equal(historyMatches('workspace.example.org/in', rows, true).more[0]?.title, 'Inbox')
 })
 
 it('Matching live tabs and persisted history yield the same address before and after a close', () => {
@@ -74,7 +92,9 @@ it('Matching live tabs and persisted history yield the same address before and a
   const tab = entry(url, 'home')
   const live = knownWebsite('work', [tab], true)
   const closed = historyMatches('work', [visit(url)], true)
-  assert.equal(live?.suffix, 'space.example.org/intl/en-us/inbox')
+  assert.equal(live?.suffix, 'space.example.org')
+  assert.equal(live.url, 'https://www.workspace.example.org/')
+  assert.equal(closed.more[0]?.url, url)
   assert.equal(live.suffix, closed.primary?.suffix)
   assert.equal(live.url, closed.primary?.url)
   assert.equal(historyMatches('work', [], true).primary, undefined)
@@ -180,8 +200,9 @@ it('A complete host does not inherit an unrelated port from history', () => {
   const url = 'http://localhost:4110/docs'
   assert.equal(historyMatches('localhost', [visit(url)], true).primary, undefined)
   assert.equal(historyMatches('http://localhost', [visit(url)], true).primary, undefined)
-  assert.equal(historyMatches('localhost:41', [visit(url)], true).primary?.url, url)
-  assert.equal(historyMatches('loc', [visit(url)], true).primary?.url, url)
+  const home = 'http://localhost:4110/'
+  assert.equal(historyMatches('localhost:41', [visit(url)], true).primary?.url, home)
+  assert.equal(historyMatches('loc', [visit(url)], true).primary?.url, home)
   const other = 'https://www.example.org:5010/'
   assert.equal(knownWebsite('example.org', [entry(other, 'home')], true), undefined)
   assert.equal(knownWebsite('https://www.example.org', [entry(other, 'home')], true), undefined)

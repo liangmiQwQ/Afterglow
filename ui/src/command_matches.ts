@@ -2,9 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // Found in the LICENSE file.
 
-import { completion, locationLabel, matchesDisplayedPath, pageMatcher } from './command_history.js'
+import {
+  completion,
+  hasTypedPath,
+  locationLabel,
+  matchesDisplayedPath,
+  pageMatcher
+} from './command_history.js'
 import type { Entry, Workspace } from './workspace.js'
-import { address, label, matchesDeviceHome, pageLabel } from './workspace.js'
+import { address, label, matchesDeviceHome } from './workspace.js'
 
 export interface Website {
   url: string
@@ -37,8 +43,7 @@ export function knownWebsite(
     return undefined
   }
   const direct = address(input)
-  const enteredHost =
-    direct && !key.replace(/^https?:\/\//, '').includes('/') ? pageLabel(direct) : ''
+  const hasPath = hasTypedPath(input)
   let best: Website | undefined
   let displayed: Website | undefined
   for (const tab of pages) {
@@ -62,9 +67,9 @@ export function knownWebsite(
     if (!direct && url.pathname === '/' && tab.title.toLowerCase() === key) {
       best ??= { url: `${url.origin}/`, title: label(tab), domain, image: tab.icon }
     }
-    if (inline && !url.search && !url.hash && url.pathname !== '/') {
+    if (inline && hasPath && !url.search && !url.hash && url.pathname !== '/') {
       const suffix = completion(input, url)
-      if (suffix && enteredHost !== domain) {
+      if (suffix) {
         best ??= {
           url: tab.url,
           title: label(tab),
@@ -95,7 +100,7 @@ export function privateTabCompletion(
   otherTabs: Entry[],
   inline: boolean
 ): Website | undefined {
-  if (!inline || input.replace(/^https?:\/\//i, '').includes('/')) {
+  if (!inline || hasTypedPath(input)) {
     return undefined
   }
   const match = knownWebsite(input, otherTabs, true)

@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac099210690 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..1f029f0441353402749ad2a2e93118a1fed9c46f 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,5053 @@
+@@ -2,207 +2,5103 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -623,6 +623,43 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
 +  EXPECT_EQ(landing, opened->GetLastCommittedURL());
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarRedirectKeepsVisitCounts) {
++  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
++      [](const net::test_server::HttpRequest& request)
++          -> std::unique_ptr<net::test_server::HttpResponse> {
++        if (request.relative_url != "/title2.html?from=login") {
++          return nullptr;
++        }
++        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++        response->set_code(net::HTTP_FOUND);
++        response->AddCustomHeader("Location", "/title2.html");
++        return response;
++      }));
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL page = embedded_test_server()->GetURL("/title2.html");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), embedded_test_server()->GetURL("/title1.html")));
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), page.Resolve("?from=login")));
++  auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_EQ(page, tab->GetLastCommittedURL());
++
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* contents = shell->web_ui()->GetWebContents();
++  ASSERT_TRUE(content::WaitForLoadStop(contents));
++  EXPECT_EQ(2, content::EvalJs(contents, content::JsReplace(R"JS(
++    (async () => {
++      const {browserProxyFactory} =
++          await import('chrome://webui-browser/browser.mojom-webui.js');
++      const {handler} = browserProxyFactory.getInstance();
++      const {matches} = await handler.getCommandHistory(new URL($1).host + "/title2");
++      return matches.length === 1 && matches[0].url === $1 && matches[0].visits;
++    })()
++  )JS",
++                                                            page.spec())));
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarOpenTab) {
 +  const GURL first = embedded_https_test_server().GetURL("/title1.html");
 +  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first));
@@ -777,9 +814,11 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
 +  // must remain an explicit choice instead of taking over the completion.
 +  shell->page()->Shortcut("cmd+t");
 +  ASSERT_TRUE(WaitForWorkspaceSelector(workspace, "#query:focus"));
-+  ASSERT_TRUE(content::ExecJs(workspace, R"JS(
-+    document.execCommand('insertText', false, 'cha');
-+  )JS"));
++  ASSERT_TRUE(content::ExecJs(workspace,
++                              content::JsReplace(R"JS(
++    document.execCommand('insertText', false, $1);
++  )JS",
++                                                 url.Resolve("/tit").spec())));
 +  ASSERT_TRUE(WaitForWorkspaceSelector(
 +      workspace, "#result-0:not(:has(.detail)) + #result-1 .detail"));
 +  EXPECT_EQ(true, content::EvalJs(workspace, R"JS(
@@ -908,6 +947,17 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
 +        fillIntoEdit: text, inlineAutocompletion: '',
 +        suggestTemplate: {primaryText: {text}}
 +      });
++      type('zzb');
++      reply({queryId, matches: [{
++        type: 'history-url', allowedToBeDefaultMatch: true,
++        destinationUrl: 'https://zzbook.test/docs', fillIntoEdit: 'zzbook.test/docs',
++        inlineAutocompletion: 'ook.test/docs',
++        suggestTemplate: {primaryText: {text: 'zzbook.test/docs'}}
++      }]});
++      await paint();
++      if (field.value !== 'zzbook.test' || !titles().includes('zzbook.test/docs'))
++        return 'expected host and page: ' + field.value + ' | ' + titles();
++      field.select();
 +      type('zzq');
 +      const first = queryId;
 +      reply({queryId, matches: [{
@@ -5255,7 +5305,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5235,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5285,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -5928,7 +5978,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +5888,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +5938,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -5953,7 +6003,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +5912,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +5962,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -5962,7 +6012,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +5921,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +5971,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -5991,7 +6041,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +6074,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +6124,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -6009,7 +6059,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..5194c2e82ede73d9b9971288b12a2ac0
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +6113,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6163,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

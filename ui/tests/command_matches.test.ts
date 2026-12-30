@@ -15,15 +15,16 @@ it('Accepting a visible suffix retains the exact hidden scheme, host and slash o
   const url = 'http://www.example.org/Team/Desk/'
   const tab = entry(url, 'home')
   tab.icon = 'test-icon'
-  const match = knownWebsite('ex', [tab], true)
+  const prefix = 'example.org/T'
+  const match = knownWebsite(prefix, [tab], true)
   const visible = 'example.org/Team/Desk'
-  const accepted = acceptedCompletion('ex', visible, match)
+  const accepted = acceptedCompletion(prefix, visible, match)
   assert.equal(accepted?.url, url)
   assert.equal(accepted.suffix, undefined)
   assert.equal(accepted.image, 'test-icon')
-  assert.equal(acceptedCompletion('ex', 'ex', match), undefined)
-  assert.equal(acceptedCompletion('ex', `${visible}s`, match), undefined)
-  assert.equal(acceptedCompletion('ex', visible, accepted), undefined)
+  assert.equal(acceptedCompletion(prefix, prefix, match), undefined)
+  assert.equal(acceptedCompletion(prefix, `${visible}s`, match), undefined)
+  assert.equal(acceptedCompletion(prefix, visible, accepted), undefined)
 })
 
 it('The current site completes a partial host without replacing typed characters', () => {
@@ -75,8 +76,8 @@ it('Private autocomplete offers another tab by host while respecting a path or p
   const second = entry('http://127.0.0.1:51234/coral', 'private')
   const tabs = [first, second]
   const row = privateTabCompletion('127.0', tabs, true)
-  assert.equal(row?.suffix, '.0.1:51234/elm')
-  assert.equal(row.url, first.url)
+  assert.equal(row?.suffix, '.0.1:51234')
+  assert.equal(row.url, 'http://127.0.0.1:51234/')
   assert.equal(privateTabCompletion('127.0', tabs, false), undefined)
   assert.equal(privateTabCompletion('127.0.0.1:51234/el', tabs, true), undefined)
   assert.equal(privateTabCompletion('127.0.0.1:51234/elm', tabs, true), undefined)
