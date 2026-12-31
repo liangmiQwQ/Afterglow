@@ -316,6 +316,7 @@ cat > "$tmp/features" <<'FEATURES'
 075-rendering cc/trees/compositor_commit_data.h
 075-rendering cc/trees/proxy_impl.cc
 075-rendering cc/trees/proxy_impl.h
+075-rendering third_party/blink/renderer/core/animation/compositor_animations.cc
 075-rendering third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 075-rendering third_party/blink/renderer/core/layout/DEPS
 075-rendering third_party/blink/renderer/core/layout/inline/line_break_candidate.cc

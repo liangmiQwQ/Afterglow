@@ -1,4 +1,4 @@
-"""Exercise macOS browser shutdown, helper lifetime and ANGLE component loading."""
+"""Exercise macOS browser shutdown, helper lifetime and GPU rendering."""
 
 import shutil
 import signal
@@ -190,6 +190,80 @@ def check_webgl(app, webgpu):
         print(f"{name} created both contexts and read back the expected pixels.", flush=True)
 
 
+def check_svg_ripple(app):
+    # A single SVG animation combining opacity and scale used to crash Blink
+    # at compositor commit. Wait for real frames, beyond the initial page load.
+    executable = app / "Contents/MacOS/Afterglow"
+    links = executable.stat().st_nlink
+    with TemporaryDirectory(prefix="afterglow-svg-") as scratch:
+        page = Path(scratch) / "ripple.html"
+        page.write_text("""<!doctype html>
+            <style>
+              rect { fill: none; stroke: currentColor; stroke-width: 2; opacity: 0 }
+              [data-done=true] rect { animation: ripple 0.9s ease-out 0.3s }
+              @keyframes ripple {
+                from { opacity: 0.7; scale: 1 }
+                to { opacity: 0; scale: 1.45 }
+              }
+            </style>
+            <svg width="360" viewBox="-80 -43 160 98" data-done="false">
+              <rect x="-50" y="-50" width="100" height="100" rx="18"
+                    transform="matrix(0.87 0.46 -0.87 0.46 0 0)" />
+            </svg>
+            <script>
+              const rect = document.querySelector('rect');
+              const width = rect.getBoundingClientRect().width;
+              let expandedWhileFading = false;
+              function sample() {
+                const style = getComputedStyle(rect);
+                if (style.opacity > 0 && style.opacity < 0.7 && style.scale > 1 &&
+                    rect.getBoundingClientRect().width > width) {
+                  expandedWhileFading = true;
+                } else {
+                  requestAnimationFrame(sample);
+                }
+              }
+              rect.onanimationstart = () => requestAnimationFrame(sample);
+              rect.onanimationend = () => {
+                const passed = expandedWhileFading && getComputedStyle(rect).opacity === '0';
+                console.log(passed ? 'SVG ripple completed' : 'SVG ripple failed');
+              };
+              setTimeout(() => rect.ownerSVGElement.dataset.done = 'true', 900);
+            </script>""")
+        log = Path(scratch) / "browser.log"
+        command = [
+            *browser_command(executable, Path(scratch) / "profile"),
+            "--enable-gpu",
+            "--enable-logging=stderr",
+            "--window-size=1200,800",
+            page.as_uri(),
+        ]
+        with log.open("wb") as output:
+            browser = subprocess.Popen(
+                command, stdout=output, stderr=output, start_new_session=True
+            )
+
+            def completed():
+                diagnostics = log.read_bytes()
+                check_diagnostics(diagnostics, "SVG ripple")
+                if browser.poll() is not None:
+                    raise AssertionError(f"Early exit with status {browser.returncode}")
+                if b"SVG ripple failed" in diagnostics:
+                    raise AssertionError("SVG ripple did not expand and fade")
+                return b"SVG ripple completed" in diagnostics
+
+            try:
+                wait_until(completed, 30, "SVG ripple did not finish")
+            finally:
+                if browser.poll() is None:
+                    browser.terminate()
+                    browser.wait(timeout=25)
+        verify_exit(app, executable, links, log, "SVG ripple")
+        if browser.returncode:
+            raise AssertionError(f"SVG ripple exit status {browser.returncode}")
+        print("SVG ripple expanded and faded to transparent.", flush=True)
+
+
 def run_checks(source):
     # Ninja can replace the framework while a renderer is launching. Clone
     # the app and its sibling component libraries together on APFS. A private
@@ -209,6 +283,7 @@ def run_checks(source):
             target = libdir / library.name
             if not target.exists():
                 target.hardlink_to(stage / library.name)
+        check_svg_ripple(bundle)
         for use_webgpu in (False, True):
             check_webgl(bundle, use_webgpu)
     finally:

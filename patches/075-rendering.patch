@@ -184,6 +184,23 @@ index e35e915929a4d57517e6b1bddb1f4570014c1f75..ef8c057e85ae6562475f2729cba8057f
    // Reason(s) that BeginMainFrame was triggered. Used only for metrics.
    BeginMainFrameReasons begin_main_frame_reason_;
  
+diff --git a/third_party/blink/renderer/core/animation/compositor_animations.cc b/third_party/blink/renderer/core/animation/compositor_animations.cc
+index 05128ecf6c9a478bb3593b8c6222ca51fcf09dbc..26309d9640b0c3714ed1798b97fe2f85d8c19d91 100644
+--- a/third_party/blink/renderer/core/animation/compositor_animations.cc
++++ b/third_party/blink/renderer/core/animation/compositor_animations.cc
+@@ -195,6 +195,12 @@ bool CompositedAnimationRequiresProperties(const PropertyHandle& property,
+     case CSSPropertyID::kRotate:
+     case CSSPropertyID::kScale:
+     case CSSPropertyID::kTranslate:
++      // UpdateTransformForSVGChild folds these into the transform node.
++      // Their missing individual nodes don't mean the animation is invisible.
++      if (layout_object && layout_object->IsSVGChild()) {
++        return false;
++      }
++      [[fallthrough]];
+     case CSSPropertyID::kTransform:
+       return !layout_object || layout_object->IsTransformApplicable();
+     case CSSPropertyID::kOpacity:
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 index 61e0a27104cc4f07f128332159b4af05206606ac..0500df1b8af619b331fdcb4da6b744aef216f0f9 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
