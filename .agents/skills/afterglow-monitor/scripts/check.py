@@ -1,10 +1,17 @@
 """Compare Afterglow's pin with Mac Stable without inspecting chromium/src."""
 
+import argparse
 import sys
 from pathlib import Path
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--require-update", metavar="TARGET",
+        help="Fail unless TARGET is still Mac Stable and newer than the pin",
+    )
+    args = parser.parse_args(argv)
     scripts = Path.cwd() / "scripts"
     if not (scripts / "afterglow.py").is_file():
         sys.exit("Run this from the Afterglow repository root.")
@@ -24,6 +31,8 @@ def main():
     else:
         status = "ahead"
     print(f"{status} | pinned {pin} | Mac Stable {stable}")
+    if args.require_update is not None and (status != "update" or args.require_update != stable):
+        sys.exit("Expected a newer Mac Stable release matching the requested target.")
 
 
 if __name__ == "__main__":

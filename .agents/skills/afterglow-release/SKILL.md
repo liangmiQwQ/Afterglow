@@ -16,7 +16,7 @@ Work from the selected repository root. Read `AGENTS.md`, `README.md`, and `just
 
 ## Build and package
 
-Wait for concurrent builds to finish. Check the pin, dependency sync, and patch snapshot before building. Reuse successful UI and native checks from an upgrade of the same source. Stop on the first failure.
+Wait for concurrent builds to finish. Check the pin, dependency sync, and patch snapshot before building. Reuse successful `just ui`, `just build` and `just native` checks from an upgrade of the same source. Stop publication on failure. For a monitored upgrade, follow the [compatibility repair procedure](../afterglow-monitor/SKILL.md#resolve-compatibility-failures) before retrying. Commit verified follow-up fixes separately and refresh `commit` before rebuilding.
 
 ```sh
 set -eu

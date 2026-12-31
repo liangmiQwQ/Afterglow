@@ -71,6 +71,8 @@ PYTHON
 
 mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
 cp -R justfile scripts build "$tmp/app/"
+cp .agents/skills/afterglow-monitor/scripts/check.py "$tmp/app/monitor.py"
+cp .agents/skills/afterglow-upgrade/scripts/check.py "$tmp/app/check_upgrade.py"
 cp -R ui/AppIcon.icon "$tmp/app/ui/"
 cd "$tmp/app"
 mkdir tests
@@ -84,6 +86,39 @@ app.with_suffix(".shutdown-tested").touch()
 PYTHON
 export PATH="$PWD/depot_tools:$PATH"
 echo 1.0.0.0 > chromium_version.txt
+# The monitor only compares versions, even when an upgrade is available.
+python3 -B - <<'PYTHON'
+import io
+import sys
+from contextlib import redirect_stdout
+from unittest import TestCase
+from unittest.mock import patch
+
+sys.path.insert(0, "scripts")
+import afterglow
+import monitor
+
+def check(stable, *args):
+    with patch.object(afterglow, "latest_stable", return_value=stable):
+        with redirect_stdout(io.StringIO()) as output:
+            monitor.main(args)
+        return output.getvalue()
+
+with patch("subprocess.run") as commands:
+    assert check("1.0.0.0").startswith("current |")
+    assert check("0.9.0.0").startswith("ahead |")
+    assert check("1.0.0.1").startswith("update |")
+    check("1.0.0.1", "--require-update", "1.0.0.1")
+    for stable, target in [
+        ("1.0.0.0", "1.0.0.0"),
+        ("0.9.0.0", "0.9.0.0"),
+        ("1.0.0.2", "1.0.0.1"),
+    ]:
+        with TestCase().assertRaisesRegex(SystemExit, "newer Mac Stable"):
+            check(stable, "--require-update", target)
+    commands.assert_not_called()
+PYTHON
+
 cat > depot_tools/gclient <<'SH'
 #!/bin/sh
 case "$1" in
@@ -189,6 +224,14 @@ SH
 chmod +x ui/node_modules/.bin/tsc
 
 just setup
+for file in package.json pnpm-workspace.yaml pnpm-lock.yaml; do
+    echo "$file" > "ui/$file"
+done
+TMPDIR="$tmp" python3 -B check_upgrade.py --backup > "$tmp/backup.log"
+backup=$(sed -n 's/^Backup //p' "$tmp/backup.log")
+for file in package.json pnpm-workspace.yaml pnpm-lock.yaml; do
+    cmp "ui/$file" "${backup:?}/ui/$file"
+done
 just ui
 
 # A fresh CI checkout needs both existing and compiler-emitted declarations.
