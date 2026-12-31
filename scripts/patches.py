@@ -199,6 +199,7 @@ SERIES = {
         b"cc/trees/compositor_commit_data.h",
         b"cc/trees/proxy_impl.cc",
         b"cc/trees/proxy_impl.h",
+        b"third_party/blink/renderer/core/animation/compositor_animations.cc",
         b"third_party/blink/renderer/core/frame/web_frame_widget_impl.cc",
         b"third_party/blink/renderer/core/layout/DEPS",
         b"third_party/blink/renderer/core/layout/inline/line_break_candidate.cc",
