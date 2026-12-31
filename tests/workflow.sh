@@ -86,81 +86,37 @@ app.with_suffix(".shutdown-tested").touch()
 PYTHON
 export PATH="$PWD/depot_tools:$PATH"
 echo 1.0.0.0 > chromium_version.txt
-# Exercise the monitor without Chromium, installed UI packages or registry access.
+# The monitor only compares versions, even when an upgrade is available.
 python3 -B - <<'PYTHON'
 import io
 import sys
-from contextlib import redirect_stderr, redirect_stdout
-from subprocess import CompletedProcess
+from contextlib import redirect_stdout
+from unittest import TestCase
 from unittest.mock import patch
 
 sys.path.insert(0, "scripts")
 import afterglow
 import monitor
 
-with patch("subprocess.run") as commands:
-    def check(stable, *args):
-        output = io.StringIO()
-        with patch.object(afterglow, "latest_stable", return_value=stable):
-            with redirect_stdout(output), redirect_stderr(output):
-                monitor.main(args)
+def check(stable, *args):
+    with patch.object(afterglow, "latest_stable", return_value=stable):
+        with redirect_stdout(io.StringIO()) as output:
+            monitor.main(args)
         return output.getvalue()
 
+with patch("subprocess.run") as commands:
     assert check("1.0.0.0").startswith("current |")
     assert check("0.9.0.0").startswith("ahead |")
+    assert check("1.0.0.1").startswith("update |")
+    check("1.0.0.1", "--require-update", "1.0.0.1")
+    for stable, target in [
+        ("1.0.0.0", "1.0.0.0"),
+        ("0.9.0.0", "0.9.0.0"),
+        ("1.0.0.2", "1.0.0.1"),
+    ]:
+        with TestCase().assertRaisesRegex(SystemExit, "newer Mac Stable"):
+            check(stable, "--require-update", target)
     commands.assert_not_called()
-    updates = '{"pnpm":{"current":"12.0.0","latest":"12.1.0"}}'
-    commands.return_value = CompletedProcess([], 1, updates)
-    report = check("1.0.0.1")
-    assert report.startswith("update |") and "pnpm 12.0.0 -> 12.1.0" in report
-    assert commands.call_args.args[0] == ["vp", "outdated", "--format", "json"]
-    assert commands.call_args.kwargs["cwd"] == afterglow.UI
-    commands.return_value = CompletedProcess([], 0, "{}")
-    assert "UI dependencies | current" in check("1.0.0.1")
-    commands.return_value = CompletedProcess([], 1, '{"error":{"message":"offline"}}')
-    report = check("1.0.0.1")
-    assert report.startswith("update |") and "UI dependency check failed: offline" in report
-
-    commands.reset_mock()
-    for stable in ("1.0.0.0", "0.9.0.0", "1.0.0.2"):
-        try:
-            check(stable, "--upgrade-ui", "1.0.0.1")
-        except SystemExit as error:
-            assert "newer Mac Stable" in str(error)
-        else:
-            raise AssertionError("Accepted a stale UI upgrade target")
-    commands.assert_not_called()
-    try:
-        check("1.0.0.1", "--upgrade-ui", "1.0.0.1")
-    except SystemExit as error:
-        assert "UI dependency upgrade failed: offline" in str(error)
-    else:
-        raise AssertionError("Continued after a failed registry lookup")
-    assert commands.call_count == 1
-    commands.reset_mock()
-    toolchain = """{
-        "vite-plus": {"current":"1.11.1","latest":"1.12.0"},
-        "@voidzero-dev/vite-plus-core": {"current":"8.4.0","latest":"8.5.0"},
-        "lit-html": {"current":"3.3.0","latest":"3.3.3"},
-        "pnpm": {"current":"12.0.0","latest":"12.1.0"}
-    }"""
-    core = '{"@voidzero-dev/vite-plus-core":{"current":"8.4.5","latest":"8.5.0"}}'
-    commands.side_effect = [CompletedProcess([], 1, toolchain), None, None, None, CompletedProcess([], 1, core)]
-    check("1.0.0.1", "--upgrade-ui", "1.0.0.1")
-    assert [call.args[0] for call in commands.call_args_list] == [
-        ["vp", "outdated", "--format", "json"],
-        ["vp", "dlx", "-p", "vite-plus@1.12.0", "vp", "migrate", "--no-interactive"],
-        ["vp", "up", "--latest", "lit-html", "pnpm"],
-        ["vp", "install", "--frozen-lockfile"],
-        ["vp", "outdated", "--format", "json"],
-    ]
-    commands.side_effect = [CompletedProcess([], 1, updates), None, None, CompletedProcess([], 1, updates)]
-    try:
-        check("1.0.0.1", "--upgrade-ui", "1.0.0.1")
-    except SystemExit as error:
-        assert "remaining UI updates" in str(error)
-    else:
-        raise AssertionError("Accepted an incomplete UI upgrade")
 PYTHON
 
 cat > depot_tools/gclient <<'SH'
