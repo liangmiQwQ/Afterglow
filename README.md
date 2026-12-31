@@ -17,6 +17,8 @@ Arc sunsets. Afterglow remains. Afterglow is a Chromium-based browser, developed
 
 Download Afterglow for Apple Silicon from [GitHub Releases](https://github.com/liangmiQwQ/Afterglow/releases).
 
+Afterglow is not notarized by Apple, so macOS may block the first launch. Releases through v0.5.1 used ad hoc signatures. New builds from the [release workflow](.agents/skills/afterglow-release/SKILL.md#release-signing) use a fixed self-signed certificate so Keychain can recognize updates. When switching from an older build, you may need to authorize access to Chromium Safe Storage once more. You do not need to install a certificate.
+
 Afterglow is a personal project. To tailor it to your needs, fork the repository and ask your coding agent to maintain your copy.
 
 Send this prompt to a coding agent with access to your Mac and GitHub account.

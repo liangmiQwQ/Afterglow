@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from signing import sign
+
 ROOT = Path(__file__).resolve().parents[4]
 OUT = ROOT / "chromium/src/out/Release"
 RELEASE = ROOT / "release"
@@ -91,12 +93,7 @@ def sign_copy(app):
         if subprocess.check_output(["lipo", "-archs", binary], text=True).strip() != "arm64":
             raise ValueError(f"Expected arm64 at {binary}")
 
-    # Seal nested code first. Only the staging copy receives an ad hoc signature.
-    libraries = (framework / "Libraries").glob("*.dylib")
-    helpers = (framework / "Helpers").iterdir()
-    for path in [*libraries, *helpers, framework, app]:
-        subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    sign(app)
 
 
 def package(tag):

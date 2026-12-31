@@ -1,6 +1,8 @@
 /chromium/
 /depot_tools/
 /release/
+*.p12
+*.pfx
 
 .DS_Store
 __pycache__/

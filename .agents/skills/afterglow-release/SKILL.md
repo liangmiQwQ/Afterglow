@@ -14,6 +14,16 @@ Work from the selected repository root. Read `AGENTS.md`, `README.md`, and `just
 - Check for existing files in `release/`, local and remote tags, and GitHub releases including drafts. A failed lookup does not establish absence. When resuming, match the existing commit, signed tag, notes, and checksums and go directly to the first unfinished step. Never overwrite an asset or move a tag.
 - Review both working trees. The inner checkout normally has changes captured by the patches. Preserve unrelated work and check separate dependencies such as V8. For publication, commit only authorized changes, ensure all build inputs match that revision, and record `commit=$(git rev-parse HEAD)` before building.
 
+## Release signing
+
+Keep the same self-signed identity across updates. The public SHA-256 fingerprint in [certificate.sha256](certificate.sha256) pins the certificate. Only the release Mac needs the following items.
+
+- `~/.local/share/afterglow-signing/release.p12` holds the encrypted certificate and private key. Keep it private with mode `0600`.
+- The login Keychain holds the password under service `dev.liangmi.Afterglow.release` and account equal to the lowercase certificate fingerprint.
+- Install the signer with `cargo install --locked --version 0.29.0 --no-default-features apple-codesign --root "$HOME/.local/share/afterglow-signing"`.
+
+Back up the encrypted identity and its password separately. Restore both on a new release Mac. Never log the password, commit the identity, upload it with the DMG, or change system trust settings. If signing fails, stop and restore the original identity. Never generate a replacement automatically or fall back to ad hoc signing. A fork making independent releases needs its own signing identity and fingerprint.
+
 ## Build and package
 
 Wait for concurrent builds to finish. Check the pin, dependency sync, and patch snapshot before building. Reuse successful `just ui`, `just build` and `just native` checks from an upgrade of the same source. Stop publication on failure. For a monitored upgrade, follow the [compatibility repair procedure](../afterglow-monitor/SKILL.md#resolve-compatibility-failures) before retrying. Commit verified follow-up fixes separately and refresh `commit` before rebuilding.
@@ -21,6 +31,7 @@ Wait for concurrent builds to finish. Check the pin, dependency sync, and patch 
 ```sh
 set -eu
 skill=.agents/skills/afterglow-release
+python3 -B "$skill/scripts/signing.py"
 pin=$(cat chromium_version.txt)
 python3 -B .agents/skills/afterglow-upgrade/scripts/check.py --verify "$pin"
 just ui
@@ -30,9 +41,9 @@ just release
 python3 -B "$skill/scripts/package.py" "${tag:?}"
 ```
 
-`just release` builds the standalone PGO and ThinLTO app in `chromium/src/out/Release`. The helper checks the bundle and embedded UI, signs a temporary copy ad hoc, runs `tests/macos_shutdown.py` with isolated profiles, and uses `just dmg` to create and verify the image and checksum. Remove only notification entries added by the test browser in System Settings.
+`just release` builds the standalone PGO and ThinLTO app in `chromium/src/out/Release`. The helper checks the bundle and embedded UI, signs a temporary copy and its nested code with `rcodesign`, and checks the signature, certificate and designated requirement with macOS `codesign`. It runs `tests/macos_shutdown.py` with isolated profiles and uses `just dmg` to create and verify the image and checksum. Remove only notification entries added by the test browser in System Settings.
 
-Set `version=${tag#v}`, `image=release/Afterglow-$version-arm64.dmg`, and `notes=release/Afterglow-$version.md`. Write English release notes from the actual changes. Include the Chromium pin, upgrade instructions, known limitations, ad hoc signing and lack of Apple notarization, the checksum command to run beside the DMG, and a comparison link when available. For local preparation, stop after reporting the files, SHA-256, tests, and notes.
+Set `version=${tag#v}`, `image=release/Afterglow-$version-arm64.dmg`, and `notes=release/Afterglow-$version.md`. Write English release notes from the actual changes. Include the Chromium pin, upgrade instructions, known limitations, the self-signed app and lack of Apple notarization, the checksum command to run beside the DMG, and a comparison link when available. Mention that upgrading from an ad hoc build may prompt once for Keychain access. Users do not need to install a certificate. For local preparation, stop after reporting the files, SHA-256, tests, and notes.
 
 ## Publish on GitHub
 

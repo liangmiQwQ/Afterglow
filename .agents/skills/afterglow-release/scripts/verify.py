@@ -6,8 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from install import install
+from install import install, mounted_app
 from package import ROOT, assets, check_checksum, digest
+from signing import verify_signature
 
 
 def read(*args):
@@ -29,6 +30,8 @@ def verify(tag, commit, repo, notes, state):
     image, checksum = assets(tag)
     line = check_checksum(image, checksum)
     verify_tag(tag, commit, repo, line)
+    with mounted_app(image) as app:
+        verify_signature(app)
 
     fields = "tagName,targetCommitish,name,isDraft,isPrerelease,body,assets,url,publishedAt"
     release = json.loads(read("gh", "release", "view", tag, "--repo", repo, "--json", fields))

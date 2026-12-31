@@ -3,9 +3,11 @@
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from package import bundle_version, check_links
+from signing import verify_signature
 
 DESTINATION = Path("/Applications/Afterglow.app")
 SUPPORT = Path.home() / "Library/Application Support"
@@ -27,7 +29,8 @@ def check_inactive(dest, data):
         raise RuntimeError("Quit Afterglow normally before installing. Do not remove lock files.")
 
 
-def stage_image(image, app):
+@contextmanager
+def mounted_app(image):
     with tempfile.TemporaryDirectory(prefix="afterglow-mount-") as folder:
         volume = Path(folder).resolve() / "volume"
         subprocess.run(
@@ -47,10 +50,15 @@ def stage_image(image, app):
             source = volume / "Afterglow.app"
             bundle_version(source)
             check_links(source)
-            subprocess.run(["ditto", source, app], check=True)
+            yield source
         finally:
             subprocess.run(["hdiutil", "detach", volume], check=True)
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+
+
+def stage_image(image, app):
+    with mounted_app(image) as source:
+        subprocess.run(["ditto", source, app], check=True)
+    verify_signature(app)
 
 
 def install(image, dest=DESTINATION, support=SUPPORT):
