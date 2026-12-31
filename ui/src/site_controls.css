@@ -123,9 +123,10 @@ aside > .extension-toolbar {
   line-height: 1;
   pointer-events: none;
 }
-.site-actions {
+.site-actions,
+.extension-tiles {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .site-actions .icon {

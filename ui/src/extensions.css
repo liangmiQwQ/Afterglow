@@ -14,21 +14,15 @@
   left: 14px;
 }
 
-.extension-tiles,
-.extension-toolbar {
-  display: flex;
-  align-items: center;
-}
-
 .extension-tiles {
-  flex-wrap: wrap;
-  gap: 8px;
   overflow-y: auto;
   max-height: min(192px, 35vh);
   scrollbar-width: none;
 }
 
 .extension-toolbar {
+  display: flex;
+  align-items: center;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -49,7 +43,6 @@
   position: relative;
   background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 5%));
   border-radius: 6px;
-  width: 48px;
   height: 32px;
 }
 
@@ -63,7 +56,7 @@
 }
 
 .extension-tiles .extension-access {
-  width: 100%;
+  grid-column: 1 / -1;
   min-height: 30px;
   gap: 5px;
   font-size: 12px;
