@@ -1,5 +1,6 @@
 """Exercise macOS browser shutdown, helper lifetime and GPU rendering."""
 
+import os
 import shutil
 import signal
 import sqlite3
@@ -89,6 +90,30 @@ def verify_exit(app, executable, links, log, name):
     check_diagnostics(log.read_bytes(), name)
     if not (app.parent / "Crashpad/settings.dat").is_file():
         raise AssertionError(f"{name} did not initialize the private Crashpad database")
+
+
+def check_default_profile(app):
+    executable = app / "Contents/MacOS/Afterglow"
+    links = executable.stat().st_nlink
+    with TemporaryDirectory(prefix="afterglow-home-") as scratch:
+        home = Path(scratch).resolve()
+        support = home / "Library/Application Support"
+        log = home / "browser.log"
+        # An empty switch prevents headless mode from substituting a random profile.
+        command = [*browser_command(executable, ""), "--dump-dom", "about:blank"]
+        with log.open("wb") as output:
+            subprocess.run(
+                command,
+                env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)},
+                stdout=output,
+                stderr=output,
+                timeout=45,
+                check=True,
+            )
+        verify_exit(app, executable, links, log, "Default profile")
+        if (support / "Afterglow").exists() or not (support / "Afterglow Dev/Local State").is_file():
+            raise AssertionError("Uninstalled app did not isolate its default user data")
+        print("Uninstalled app used the development profile.", flush=True)
 
 
 def check_shutdown(app, request):
@@ -273,6 +298,7 @@ def run_checks(source):
     try:
         libraries = sorted(source.parent.glob("*.dylib"))
         subprocess.run(["cp", "-cRp", source, *libraries, stage], check=True)
+        check_default_profile(bundle)
         for shutdown in (signal.SIGINT, signal.SIGTERM):
             check_shutdown(bundle, shutdown)
         # Exercise early shutdown with the development layout above, then

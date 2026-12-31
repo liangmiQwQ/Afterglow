@@ -14,8 +14,6 @@ Use `just` and Python's standard library for checkout and build recipes. Edit th
 
 Check the status of both repositories before editing Chromium. Run `just save` after Chromium source changes and review the exported files in `patches/`. The series excludes separate dependency repositories such as V8.
 
-When testing Afterglow, remember to remove the test browser's notification item in System Settings.
-
 If you find AGENTS.md is outdated, please notice users to change in response.
 
 Use existing dependencies and tools. Feel free to add dependencies. Don't reinvent the wheel.
@@ -23,3 +21,11 @@ Use existing dependencies and tools. Feel free to add dependencies. Don't reinve
 Commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 Add `.gitkeep` file when creating new empty directory.
+
+## Browser isolation
+
+Leave the daily browser and its data in `~/Library/Application Support/Afterglow` alone. Only restart it for an approved release update. Reopen `/Applications/Afterglow.app` by full path and verify that the PID in `SingletonLock` runs `/Applications/Afterglow.app/Contents/MacOS/Afterglow`. Never delete the lock or launch a browser by name or bundle ID.
+
+Use the project's isolated test runners. Never open a build from `out/` or `release/` for daily browsing. Other copies default to `Afterglow Dev`, which also belongs to the user. For manual tests, run the test executable directly with `--user-data-dir` and `--breakpad-dump-location` in a private temporary directory, `--no-default-browser-check` and `--disable-notifications`. Test default paths only in an isolated temporary home.
+
+Track test processes by PID and verify their executable and user data paths before controlling them. Quit only the test instances before rebuilding their binaries or cleaning up their temporary files. Preserve the daily browser, Dock entry and default browser settings. Remove only notification entries created by the test browser in System Settings.

@@ -3158,6 +3158,23 @@ index 0000000000000000000000000000000000000000..42a200b12ebc155e49600f46efac3465
 +  [CATransaction commit];
 +}
 +@end
+diff --git a/chrome/common/chrome_paths_mac.mm b/chrome/common/chrome_paths_mac.mm
+index 6829c9cb92c228dd19d44c9f739bf4595720cc2d..51310725772a5e4ec48e998dbd85464f4df645b6 100644
+--- a/chrome/common/chrome_paths_mac.mm
++++ b/chrome/common/chrome_paths_mac.mm
+@@ -29,6 +29,12 @@
+ 
+     NSString* product_dir_name_ns =
+         [chrome_bundle objectForInfoDictionaryKey:@"CrProductDirName"];
++    // Only the installed app should open the daily profile by default.
++    if ([product_dir_name_ns isEqualToString:@"Afterglow"] &&
++        ![chrome_bundle.bundlePath
++            isEqualToString:@"/Applications/Afterglow.app"]) {
++      product_dir_name_ns = @"Afterglow Dev";
++    }
+     product_dir_name = [product_dir_name_ns fileSystemRepresentation];
+ 
+     if (!product_dir_name) {
 diff --git a/components/os_crypt/async/browser/keychain_key_provider.h b/components/os_crypt/async/browser/keychain_key_provider.h
 index cd7671cbeb9c2467178c84d44fb46cc3748b9372..c2dda1c1bc5ceb7e999f225363cd8411c60daa83 100644
 --- a/components/os_crypt/async/browser/keychain_key_provider.h

@@ -42,6 +42,7 @@ SERIES = {
         b"third_party/lit/v3_0/lit.ts",
     ),
     "040-macos": (
+        b"chrome/common/chrome_paths_mac.mm",
         b"chrome/browser/app_controller_mac.h",
         b"chrome/browser/app_controller_mac.mm",
         b"chrome/browser/chrome_browser_main_mac.h",

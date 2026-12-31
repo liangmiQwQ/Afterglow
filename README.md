@@ -50,6 +50,10 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 | `just save` | Export local Chromium changes to `patches/`. |
 | `just upgrade [version]` | Upgrade Chromium to the latest stable macOS release or a specified version. |
 
+### Browser data
+
+Only `/Applications/Afterglow.app` defaults to `~/Library/Application Support/Afterglow`. Opening a development build or a release copy anywhere else uses `~/Library/Application Support/Afterglow Dev`. Those copies share the development profile. An explicit `--user-data-dir` still selects a separate test directory.
+
 ### UI checks
 
 For UI changes, GitHub Actions installs dependencies once and checks formatting, lint, types, tests and the build. It uses `ui/chromium-types.zip` to check calls to Chromium APIs without a browser checkout. Changes limited to Chromium patches, the version pin or the declaration scripts run only the Python check for stale declarations.
