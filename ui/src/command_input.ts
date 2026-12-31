@@ -23,6 +23,15 @@ export function localAddress(text: string) {
   return fileInput.test(value) || browserInput.test(value) || localWebAddress(value) === 'device'
 }
 
+// A bare host/path can also be part of a public URL, such as an owner/repo.
+// Keep explicit addresses and sensitive URL components out of local lookup.
+export function ambiguousPath(text: string) {
+  const value = text.trim()
+  return (
+    /^[^.:/]+\/[^/]/.test(value) && !/[\s\\@?#]/.test(value) && localWebAddress(value) === 'device'
+  )
+}
+
 function fileUrl(input: string, home: string) {
   const relative = input.startsWith('~/')
   if (relative && !home.startsWith('/')) {
