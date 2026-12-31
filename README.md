@@ -34,7 +34,7 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 - [`$afterglow-release`](.agents/skills/afterglow-release/SKILL.md) builds and verifies the Apple Silicon DMG and checksum, publishes to GitHub Releases.
 - [`$afterglow-migrate`](.agents/skills/afterglow-migrate/SKILL.md) imports browser data from the profiles you choose.
 - [`$afterglow-upgrade`](.agents/skills/afterglow-upgrade/SKILL.md) updates Chromium to the latest stable release for macOS and tests your build.
-- [`$afterglow-monitor`](.agents/skills/afterglow-monitor/SKILL.md) lets you schedule update checks and choose whether to upgrade and publish releases automatically.
+- [`$afterglow-monitor`](.agents/skills/afterglow-monitor/SKILL.md) checks UI dependencies and pnpm when a newer Chromium release is available. It can upgrade them together, fix compatibility problems, run the full test suite and publish verified releases automatically. It can also file an issue if a problem remains.
 
 ### Commands
 

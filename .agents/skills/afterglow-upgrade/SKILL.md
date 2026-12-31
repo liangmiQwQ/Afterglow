@@ -26,7 +26,7 @@ The default target uses the project's `latest_stable()` to query Chromium Dash f
 
 Assign the four-part target printed by the check to the shell variable `target`. Never downgrade automatically. If the versions match, skip the switch, run `--verify "$target"` as shown below, and complete any interrupted steps or requested builds and tests.
 
-For a newer target that passed the checks, back up the pin, patch directory, and inner repository's HEAD. Record the backup path. Run the upgrade with the explicit version and use the same tag for retries. Leave the version file to the upgrade script. Keep any Chromium stash it reports, which may contain separately staged changes.
+For a newer target that passed the checks, back up the pin, patch directory, UI dependency files and inner repository's HEAD. Record the backup path. For a [combined monitor upgrade](../afterglow-monitor/SKILL.md#upgrade-chromium-and-ui-dependencies-together), use its command sequence instead of the following command. Use the explicit version and the same tag for retries. Leave the version file to the upgrade script. Keep any Chromium stash it reports, which may contain separately staged changes.
 
 ```sh
 python3 -B "$skill/scripts/check.py" --backup && just upgrade "${target:?}"

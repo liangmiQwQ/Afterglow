@@ -54,6 +54,9 @@ def inspect_checkout(app, backup=False):
         folder = Path(mkdtemp(prefix="afterglow-backup-"))
         shutil.copy2(app.VERSION, folder)
         shutil.copytree(patches.DIRECTORY, folder / "patches")
+        (folder / "ui").mkdir()
+        for name in ("package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"):
+            shutil.copy2(app.UI / name, folder / "ui")
         (folder / "HEAD").write_text(head + "\n")
         if current != saved:
             (folder / "snapshot").mkdir()
@@ -85,7 +88,7 @@ def main():
     mode.add_argument(
         "--backup",
         action="store_true",
-        help="Save pin, HEAD and patch copies in a private temporary directory",
+        help="Save pin, HEAD, patches and UI dependency files in a private directory",
     )
     args = parser.parse_args()
     app = project()
