@@ -1102,7 +1102,7 @@ function syncMaterial() {
   materialFrame.cancel()
   const theme = panels.theme
   const dark = session.incognito || isDark(theme, systemDark)
-  const blend = sidebar.swipeBlend
+  const blend = sidebar.paintSwipe()
   const adjusting = Boolean(blend) || root.classList.contains('adjusting')
   const preview = Boolean(blend) || Boolean(panels.draft) || Boolean(session.storageError)
   const key = JSON.stringify([theme, dark, adjusting, preview, blend, systemDark, sidebar.onRight])
@@ -1408,7 +1408,7 @@ callbackRouter.sidebarEdgeChanged.addListener(near => sidebar.windowEdgeChanged(
 callbackRouter.sidebarSwipe.addListener((phase, delta, time) => {
   sidebar.swipe(phase, delta, time)
   // Coalesce trackpad samples without redrawing the workspace or changing focus.
-  if (!workspaceFrame.pending && (sidebar.swipeBlend || root.classList.contains('space-swiping'))) {
+  if (!workspaceFrame.pending && (sidebar.swiping || root.classList.contains('space-swiping'))) {
     materialFrame.request()
   }
 })

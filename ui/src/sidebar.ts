@@ -136,7 +136,6 @@ export class Sidebar {
   private reveal?: { tab: Entry; section: Entry['section']; folder: string }
   private hint?: Entry
   private hintTimer?: ReturnType<typeof globalThis.setTimeout>
-  private offscreen = 0
   private readonly scrollPositions = new Map<string, number>()
   private spaceIndex = 0
   private spaceId = ''
@@ -150,7 +149,7 @@ export class Sidebar {
     distance: number
     velocity: number
     time: number
-    blend?: ThemeBlend
+    pull: number
     motion?: ReturnType<Sidebar['motion']['follow']>
   }
   private wheel = 0
@@ -467,8 +466,32 @@ export class Sidebar {
     )
   }
 
-  get swipeBlend() {
-    return this.swipeInterrupted ? undefined : this.gesture?.blend
+  get swiping() {
+    return Boolean(this.gesture)
+  }
+
+  // A flick that ends before the first paint needs no preview.
+  paintSwipe(): ThemeBlend | undefined {
+    const gesture = this.gesture
+    if (!gesture || gesture.library || this.swipeInterrupted) {
+      return undefined
+    }
+    if (!gesture.motion) {
+      const list = document.querySelector<HTMLElement>('.outline:not(.outgoing)')
+      if (list?.dataset.space !== gesture.source.id) {
+        return undefined
+      }
+      gesture.motion = this.motion.follow(
+        list,
+        direction => this.neighbor(direction),
+        space => this.preview(space)
+      )
+    }
+    if (this.panels.shelf.swiping) {
+      gesture.motion.move(0, 0)
+      return undefined
+    }
+    return gesture.motion.move(gesture.distance, gesture.pull)
   }
 
   private neighbor(direction: number) {
@@ -528,7 +551,6 @@ export class Sidebar {
     }
     if (phase === SidebarSwipePhase.kBegan && this.canSwipe) {
       this.cancelSwipe()
-      const list = document.querySelector<HTMLElement>('.outline:not(.outgoing)')
       this.gesture = {
         source: session.current,
         library: this.panels.library,
@@ -536,14 +558,7 @@ export class Sidebar {
         distance: 0,
         velocity: 0,
         time,
-        motion:
-          !this.panels.library && list?.dataset.space === session.current.id
-            ? this.motion.follow(
-                list,
-                direction => this.neighbor(direction),
-                space => this.preview(space)
-              )
-            : undefined
+        pull: 0
       }
     }
     const gesture = this.gesture
@@ -569,18 +584,16 @@ export class Sidebar {
       !gesture.library && gesture.distance > 0 && gesture.source === session.state.spaces.at(-1)
         ? Math.min(1, gesture.distance / newSpaceDistance)
         : 0
-    if (gesture.library || target === 'library') {
-      gesture.motion?.move(0, 0)
-      gesture.blend = undefined
-      const progress = (gesture.library ? 1 : 0) - gesture.distance / this.width
-      this.panels.shelf.followSwipe(Math.max(0, Math.min(1, progress)))
-    } else {
-      this.panels.shelf.endSwipe()
-      gesture.blend = gesture.motion?.move(gesture.distance, pull)
-    }
     const distance = Math.abs(gesture.distance)
     const reached = distance >= Math.min(this.width * 0.3, 100)
     if (phase !== SidebarSwipePhase.kEnded) {
+      gesture.pull = pull
+      if (gesture.library || target === 'library') {
+        const progress = (gesture.library ? 1 : 0) - gesture.distance / this.width
+        this.panels.shelf.followSwipe(Math.max(0, Math.min(1, progress)))
+      } else {
+        this.panels.shelf.endSwipe()
+      }
       // Request feedback before lift, once even if the fingers drift back and forth.
       const { spaces, haptics } = session.state
       const edge =
@@ -622,20 +635,15 @@ export class Sidebar {
     }
   }
 
-  private selectedRow() {
-    if (!this.session.active) {
-      return null
-    }
-    return document.querySelector<HTMLElement>(
-      '.outline:not(.outgoing) .rows [data-current="true"]'
-    )
+  private selectedRow(rows = document.querySelector('.outline:not(.outgoing) .rows')) {
+    return this.session.active && rows?.querySelector<HTMLElement>('[data-current="true"]')
   }
 
   private checkScroll(rows: HTMLElement, scrolling = false) {
     const panel = rows.parentElement!
     const { scrollHeight, clientHeight, scrollTop } = rows
     const limit = scrollHeight - clientHeight
-    const row = limit > 0 ? this.selectedRow()?.getBoundingClientRect() : undefined
+    const row = limit > 0 ? this.selectedRow(rows)?.getBoundingClientRect() : undefined
     const list = row ? rows.getBoundingClientRect() : undefined
     panel.classList.toggle('above', scrollTop > 0)
     panel.classList.toggle('below', scrollTop < limit)
@@ -661,18 +669,12 @@ export class Sidebar {
             }, 850)
           : undefined
     }
-    let direction = 0
-    if (row && list) {
-      if (row.bottom < list.top + 3) {
-        direction = -1
-      } else if (row.top > list.bottom - 3) {
-        direction = 1
-      }
-    }
-    if (this.offscreen !== direction) {
-      this.offscreen = direction
-      this.refresh()
-    }
+    // Keep reveal updates local to the scroller, even during a Space swipe.
+    const reveal = thumb.nextElementSibling as HTMLButtonElement
+    const below = Boolean(row && list && row.top > list.bottom - 3)
+    const above = Boolean(row && list && row.bottom < list.top + 3)
+    reveal.classList.toggle('below', below)
+    reveal.toggleAttribute('hidden', !above && !below)
   }
 
   private dragThumb(e: PointerEvent) {
@@ -2282,14 +2284,10 @@ export class Sidebar {
             ${this.tabRows.list(today, active, outline)}
           </div>
           <span class="scroll-thumb" aria-hidden="true" @pointerdown="${(e: PointerEvent) => this.dragThumb(e)}"></span>
-          ${
-            space === session.current && this.offscreen
-              ? html`<button class="reveal ${this.offscreen > 0 ? 'below' : ''}"
-                title="Reveal Current Tab" aria-label="Reveal Current Tab" @click="${() => this.revealActive()}">
-              ${icon(this.offscreen > 0 ? 'down' : 'up', 17)}
-            </button>`
-              : nothing
-          }
+          <button class="reveal" hidden title="Reveal Current Tab"
+              aria-label="Reveal Current Tab" @click="${() => this.revealActive()}">
+            ${icon('up', 17)}
+          </button>
         </div>`
   }
 

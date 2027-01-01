@@ -967,6 +967,10 @@ button.reveal {
   animation: reveal 110ms var(--curve);
 }
 
+button.reveal[hidden] {
+  display: none;
+}
+
 button.reveal:not(:disabled):hover {
   background-color: white;
   scale: 1.04;
@@ -975,6 +979,10 @@ button.reveal:not(:disabled):hover {
 button.reveal.below {
   top: auto;
   bottom: 6px;
+}
+
+button.reveal.below svg {
+  rotate: 180deg;
 }
 
 @keyframes reveal {
