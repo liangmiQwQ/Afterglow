@@ -686,7 +686,6 @@ export class CommandBar {
       )
     const results: Result[] = []
     if (localOnly && direct) {
-      // Keep Return on the typed intranet address even after local results arrive.
       results.push({ ...this.website({ title: direct, url: direct }), detail: 'Open' })
     } else if (this.accepted) {
       results.push(this.website(this.accepted.page))
@@ -738,7 +737,12 @@ export class CommandBar {
         results.push(existing)
       }
     }
-    results.push(search)
+    // A bare owner/repo defaults to search. A final slash requests navigation.
+    if (localOnly && !query.endsWith('/')) {
+      results.unshift(search)
+    } else {
+      results.push(search)
+    }
     if (priority && results[0] === priority) {
       results.push(...actions.filter(a => a !== priority).slice(0, 3))
     }

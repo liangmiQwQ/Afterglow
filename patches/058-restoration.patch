@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6de211ffd 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..b7df34a6e9bef9e62e7b8cdc58ded7ce7d231123 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,5166 @@
+@@ -2,207 +2,5186 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -955,22 +955,42 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
 +          'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js');
 +      let requested = false;
 +      SearchboxBrowserProxy.getInstance().handler.queryAutocomplete = () => requested = true;
++      // Capture the submitted query without navigating to a real search engine.
++      const {browserProxyFactory} = await import('./browser.mojom-webui.js');
++      let searched;
++      browserProxyFactory.getInstance().handler.searchUrl = query => {
++        searched = query;
++        return new Promise(() => {});
++      };
 +      const field = document.querySelector('#query');
 +      const text = 'liangmiQwQ/forkstack';
-+      field.value = text;
-+      field.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));
++      const type = value => {
++        field.value = value;
++        field.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));
++      };
++      type(text + '/');
++      await new Promise(requestAnimationFrame);
++      if (!document.querySelector('#result-0[aria-selected=true]')?.innerText
++              .includes('http://liangmiqwq/forkstack/')) {
++        return 'A trailing slash should open the address';
++      }
++      type(text);
 +      const deadline = performance.now() + 3000;
 +      let rows;
 +      do {
 +        await new Promise(requestAnimationFrame);
 +        rows = [...document.querySelectorAll('#results button')].map(row => row.innerText.trim());
 +        if (requested) return 'Sent a private path to autocomplete';
++        if (searched !== undefined) return 'Searched before Return';
 +        if (field.value === text && rows.length === 5 &&
-+            rows[0].includes('http://liangmiqwq/forkstack') && rows[0].includes('Open') &&
-+            rows[1].includes(text) && rows[1].includes('Search') &&
++            rows[0].includes(text) && rows[0].includes('Search') &&
++            rows[1].includes('http://liangmiqwq/forkstack') && rows[1].includes('Open') &&
 +            rows[2].includes('Switch to Tab') &&
 +            rows.some(row => row.includes('history.test')) &&
-+            rows.some(row => row.includes('Saved repository'))) return 'ok';
++            rows.some(row => row.includes('Saved repository'))) {
++          field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
++          return searched === text ? 'ok' : 'Return did not search for the original text';
++        }
 +      } while (performance.now() < deadline);
 +      return JSON.stringify(rows);
 +    })()
@@ -5368,7 +5388,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5348,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5368,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -6041,7 +6061,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +6001,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +6021,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -6066,7 +6086,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +6025,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +6045,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -6075,7 +6095,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +6034,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +6054,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -6104,7 +6124,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +6187,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +6207,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -6122,7 +6142,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..a8e8128fa09f906c38f2c9e3815e67b6
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +6226,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6246,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  
