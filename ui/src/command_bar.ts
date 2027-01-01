@@ -23,6 +23,7 @@ import {
   refineHistory
 } from './command_history.js'
 import {
+  ambiguousPath,
   commandAddress,
   credentialAddress,
   droppedText,
@@ -540,13 +541,15 @@ export class CommandBar {
       ]
     }
     const direct = commandAddress(query, this.home)
+    const localOnly = ambiguousPath(query) && !this.site
     const search: Result = {
       title: query,
+      detail: localOnly ? 'Search' : undefined,
       search: 'query',
       icon: 'search',
       run: () => this.search(query)
     }
-    if (localAddress(query) && !this.editing && !this.actionsOnly) {
+    if (!localOnly && localAddress(query) && !this.editing && !this.actionsOnly) {
       if (!direct) {
         return [{ title: 'This local address is unavailable', icon: 'lock', disabled: true }]
       }
@@ -614,7 +617,7 @@ export class CommandBar {
     if (direct && query.includes(' ') && !privateAddress(query) && !localWebAddress(query)) {
       return [search, this.website({ title: direct, url: direct })]
     }
-    if (privateAddress(query) || (direct && query.includes(' '))) {
+    if ((!localOnly && privateAddress(query)) || (direct && query.includes(' '))) {
       return direct
         ? [this.website({ title: query, url: direct })]
         : [{ title: 'Check the address and try again', icon: 'lock', disabled: true }]
@@ -682,7 +685,9 @@ export class CommandBar {
           (!completion?.suffix || pageLabel(item.tab.url) !== pageLabel(completion.url))
       )
     const results: Result[] = []
-    if (this.accepted) {
+    if (localOnly && direct) {
+      results.push({ ...this.website({ title: direct, url: direct }), detail: 'Open' })
+    } else if (this.accepted) {
       results.push(this.website(this.accepted.page))
     } else if (priority && !direct && !this.composing) {
       results.push(priority)
@@ -722,7 +727,7 @@ export class CommandBar {
       results.push(priority)
     }
     const selected = results[0]?.website
-    if (selected && this.mode === 'new') {
+    if (selected && !localOnly && this.mode === 'new') {
       const existing = switches.find(item => item.tab.url === selected.url)
       if (existing?.local && (selected.suffix || this.accepted)) {
         // Reuse a local tab for inline completions, including after →.
@@ -732,7 +737,12 @@ export class CommandBar {
         results.push(existing)
       }
     }
-    results.push(search)
+    // A bare owner/repo defaults to search. A final slash requests navigation.
+    if (localOnly && !query.endsWith('/')) {
+      results.unshift(search)
+    } else {
+      results.push(search)
+    }
     if (priority && results[0] === priority) {
       results.push(...actions.filter(a => a !== priority).slice(0, 3))
     }
@@ -850,10 +860,10 @@ export class CommandBar {
     }
   }
 
-  private async loadHistory(prefix: string, queryId: number) {
+  private async loadHistory(prefix: string, queryId: number, includeBookmarks: boolean) {
     const { matches } = await browserProxyFactory
       .getInstance()
-      .handler.getCommandHistory(prefix)
+      .handler.getCommandHistory(prefix, includeBookmarks)
       .catch(() => ({ matches: [] }))
     if (!this.mode || queryId !== this.queryId || this.choosing) {
       return
@@ -895,16 +905,18 @@ export class CommandBar {
     this.reset(field.value)
     this.transferred = type === 'insertFromPaste' || type === 'insertFromDrop'
     this.containsPaste ||= this.transferred
+    const localOnly = ambiguousPath(this.query) && !this.site
     if (
       this.actionsOnly ||
       !this.query.trim() ||
-      privateAddress(this.query) ||
+      (!localOnly && privateAddress(this.query)) ||
       (this.query.includes(' ') && commandAddress(this.query))
     ) {
       this.refresh()
       return
     }
     this.inline =
+      !localOnly &&
       !this.composing &&
       !this.site &&
       type === 'insertText' &&
@@ -916,6 +928,7 @@ export class CommandBar {
       !this.transferred && (this.query.startsWith(previous) || previous.startsWith(this.query))
     if (this.session.incognito) {
       if (
+        !localOnly &&
         !this.site &&
         !this.composing &&
         !this.containsPaste &&
@@ -939,10 +952,14 @@ export class CommandBar {
           this.history = refineHistory(prefix, history)
         }
         this.waitingHistory = true
-        void this.loadHistory(prefix, this.queryId)
+        void this.loadHistory(prefix, this.queryId, localOnly)
       }
       // Keep local history completion without a competing omnibox URL.
-      if (!this.composing && (this.site || localWebAddress(this.query.trim()) !== 'loopback')) {
+      if (
+        !localOnly &&
+        !this.composing &&
+        (this.site || localWebAddress(this.query.trim()) !== 'loopback')
+      ) {
         if (continuing && !this.site) {
           this.completions = refineCompletions(completions, previous, this.query)
           if (displayedSearch) {

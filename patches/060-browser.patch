@@ -148,10 +148,10 @@ index 45bc110ce38774eaa438fbc0f668b4a4ce2ada83..eb443c48825713c69761bf67becb3e2c
  
  void WebUIBrowserModalDialogHost::AddObserver(
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b62934541e8cd8ce 100644
+index 19139d918a759248fc5e9261eca2085115cc24e2..8754831dde77e8dd10c6f8d9f9c47ca17e07df1b 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.cc
-@@ -4,13 +4,62 @@
+@@ -4,13 +4,66 @@
  
  #include "chrome/browser/ui/webui_browser/webui_browser_page_handler.h"
  
@@ -175,6 +175,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +#include "base/time/time.h"
 +#include "chrome/app/chrome_command_ids.h"
 +#include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/download/download_core_service.h"
 +#include "chrome/browser/download/download_core_service_factory.h"
@@ -192,12 +193,15 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +#include "chrome/browser/search_engines/template_url_service_factory.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/titled_url_match.h"
 +#include "components/download/public/common/download_item.h"
 +#include "components/history/core/browser/history_backend.h"
 +#include "components/history/core/browser/history_service.h"
 +#include "components/history/core/browser/url_database.h"
 +#include "components/javascript_dialogs/app_modal_dialog_manager.h"
 +#include "components/page_content_annotations/content/page_content_screenshot_service.h"
++#include "components/query_parser/query_parser.h"
 +#include "components/search_engines/template_url_service.h"
 +#include "content/public/browser/render_widget_host_view.h"
 +#include "services/network/public/cpp/simple_url_loader.h"
@@ -214,7 +218,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-@@ -18,6 +67,7 @@
+@@ -18,6 +71,7 @@
  #include "chrome/browser/ui/interaction/browser_elements.h"
  #include "chrome/browser/ui/location_bar/location_bar.h"
  #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -222,7 +226,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/toolbar/app_menu_model.h"
  #include "chrome/browser/ui/toolbar/back_forward_menu_model.h"
-@@ -27,26 +77,120 @@
+@@ -27,26 +81,120 @@
  #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
  #include "chrome/browser/ui/views/tab_search_bubble_host.h"
  #include "chrome/browser/ui/views/toolbar/app_menu.h"
@@ -345,7 +349,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
   public:
    WebUIBrowserGuestHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -58,16 +202,454 @@ class WebUIBrowserGuestHandler
+@@ -58,16 +206,454 @@ class WebUIBrowserGuestHandler
              render_frame_host,
              std::move(receiver),
              key),
@@ -801,7 +805,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
      content::NavigationController::LoadURLParams load_url_params(src);
      web_contents_->GetController().LoadURLWithParams(load_url_params);
    }
-@@ -81,7 +663,7 @@ class WebUIBrowserGuestHandler
+@@ -81,7 +667,7 @@ class WebUIBrowserGuestHandler
    }
  
    void GoBack() override {
@@ -810,7 +814,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
        web_contents_->GetController().GoBack();
      }
    }
-@@ -95,18 +677,28 @@ class WebUIBrowserGuestHandler
+@@ -95,18 +681,28 @@ class WebUIBrowserGuestHandler
    }
  
    void GoForward() override {
@@ -842,7 +846,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
      std::unique_ptr<PageInfoBubbleSpecification> specification =
          PageInfoBubbleSpecification::Builder(
              window_->GetLocationBar()->GetChipAnchor()->anchor,
-@@ -120,6 +712,17 @@ class WebUIBrowserGuestHandler
+@@ -120,6 +716,17 @@ class WebUIBrowserGuestHandler
    }
  
    void GetSecurityIcon(GetSecurityIconCallback callback) override {
@@ -860,7 +864,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
      auto* icon = &LocationBarModel::From(window_->browser())->GetVectorIcon();
      webui_browser::mojom::SecurityIcon icon_type;
      if (icon == &(features::IsRoundedIconsEnabled()
-@@ -162,8 +765,8 @@ class WebUIBrowserGuestHandler
+@@ -162,8 +769,8 @@ class WebUIBrowserGuestHandler
                               : omnibox::kOfflinePinOldIcon)) {
        icon_type = webui_browser::mojom::SecurityIcon::OfflinePin;
      } else {
@@ -871,7 +875,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
      }
      std::move(callback).Run(icon_type);
    }
-@@ -174,10 +777,474 @@ class WebUIBrowserGuestHandler
+@@ -174,10 +781,474 @@ class WebUIBrowserGuestHandler
    // services, causing a raw_ptr of WebContents dangling here, so use a weak
    // ptr instead.
    base::WeakPtr<content::WebContents> web_contents_;
@@ -1346,7 +1350,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
  // static
  void WebUIBrowserPageHandler::CreateForRenderFrameHost(
      content::RenderFrameHost& render_frame_host,
-@@ -192,19 +1259,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -192,19 +1263,23 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
      const tabs_api::NodeId& tab_id,
      mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
      GetGuestIdForTabIdCallback callback) {
@@ -1381,7 +1385,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
      return;
    }
  
-@@ -219,6 +1290,661 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
+@@ -219,6 +1294,698 @@ void WebUIBrowserPageHandler::GetGuestIdForTabId(
    std::move(callback).Run(embedded_handle->id());
  }
  
@@ -1407,6 +1411,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +void ReadCommandHistory(
 +    const std::string& prefix,
 +    const std::vector<history::URLID>& keyword_ids,
++    std::vector<webui_browser::mojom::CommandVisitPtr> bookmarks,
 +    base::WeakPtr<WebUIBrowserPageHandler> request,
 +    webui_browser::mojom::PageHandler::GetCommandHistoryCallback reply,
 +    history::HistoryBackend* backend,
@@ -1414,8 +1419,12 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +  std::vector<webui_browser::mojom::CommandVisitPtr> results;
 +  // Avoid queuing full redirect walks behind an obsolete keystroke. The weak
 +  // pointer is only a cancellation hint here. Never dereference it off UI.
-+  if (!db || !request.MaybeValid()) {
-+    std::move(reply).Run(std::move(results));
++  if (!request.MaybeValid()) {
++    std::move(reply).Run({});
++    return;
++  }
++  if (!db) {
++    std::move(reply).Run(std::move(bookmarks));
 +    return;
 +  }
 +
@@ -1527,6 +1536,14 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +        row.typed_count(),
 +        row.last_visit().InMillisecondsFSinceUnixEpochIgnoringNull()));
 +  }
++  for (auto& bookmark : bookmarks) {
++    if (results.size() == kMaxAddresses) {
++      break;
++    }
++    if (seen.insert(bookmark->url).second) {
++      results.push_back(std::move(bookmark));
++    }
++  }
 +  std::move(reply).Run(std::move(results));
 +}
 +
@@ -1534,6 +1551,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +
 +void WebUIBrowserPageHandler::GetCommandHistory(
 +    const std::string& prefix,
++    bool include_bookmarks,
 +    GetCommandHistoryCallback callback) {
 +  history_requests_.InvalidateWeakPtrs();
 +  auto* browser = GetBrowser();
@@ -1544,10 +1562,35 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +    std::move(callback).Run({});
 +    return;
 +  }
++  constexpr size_t kMaxKeywordMatches = 8;
++  const std::u16string query = base::UTF8ToUTF16(prefix);
++
++  // The normal omnibox also runs network providers. Query the bookmark
++  // index directly for local-only matches and keep real visit metadata first.
++  std::vector<webui_browser::mojom::CommandVisitPtr> bookmarks;
++  auto* model = include_bookmarks
++                    ? BookmarkModelFactory::GetForBrowserContext(profile)
++                    : nullptr;
++  if (model && model->loaded()) {
++    for (const auto& match : model->GetBookmarksMatching(
++             query, kMaxKeywordMatches,
++             query_parser::MatchingAlgorithm::ALWAYS_PREFIX_SEARCH)) {
++      const GURL& url = match.node->GetTitledUrlNodeUrl();
++      if (!url.SchemeIsHTTPOrHTTPS() || url.spec().size() > 4096 ||
++          url.has_username() || url.has_password() || url.has_query() ||
++          url.has_ref()) {
++        continue;
++      }
++      bookmarks.push_back(webui_browser::mojom::CommandVisit::New(
++          url, url, base::UTF16ToUTF8(match.node->GetTitledUrlNodeTitle()), 0,
++          0, 0));
++    }
++  }
++
 +  auto* service = HistoryServiceFactory::GetForProfile(
 +      profile, ServiceAccessType::IMPLICIT_ACCESS);
 +  if (!service) {
-+    std::move(callback).Run({});
++    std::move(callback).Run(std::move(bookmarks));
 +    return;
 +  }
 +  // The omnibox index already scores title and URL words by relevance and
@@ -1555,11 +1598,9 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +  std::vector<history::URLID> keyword_ids;
 +  if (prefix.size() >= 2) {
 +    if (auto* index = InMemoryURLIndexFactory::GetForProfile(profile)) {
-+      constexpr size_t kMaxKeywordMatches = 8;
 +      OmniboxTriggeredFeatureService features;
 +      for (const auto& match : index->HistoryItemsForTerms(
-+               base::UTF8ToUTF16(prefix), std::u16string::npos,
-+               kMaxKeywordMatches, &features)) {
++               query, std::u16string::npos, kMaxKeywordMatches, &features)) {
 +        keyword_ids.push_back(match.url_info.id());
 +        if (keyword_ids.size() == kMaxKeywordMatches) {
 +          break;
@@ -1569,7 +1610,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
 +  }
 +  service->ScheduleDBTaskForUI(
 +      base::BindOnce(&ReadCommandHistory, prefix, std::move(keyword_ids),
-+                     history_requests_.GetWeakPtr(),
++                     std::move(bookmarks), history_requests_.GetWeakPtr(),
 +                     base::BindPostTaskToCurrentDefault(std::move(callback))));
 +}
 +
@@ -2043,7 +2084,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
  void WebUIBrowserPageHandler::LoadTabSearch(LoadTabSearchCallback callback) {
    content::WebContents::CreateParams params(GetBrowser()->GetProfile());
    tab_search_contents_ = content::WebContents::Create(params);
-@@ -245,7 +1971,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
+@@ -245,7 +2012,9 @@ void WebUIBrowserPageHandler::OpenAppMenu() {
    ui::TrackedElement* app_menu_button =
        BrowserElements::From(GetBrowser())
            ->GetElement(kToolbarAppMenuButtonElementId);
@@ -2054,7 +2095,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
    menu_model_ =
        std::make_unique<AppMenuModel>(GetBrowserWindow(), GetBrowser());
    menu_model_->Init();
-@@ -292,10 +2020,6 @@ void WebUIBrowserPageHandler::Close() {
+@@ -292,10 +2061,6 @@ void WebUIBrowserPageHandler::Close() {
  }
  
  void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
@@ -2065,7 +2106,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
    content::WebContents* web_contents =
        GetBrowser()->GetTabStripModel()->GetActiveWebContents();
    if (!web_contents) {
-@@ -310,16 +2034,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
+@@ -310,16 +2075,41 @@ void WebUIBrowserPageHandler::ShowBackForwardMenu(bool is_back) {
      return;
    }
  
@@ -2112,7 +2153,7 @@ index 19139d918a759248fc5e9261eca2085115cc24e2..83cff45ff78bccae7d367674b6293454
        views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
  }
  
-@@ -347,7 +2096,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
+@@ -347,7 +2137,52 @@ WebUIBrowserPageHandler::WebUIBrowserPageHandler(
            render_frame_host,
            std::move(receiver),
            key),

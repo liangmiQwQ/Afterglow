@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
-index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4eafb97deb 100644
+index f8228e14d2d63f5c748d5322e5c9b1694789cd26..65310e4b808edb0f8536566e3ab7f0705a42e208 100644
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
 @@ -3,11 +3,12 @@
@@ -120,8 +120,11 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
      "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
      "//chrome/browser/ui/views/toolbar",
      "//chrome/browser/ui/views/translate",
-@@ -139,16 +181,40 @@ source_set("impl") {
+@@ -137,18 +179,44 @@ source_set("impl") {
+     "//chrome/browser/ui/window_metadata",
+     "//chrome/browser/ui/zoom:browser_window_zoom_observer",
      "//chrome/common:chrome_features",
++    "//components/bookmarks/browser",
      "//components/browser_apis/tab_strip/resources",
      "//components/browser_apis/ui_controllers/toolbar:mojom",
 +    "//components/download/content/public",
@@ -136,6 +139,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
 +    "//components/performance_manager",
 +    "//components/keyed_service/core",
 +    "//components/prefs",
++    "//components/query_parser",
 +    "//sql",
 +    "//components/search",
 +    "//components/search_engines",
@@ -161,7 +165,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
      "//ui/views",
      "//ui/views/controls/webview",
      "//ui/webui/tracked_element",
-@@ -159,12 +225,16 @@ source_set("impl") {
+@@ -159,12 +227,16 @@ source_set("impl") {
    }
  
    if (is_mac) {
@@ -178,7 +182,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
      ]
    }
  }
-@@ -201,7 +271,9 @@ source_set("browser_tests") {
+@@ -201,7 +273,9 @@ source_set("browser_tests") {
      "//build:branding_buildflags",
      "//chrome/browser/devtools",
      "//chrome/browser/ui:browser_commands",
@@ -188,7 +192,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
      "//chrome/browser/ui/webui:webui_util",
      "//chrome/browser/ui/webui/searchbox",
      "//chrome/common:chrome_features",
-@@ -211,13 +283,114 @@ source_set("browser_tests") {
+@@ -211,13 +285,114 @@ source_set("browser_tests") {
      "//components/viz/common",
      "//content/public/browser",
      "//content/test:test_support",
@@ -304,7 +308,7 @@ index f8228e14d2d63f5c748d5322e5c9b1694789cd26..4a7827d3d1bbe79730a01d5f33fb7a4e
  
  source_set("interactive_ui_tests") {
 diff --git a/chrome/browser/ui/webui_browser/browser.mojom b/chrome/browser/ui/webui_browser/browser.mojom
-index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df203ca5acbb 100644
+index 7e0800ab6d0e1ceca02418e9edb59df211874235..295dfa51db366fff9f8f3f5c9ee7ae68db86ae0c 100644
 --- a/chrome/browser/ui/webui_browser/browser.mojom
 +++ b/chrome/browser/ui/webui_browser/browser.mojom
 @@ -28,6 +28,48 @@ enum FullscreenContext {
@@ -356,7 +360,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df20
    // Requests the location box be focused. `is_user_initiated` is true if the
    // user has asked for it explicitly (e.g. by pressing Ctrl-L) rather than this
    // being done automatically.
-@@ -50,15 +92,505 @@ interface Page {
+@@ -50,15 +92,507 @@ interface Page {
  
    // Notifies the WebUI that the window's paint-as-active state has changed.
    OnPaintAsActiveChanged(bool active);
@@ -829,7 +833,9 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df20
 +  AlignmentHaptic();
 +  GetPrivateSuggestions(string query) => (array<string> suggestions);
 +  SearchUrl(string query) => (url.mojom.Url url);
-+  GetCommandHistory(string prefix) => (array<CommandVisit> matches);
++  // Include unvisited bookmarks when the omnibox is disabled for private input.
++  GetCommandHistory(string prefix, bool include_bookmarks)
++      => (array<CommandVisit> matches);
 +  OpenPeek(PeekRequest request, int32 width, int32 height) => (tabs_api.mojom.NodeId? tab_id);
 +  GetWorkspaceTabId(tabs_api.mojom.NodeId tab_id, bool closed)
 +      => (int32 session_id);
@@ -863,7 +869,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df20
  
    // Load TabSearch in a guest contents and returns the guest id.
    LoadTabSearch() => (mojo_base.mojom.UnguessableToken guest_id);
-@@ -90,6 +622,8 @@ interface PageHandler {
+@@ -90,6 +624,8 @@ interface PageHandler {
    // Shows the back or forward navigation history context menu.
    // `is_back` is true for the back button menu, false for forward.
    ShowBackForwardMenu(bool is_back);
@@ -872,7 +878,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df20
  
    // How far to offset tab strip to avoid overlapping with the caption buttons.
    GetTabStripInset() => (int32 width);
-@@ -111,6 +645,22 @@ enum SecurityIcon {
+@@ -111,6 +647,22 @@ enum SecurityIcon {
  
  // Browser-side handler for requests from a GuestContents.
  interface GuestHandler {
@@ -896,7 +902,7 @@ index 7e0800ab6d0e1ceca02418e9edb59df211874235..c88343ce360d0a630c66e1f8ec20df20
    Navigate(url.mojom.Url src);
  
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
-index 4f02bc07a50f51e65de8eaaabdb63f998012123d..6ef4dd239ce11f1094b1c46c07e06086cb3a0ebc 100644
+index 4f02bc07a50f51e65de8eaaabdb63f998012123d..31f2e80133f01733639907fd43a5dcb987dc63fb 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_page_handler.h
 @@ -5,30 +5,59 @@
@@ -961,7 +967,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..6ef4dd239ce11f1094b1c46c07e06086
   public:
    WebUIBrowserPageHandler(
        content::RenderFrameHost& render_frame_host,
-@@ -48,6 +77,171 @@ class WebUIBrowserPageHandler
+@@ -48,6 +77,172 @@ class WebUIBrowserPageHandler
        const tabs_api::NodeId& tab_id,
        mojo::PendingReceiver<webui_browser::mojom::GuestHandler> receiver,
        GetGuestIdForTabIdCallback callback) override;
@@ -1084,6 +1090,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..6ef4dd239ce11f1094b1c46c07e06086
 +                             GetPrivateSuggestionsCallback callback) override;
 +  void SearchUrl(const std::string& query, SearchUrlCallback callback) override;
 +  void GetCommandHistory(const std::string& prefix,
++                         bool include_bookmarks,
 +                         GetCommandHistoryCallback callback) override;
 +  void OpenPeek(webui_browser::mojom::PeekRequestPtr request,
 +                int32_t width,
@@ -1133,7 +1140,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..6ef4dd239ce11f1094b1c46c07e06086
    void LoadTabSearch(LoadTabSearchCallback callback) override;
    void ShowTabSearchBubble(const std::string& anchor_name) override;
    void OpenAppMenu() override;
-@@ -59,21 +253,42 @@ class WebUIBrowserPageHandler
+@@ -59,21 +254,42 @@ class WebUIBrowserPageHandler
    void Restore() override;
    void Close() override;
    void ShowBackForwardMenu(bool is_back) override;
@@ -1177,7 +1184,7 @@ index 4f02bc07a50f51e65de8eaaabdb63f998012123d..6ef4dd239ce11f1094b1c46c07e06086
    std::unique_ptr<views::MenuRunner> back_forward_menu_runner_;
  
    std::unique_ptr<content::WebContents> tab_search_contents_;
-@@ -81,10 +296,59 @@ class WebUIBrowserPageHandler
+@@ -81,10 +297,59 @@ class WebUIBrowserPageHandler
  
    std::unique_ptr<content::WebContents> glic_contents_;
  
