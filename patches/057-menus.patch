@@ -1203,10 +1203,10 @@ index 0000000000000000000000000000000000000000..81db85fac58effca67b94b58303ea3e4
 +}
 diff --git a/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828a8c6995a
+index 0000000000000000000000000000000000000000..877cba6856663772a9b160280b87b5838359c660
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_menus_mac_browsertest.mm
-@@ -0,0 +1,2838 @@
+@@ -0,0 +1,2939 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1221,6 +1221,7 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +#include "base/auto_reset.h"
 +#include "base/functional/bind.h"
 +#include "base/functional/callback_helpers.h"
++#include "base/run_loop.h"
 +#include "base/strings/sys_string_conversions.h"
 +#include "base/test/run_until.h"
 +#include "base/test/scoped_feature_list.h"
@@ -1306,6 +1307,7 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +namespace {
 +NSPoint g_sidebar_test_point;
 +__weak NSWindow* g_other_desktop_window;
++bool g_workspace_raised = false;
 +int g_haptic_count = 0;
 +int g_share_count = 0;
 +base::test::TestFuture<std::string, NSPoint>* g_definition = nullptr;
@@ -1429,6 +1431,37 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +}
 +@end
 +
++// Headless windows have no WindowServer stacking order. Model a window
++// above the workspace which AppKit may move behind it during activation.
++@interface AfterglowDesktopActivation : NSObject
++@end
++
++@implementation AfterglowDesktopActivation
++- (NSEvent*)currentEvent {
++  return [NSEvent otherEventWithType:NSEventTypeAppKitDefined
++                            location:NSZeroPoint
++                       modifierFlags:0
++                           timestamp:0
++                        windowNumber:0
++                             context:nil
++                             subtype:NSEventSubtypeApplicationActivated
++                               data1:0
++                               data2:0];
++}
+++ (NSArray<NSNumber*>*)windowNumbersWithOptions:
++    (NSWindowNumberListOptions)options {
++  NSInteger number = NSApp.mainWindow.windowNumber;
++  return g_workspace_raised ? @[ @(number), @(number + 1) ]
++                            : @[ @(number + 1), @(number) ];
++}
++- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)number {
++  EXPECT_TRUE(g_workspace_raised);
++  EXPECT_EQ(NSWindowBelow, place);
++  EXPECT_EQ(((NSWindow*)self).windowNumber + 1, number);
++  g_workspace_raised = false;
++}
++@end
++
 +// Exercise AppKit's drag constraints without moving the user's pointer.
 +// Setting the frame directly would bypass the titlebar's minimum width.
 +@interface NSWindow (AfterglowTestResize)
@@ -1517,6 +1550,38 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +  NSWindow* native = window->GetNativeWindow().GetNativeNSWindow();
 +  return (CAGradientLayer*)[AfterglowWindowTint inWindow:native]
 +      .layer.sublayers.firstObject;
++}
++
++void ActivateWorkspace(WebUIBrowserWindow* owner,
++                       bool raise,
++                       NSURL* early_link = nil) {
++  webui_browser::test::FocusVirtualWindow(owner);
++  NSWindow* main = owner->GetNativeWindow().GetNativeNSWindow();
++  ASSERT_EQ(main, NSApp.mainWindow);
++  base::apple::ScopedObjCClassSwizzler desktop(
++      NSWindow.class, AfterglowOtherDesktop.class, @selector(isOnActiveSpace));
++  base::AutoReset raised(&g_workspace_raised, false);
++  base::apple::ScopedObjCClassSwizzler event(NSApplication.class,
++                                             AfterglowDesktopActivation.class,
++                                             @selector(currentEvent));
++  base::apple::ScopedObjCClassSwizzler windows(
++      NSWindow.class, AfterglowDesktopActivation.class,
++      @selector(windowNumbersWithOptions:));
++  base::apple::ScopedObjCClassSwizzler ordering(
++      NativeWidgetMacNSWindow.class, AfterglowDesktopActivation.class,
++      @selector(orderWindow:relativeTo:));
++  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
++  [center postNotificationName:NSApplicationWillBecomeActiveNotification
++                        object:NSApp];
++  g_workspace_raised = raise;
++  [center postNotificationName:NSWindowDidBecomeMainNotification object:main];
++  // Keep the original order even before a delayed Get URL arrives.
++  EXPECT_FALSE(g_workspace_raised);
++  if (early_link) {
++    [NSApp.delegate application:NSApp openURLs:@[ early_link ]];
++  }
++  [center postNotificationName:NSApplicationDidBecomeActiveNotification
++                        object:NSApp];
 +}
 +
 +class AfterglowMenusTest : public InProcessBrowserTest {
@@ -1925,6 +1990,34 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +  SetBrowser(standalone);
 +}
 +
++IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ReturnToDesktopKeepsWindowOrder) {
++  ASSERT_NO_FATAL_FAILURE(LoadTrackpadPage());
++  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
++  NSWindow* main = owner->GetNativeWindow().GetNativeNSWindow();
++  auto* workspace = owner->GetWebUIBrowserUI()->web_ui()->GetWebContents();
++  auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
++  auto change_space = [](NSWindow* away) {
++    base::apple::ScopedObjCClassSwizzler desktop(NSWindow.class,
++                                                 AfterglowOtherDesktop.class,
++                                                 @selector(isOnActiveSpace));
++    g_other_desktop_window = away;
++    [NSWorkspace.sharedWorkspace.notificationCenter
++        postNotificationName:NSWorkspaceActiveSpaceDidChangeNotification
++                      object:NSWorkspace.sharedWorkspace];
++  };
++  change_space(main);
++  workspace->WasOccluded();
++  change_space(nil);
++  workspace->WasShown();
++  ASSERT_NO_FATAL_FAILURE(ActivateWorkspace(owner, /*raise=*/false));
++  EXPECT_TRUE(
++      workspace->GetRenderWidgetHostView()->IsSurfaceAvailableForCopy());
++  EXPECT_TRUE(tab->GetRenderWidgetHostView()->IsSurfaceAvailableForCopy());
++  base::RunLoop().RunUntilIdle();
++  EXPECT_TRUE(main.visible);
++  EXPECT_EQ(main, NSApp.mainWindow);
++}
++
 +IN_PROC_BROWSER_TEST_F(AfterglowMenusTest, ExternalLinkOpening) {
 +  ASSERT_TRUE(WaitForCommands());
 +  ASSERT_TRUE(embedded_test_server()->Start());
@@ -1938,6 +2031,9 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +  const NSPoint origin = gfx::ScreenPointToNSPoint(
 +      display::Screen::Get()->GetCursorScreenPoint());
 +  ui_test_utils::BrowserCreatedObserver created;
++  // Launch Services can raise the main window before delivering the link.
++  auto* owner = WebUIBrowserWindow::FromBrowser(browser());
++  ASSERT_NO_FATAL_FAILURE(ActivateWorkspace(owner, /*raise=*/true));
 +  [NSApp.delegate application:NSApp openURLs:@[ net::NSURLWithGURL(url) ]];
 +  // Moving the pointer during routing or painting must not change the pivot.
 +  g_sidebar_test_point = NSZeroPoint;
@@ -1987,7 +2083,12 @@ index 0000000000000000000000000000000000000000..06cf58bef7a905ded76f1330ad964828
 +  )JS"));
 +  EXPECT_EQ(bounds, little->GetBounds());
 +  [layer removeAnimationForKey:@"AfterglowLittleOpen"];
-+  little->Show();
++  // A second link arriving before activation finishes should still reuse
++  // Little immediately, without replaying the opening animation.
++  [native orderOut:nil];
++  ASSERT_NO_FATAL_FAILURE(
++      ActivateWorkspace(owner, /*raise=*/true, net::NSURLWithGURL(url)));
++  ASSERT_TRUE(base::test::RunUntil([&] { return !!native.visible; }));
 +  EXPECT_EQ(1, native.alphaValue);
 +  EXPECT_FALSE([layer animationForKey:@"AfterglowLittleOpen"]);
 +  CloseBrowserSynchronously(child);

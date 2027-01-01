@@ -13,7 +13,7 @@ index 62f68487c9a3ebca32c4100ceceec7f74e90c586..115154a0b682b6428d9bd31b138e5e29
  // already existed, notify the AppController of the profile in use.
  void CreateGuestProfileIfNeeded();
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb901b8f72 100644
+index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..a45e58cc4a07f63a8db4857d3e98cf95f1d3c78f 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
 @@ -5,6 +5,7 @@
@@ -62,10 +62,29 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  // Returns the list of windows for all browser windows (excluding apps).
  NSSet<NSWindow*>* GetBrowserWindows() {
    NSMutableSet<NSWindow*>* result = [NSMutableSet set];
-@@ -437,6 +455,27 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
+@@ -437,6 +455,46 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
  void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                           Profile* profile);
  
++// A desktop switch can make the workspace main without raising it. The
++// frontmost workspace can still have system windows above it. Only restore
++// its position if AppKit actually moved it ahead of its previous neighbor.
++NSNumber* WindowOvertakenOnActivation(NSWindow* window,
++                                      NSArray<NSNumber*>* before) {
++  NSNumber* number = @(window.windowNumber);
++  const NSUInteger index = [before indexOfObject:number];
++  if (index == NSNotFound || index == 0) {
++    return nil;
++  }
++  NSNumber* neighbor = before[index - 1];
++  NSArray<NSNumber*>* current =
++      [NSWindow windowNumbersWithOptions:NSWindowNumberListAllApplications];
++  const NSUInteger other = [current indexOfObject:neighbor];
++  return other != NSNotFound && [current indexOfObject:number] < other
++             ? neighbor
++             : nil;
++}
++
 +// Peek only. AppKit owns the event and must still deliver it to openURLs:.
 +bool HasPendingGetURL() {
 +  const EventTypeSpec spec = {kEventClassAppleEvent, kEventAppleEvent};
@@ -90,7 +109,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  void OpenStartupTabsInBrowser(StartupTabs tabs) {
    StartupTabs regular_tabs;
    std::vector<base::FilePath> shortcuts;
-@@ -634,6 +673,7 @@ void OnProfileWasRemoved(const base::FilePath& profile_path,
+@@ -634,6 +692,7 @@ void OnProfileWasRemoved(const base::FilePath& profile_path,
                             const std::u16string& profile_name) override {
      // When a profile is deleted we need to notify the AppController,
      // so it can correctly update its pointer to the last used profile.
@@ -98,7 +117,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
      [app_controller_ profileWasRemoved:profile_path forIncognito:false];
    }
  
-@@ -716,6 +756,8 @@ @implementation AppController {
+@@ -716,6 +775,8 @@ @implementation AppController {
    // Launch Services) before we've launched the browser, we queue them up in
    // |_startupTabs| so that they can go in the first browser window/tab.
    StartupTabs _startupTabs;
@@ -107,7 +126,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    BOOL _startupComplete;
  
    // Outlets for testing close tab/window menu items.
-@@ -785,6 +827,9 @@ @implementation AppController {
+@@ -785,6 +846,9 @@ @implementation AppController {
    // WeakPtr self-nulls on browser destruction.
    base::WeakPtr<BrowserWindowInterface> _lastActiveBrowser;
  
@@ -117,7 +136,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    // The controller that manages the "Confirm Quit" HUD. This is lazily
    // initialized on the first keyboard-initiated quit attempt and cleared when
    // the panel is dismissed or the quit is canceled.
-@@ -920,6 +965,9 @@ - (void)mainMenuCreated {
+@@ -920,6 +984,9 @@ - (void)mainMenuCreated {
  
    // Initialize the Profile menu.
    [self initProfileMenu];
@@ -127,23 +146,21 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  }
  
  - (void)unregisterEventHandlers {
-@@ -1131,6 +1179,23 @@ - (void)windowDidBecomeMain:(NSNotification*)notify {
+@@ -1131,6 +1198,21 @@ - (void)windowDidBecomeMain:(NSNotification*)notify {
    if (!browser)
      return;
  
-+  // AppKit has just ordered this window in, but has not presented the frame.
-+  // Keep its place until we know whether the activation was for a URL.
++  // Keep a raised workspace behind the source app until we know whether
++  // the activation was for a URL. Get URL can arrive after activation.
 +  if (_windowOrderBeforeActivation) {
 +    NSWindow* main = notify.object;
 +    auto* window = WebUIBrowserWindow::FromBrowser(browser);
 +    if (window && !window->is_little() && main.visible && main.onActiveSpace &&
 +        !main.miniaturized) {
-+      NSUInteger index =
-+          [_windowOrderBeforeActivation indexOfObject:@(main.windowNumber)];
-+      if (index != NSNotFound && index > 0) {
++      if (NSNumber* neighbor =
++              WindowOvertakenOnActivation(main, _windowOrderBeforeActivation)) {
 +        _activatingWorkspace = main;
-+        [main orderWindow:NSWindowBelow
-+               relativeTo:_windowOrderBeforeActivation[index - 1].integerValue];
++        [main orderWindow:NSWindowBelow relativeTo:neighbor.integerValue];
 +      }
 +    }
 +  }
@@ -151,7 +168,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    // Since we may have different windows with different profiles, we clear the
    // subscription each time a window becomes the main.
    _verticalTabSubscription = {};
-@@ -1249,6 +1314,17 @@ - (void)setUpdateCheckInterval {
+@@ -1249,6 +1331,17 @@ - (void)setUpdateCheckInterval {
  #endif
  }
  
@@ -169,7 +186,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  - (void)openStartupUrls {
    CHECK(_startupComplete);
    [self openStartupTabsReplacingNTP:std::move(_startupTabs)];
-@@ -1256,10 +1332,6 @@ - (void)openStartupUrls {
+@@ -1256,10 +1349,6 @@ - (void)openStartupUrls {
  }
  
  - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
@@ -180,7 +197,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    if (!_startupComplete) {
      for (auto& tab : tabs) {
        _startupTabs.push_back(std::move(tab));
-@@ -1267,7 +1339,24 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
+@@ -1267,7 +1356,24 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
      return;
    }
  
@@ -206,7 +223,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  }
  
  - (void)resetKeepAliveWhileHidden {
-@@ -1342,7 +1431,21 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+@@ -1342,7 +1448,21 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
      _lastActiveBrowser = browser->GetWeakPtr();
    }
    [self updateHandoffManager:activeWebContents];
@@ -229,7 +246,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  
    PrefService* localState = g_browser_process->local_state();
    if (localState) {
-@@ -1585,6 +1688,9 @@ - (BOOL)canOpenNewBrowser {
+@@ -1585,6 +1705,9 @@ - (BOOL)canOpenNewBrowser {
  // browser).
  - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
    SEL action = [item action];
@@ -239,7 +256,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    BOOL enable = NO;
    // Whether the profile is loaded and opening a new browser window is allowed.
    BOOL canOpenNewBrowser = [self canOpenNewBrowser];
-@@ -2060,7 +2166,63 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
+@@ -2060,7 +2183,63 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
    return ProfileManager::MaybeForceOffTheRecordMode(profile);
  }
  
@@ -303,7 +320,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    StartupTabs startupTabs;
    for (NSURL* url in urls) {
      // Handle the google-chrome:// scheme (and chromium://).
-@@ -2104,7 +2266,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+@@ -2104,7 +2283,9 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
    }
    // Re-use an existing browser, or create a new one.
    if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
@@ -314,7 +331,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    } else {
      chrome::OpenOptionsWindow(profile);
    }
-@@ -2144,6 +2308,16 @@ - (void)commandFromDock:(id)sender {
+@@ -2144,6 +2325,16 @@ - (void)commandFromDock:(id)sender {
    [self commandDispatch:sender];
  }
  
@@ -331,7 +348,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
  - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
    NSMenu* dockMenu = [[NSMenu alloc] initWithTitle:@""];
  
-@@ -2170,6 +2344,9 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+@@ -2170,6 +2361,9 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
    // profile picker is shown at startup, these buttons won't be added until the
    // user picks a profile.
    if (!profile) {
@@ -341,7 +358,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
      return dockMenu;
    }
  
-@@ -2197,6 +2374,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+@@ -2197,6 +2391,26 @@ - (NSMenu*)applicationDockMenu:(NSApplication*)sender {
      [dockMenu addItem:item];
    }
  
@@ -368,7 +385,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    return dockMenu;
  }
  
-@@ -2653,6 +2850,12 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+@@ -2653,6 +2867,12 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
      profile = ProfileManager::MaybeForceOffTheRecordMode(
          profile->GetOriginalProfile());
    }
@@ -381,7 +398,7 @@ index 0513dec6f9cec26eb64358ba0f32b561d70aa39c..bc1d3ddf24d981e0684de294dde5f6bb
    // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
    // window, not in PWA/app windows which cannot accept new tabs.
    BrowserWindowInterface* browser =
-@@ -2736,6 +2939,11 @@ bool IsOpeningNewWindow() {
+@@ -2736,6 +2956,11 @@ bool IsOpeningNewWindow() {
    return g_is_opening_new_window;
  }
  
