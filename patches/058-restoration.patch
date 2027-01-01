@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f443abeeb 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..739bfbb4d8bb4da7c2421732c0403186f6971665 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,5357 @@
+@@ -2,207 +2,5458 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -996,6 +996,59 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
 +      return JSON.stringify(rows);
 +    })()
 +  )JS"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarExactIntranetTab) {
++  // Serve a single-label address without adding a port to the typed path.
++  using Interceptor = content::URLLoaderInterceptor;
++  Interceptor router(
++      base::BindLambdaForTesting([](Interceptor::RequestParams* params) {
++        if (params->url_request.url != GURL("http://router/admin")) {
++          return false;
++        }
++        Interceptor::WriteResponse(
++            "HTTP/1.1 200 OK\nContent-Type: text/html\n\n",
++            "<title>Local admin</title>", params->client.get());
++        return true;
++      }));
++  for (bool incognito : {false, true}) {
++    SCOPED_TRACE(incognito);
++    auto* target =
++        incognito ? CreateIncognitoBrowser(browser()->GetProfile()) : browser();
++    ASSERT_TRUE(
++        ui_test_utils::NavigateToURL(target, GURL("http://router/admin")));
++    auto* model = target->tab_strip_model();
++    auto* admin = model->GetActiveWebContents();
++    ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
++        target, embedded_https_test_server().GetURL("/title1.html"),
++        ui::mojom::WindowOpenDisposition::kNewForegroundTab,
++        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
++    const int count = model->count();
++    auto* ui = WebUIBrowserWindow::FromBrowser(target)->GetWebUIBrowserUI();
++    auto* shell = ui->web_ui()->GetWebContents();
++    ASSERT_TRUE(WaitForWorkspaceSelector(shell, ".rows [data-current=false]"));
++    ui->page()->Shortcut("cmd+t");
++    ASSERT_TRUE(WaitForWorkspaceSelector(shell, "#query:focus"));
++    ASSERT_EQ("ok", content::EvalJs(shell, R"JS(
++      (async () => {
++        const rows = () => Array.from(document.querySelectorAll('#results button'),
++                                      row => row.textContent.trim());
++        document.execCommand('insertText', false, 'router/adm');
++        await new Promise(requestAnimationFrame);
++        if (!rows().some(row => row.includes('Switch to Tab'))) return JSON.stringify(rows());
++        document.execCommand('insertText', false, 'in');
++        await new Promise(requestAnimationFrame);
++        const [search, match] = rows();
++        if (!search?.includes('Search') || !match?.includes('http://router/admin') ||
++            !match.includes('Switch to Tab')) return JSON.stringify(rows());
++        document.querySelector('#result-1').click();
++        return 'ok';
++      })()
++    )JS"));
++    ASSERT_TRUE(base::test::RunUntil(
++        [&] { return model->GetActiveWebContents() == admin; }));
++    EXPECT_EQ(count, model->count());
++  }
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, CommandBarPendingSuggestions) {
@@ -2718,6 +2771,54 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
 +  )JS"));
 +  EXPECT_TRUE(WaitForWorkspaceSelector(
 +      shell, ".list-area:not(:has(.outgoing)) .rows [data-current=true]"));
++}
++
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarSwipeReversalAtLift) {
++  auto* ui = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  auto* shell = ui->web_ui()->GetWebContents();
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell, ":root.ready .dock"));
++  for (const char* name : {"Reading", "Work"}) {
++    auto design = webui_browser::mojom::SpaceDesign::New();
++    design->name = name;
++    design->appearance = "auto";
++    design->colors = {"#007799"};
++    base::test::TestFuture<bool> created;
++    ui->page()->CreateProfileSpace(std::move(design), created.GetCallback());
++    ASSERT_TRUE(created.Get());
++  }
++  ui->page()->Shortcut("cmd+alt+left");
++  ASSERT_TRUE(WaitForWorkspaceSelector(
++      shell, ":root:not(.inactive) .dock [title=Reading][aria-current=true]"));
++  // Reverse a visible preview and lift before the next paint. The outgoing
++  // list and the incoming one must meet throughout the first frame.
++  EXPECT_EQ("ok", content::EvalJs(shell, R"JS(
++    (async () => {
++      const {browserProxyFactory, SidebarSwipePhase: phase} =
++          await import('./browser.mojom-webui.js');
++      const {callbackRouter} = browserProxyFactory.getInstance();
++      const swipe = callbackRouter.sidebarSwipe.createReceiverHandler(false);
++      const panel = document.querySelector('.list-area');
++      await Promise.allSettled(panel.getAnimations({subtree: true}).map(a => a.finished));
++      const frame = () => new Promise(requestAnimationFrame);
++      await frame();
++      swipe(phase.kBegan, -40, 1000);
++      await frame();
++      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
++      if (!reduce && !panel.querySelector('.outgoing')) return 'No preview';
++      swipe(phase.kChanged, 68, 1016);
++      swipe(phase.kEnded, 0, 1017);
++      await frame();
++      if (reduce) return 'ok';
++      const from = panel.querySelector('.outgoing')?.getBoundingClientRect();
++      const to = panel.querySelector('.outline:not(.outgoing)').getBoundingClientRect();
++      if (!from || from.left > panel.getBoundingClientRect().left ||
++          Math.abs(from.right - to.left) > 1) return JSON.stringify({from, to});
++      return 'ok';
++    })()
++  )JS"));
++  EXPECT_TRUE(WaitForWorkspaceSelector(
++      shell,
++      ":root:not(:has(.outgoing)) .dock [title=Work][aria-current=true]"));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, SidebarScrollReveal) {
@@ -5559,7 +5660,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5539,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5640,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -6232,7 +6333,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +6192,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +6293,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -6257,7 +6358,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +6216,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +6317,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -6266,7 +6367,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +6225,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +6326,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -6295,7 +6396,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +6378,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +6479,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -6313,7 +6414,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +6417,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6518,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

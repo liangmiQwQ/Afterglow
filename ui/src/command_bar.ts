@@ -727,11 +727,16 @@ export class CommandBar {
       results.push(priority)
     }
     const selected = results[0]?.website
-    if (selected && !localOnly && this.mode === 'new') {
+    const newTab = this.mode === 'new'
+    if (selected && (newTab || localOnly)) {
       const existing = switches.find(item => item.tab.url === selected.url)
-      if (existing?.local && (selected.suffix || this.accepted)) {
-        // Reuse a local tab for inline completions, including after →.
-        results[0] = { ...existing, website: { ...selected, domain: undefined } }
+      if (newTab && existing?.local && (localOnly || selected.suffix || this.accepted)) {
+        // Reuse local tabs for inline completions and exact intranet paths.
+        // Keep the full address visible alongside the search option.
+        results[0] = {
+          ...existing,
+          website: { ...selected, domain: localOnly ? selected.url : undefined }
+        }
       } else if (existing) {
         // Keep switching Spaces an explicit choice below navigation.
         results.push(existing)
@@ -747,7 +752,7 @@ export class CommandBar {
       results.push(...actions.filter(a => a !== priority).slice(0, 3))
     }
     const seen = new Set(results.map(item => item.website?.url ?? item.tab?.url))
-    if (direct && selected?.url === direct && !direct.endsWith('/')) {
+    if (!localOnly && direct && selected?.url === direct && !direct.endsWith('/')) {
       // Avoid repeating the same displayed path in tab and omnibox results.
       seen.add(`${direct}/`)
     }
@@ -765,7 +770,7 @@ export class CommandBar {
     const active = session.focused
     if (
       results.length < 5 &&
-      this.mode === 'new' &&
+      newTab &&
       !session.incognito &&
       active &&
       !seen.has(active.url) &&

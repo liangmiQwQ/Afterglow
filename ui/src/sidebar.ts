@@ -611,7 +611,12 @@ export class Sidebar {
     // A quick flick can travel less than a deliberate, slow drag.
     const flick = distance >= 24 && time - gesture.time < 65 && gesture.velocity * direction > 0.45
     const commit = reached || flick
-    gesture.motion?.release(commit && typeof target === 'object')
+    const switching = commit && typeof target === 'object'
+    if (switching) {
+      // A reversal and lift can arrive between paints. Update only an existing preview.
+      gesture.motion?.move(gesture.distance, pull)
+    }
+    gesture.motion?.release(switching)
     this.finishSwipe(commit ? target : undefined)
     if (pull === 1) {
       this.panels.newSpace()
