@@ -129,6 +129,19 @@ index 1a6a7f761654c063942b5dbc450e850612b11f92..10ec71845c1f81b6a4590210838ee68b
      }
    }
  
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+index f736b23b363305cd8abb9c0edb49abed540661e4..867a8a4d093e08b45f8b68d1494d4079df01e26b 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -52,6 +52,8 @@ export function getHtml(this: SettingsAboutPageElement) {
+       </span>
+ </if>
+       <div class="secondary">$i18n{aboutBrowserVersion}</div>
++      <a id="releases" target="_blank" rel="noopener noreferrer"
++          href="https://github.com/liangmiQwQ/Afterglow/releases">GitHub Releases</a>
+     </div>
+ <if expr="not is_chromeos">
+     <div class="separator" ?hidden="${!this.showButtonContainer_}"></div>
 diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.css b/chrome/browser/resources/settings/settings_ui/settings_ui.css
 index a6b438370fde90fd1dab2947a25d8452819c4eec..85b2917d24b4ee4a0661fe341b4654caa9e0dd52 100644
 --- a/chrome/browser/resources/settings/settings_ui/settings_ui.css
@@ -338,6 +351,52 @@ index 75cc89a6939dcc119620f123485650838cc330c2..dc4336cd0b7dbe9c1b7405b33d5fc594
          });
    }
  
+diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
+index 45aa60407f87a07de21eec49145ffd78db903903..e6a6b430c4e3dc327122780b9c0974f1efd621dc 100644
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//chrome/browser/buildflags.gni")
+ import("//chrome/common/features.gni")
+ 
+ source_set("help") {
+@@ -39,7 +40,7 @@ source_set("help") {
+     ]
+   }
+ 
+-  if (is_mac) {
++  if (is_mac && enable_updater) {
+     sources = [ "version_updater_mac.mm" ]
+     deps += [
+       "//base:i18n",
+@@ -70,7 +71,8 @@ source_set("help") {
+     }
+   }
+ 
+-  if (is_linux) {
++  # The Mac updater stub reports an error on every check without an updater.
++  if (is_linux || (is_mac && !enable_updater)) {
+     sources = [ "version_updater_basic.cc" ]
+   }
+ }
+diff --git a/chrome/browser/ui/webui/help/version_updater_basic.cc b/chrome/browser/ui/webui/help/version_updater_basic.cc
+index ebcef5637b150bae26ed47e46fafd6b8fa39f128..04972526238ec73850160e943e1f10c827223d4f 100644
+--- a/chrome/browser/ui/webui/help/version_updater_basic.cc
++++ b/chrome/browser/ui/webui/help/version_updater_basic.cc
+@@ -25,6 +25,10 @@ class VersionUpdaterBasic : public VersionUpdater {
+                               : DISABLED;
+     callback.Run(status, 0, false, false, std::string(), 0, std::u16string());
+   }
++
++#if BUILDFLAG(IS_MAC)
++  void PromoteUpdater() override {}
++#endif
+ };
+ 
+ }  // namespace
 diff --git a/chrome/browser/ui/webui/signin/profile_picker_ui.cc b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
 index cc442b7e0ea1a2bc83ce72becaa37f1999c92f45..a8d1fca8f763bdc8eadd4f943078ef629922463f 100644
 --- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
@@ -401,6 +460,71 @@ index cc442b7e0ea1a2bc83ce72becaa37f1999c92f45..a8d1fca8f763bdc8eadd4f943078ef62
    content::WebUIDataSource* html_source =
        content::WebUIDataSource::CreateAndAdd(
            profile, chrome::kChromeUIProfilePickerHost);
+diff --git a/chrome/browser/ui/webui/version/BUILD.gn b/chrome/browser/ui/webui/version/BUILD.gn
+index fed01e41d5074aea05d0b7870f208635ec1a0246..e169232e77f1ea881578c8219bcd36ae6121dcdc 100644
+--- a/chrome/browser/ui/webui/version/BUILD.gn
++++ b/chrome/browser/ui/webui/version/BUILD.gn
+@@ -20,6 +20,7 @@ source_set("version") {
+     "//base",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/profiles:profile",
++    "//chrome/browser/resources/webui_browser:resources",
+     "//chrome/common",
+     "//components/embedder_support:user_agent",
+     "//components/resources:components_scaled_resources",
+diff --git a/chrome/browser/ui/webui/version/version_ui.cc b/chrome/browser/ui/webui/version/version_ui.cc
+index d550d79b12f58df464d5918f35e3dc43f4a28888..f60a2b7444df86d3c263403fc186c54448da5bb0 100644
+--- a/chrome/browser/ui/webui/version/version_ui.cc
++++ b/chrome/browser/ui/webui/version/version_ui.cc
+@@ -14,6 +14,7 @@
+ #include "base/debug/debugging_buildflags.h"
+ #include "base/i18n/message_formatter.h"
+ #include "base/memory/ref_counted_memory.h"
++#include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -27,6 +28,7 @@
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/theme_resources.h"
++#include "chrome/grit/webui_browser_resources.h"
+ #include "components/embedder_support/user_agent_utils.h"
+ #include "components/grit/components_scaled_resources.h"
+ #include "components/grit/version_ui_resources.h"
+@@ -73,6 +75,14 @@ using content::WebUIDataSource;
+ 
+ namespace {
+ 
++std::string GetBrowserVersionForDisplay() {
++  const auto afterglow =
++      ui::ResourceBundle::GetSharedInstance().LoadDataResourceString(
++          IDR_AFTERGLOW_VERSION_TXT);
++  return base::StrCat(
++      {afterglow, " · Chromium ", version_info::GetVersionNumber()});
++}
++
+ void CreateAndAddVersionUIDataSource(Profile* profile) {
+   WebUIDataSource* html_source =
+       WebUIDataSource::CreateAndAdd(profile, chrome::kChromeUIVersionHost);
+@@ -112,6 +122,8 @@ void CreateAndAddVersionUIDataSource(Profile* profile) {
+   html_source->AddLocalizedStrings(kStrings);
+ 
+   VersionUI::AddVersionDetailStrings(html_source);
++  // Keep the raw Chromium version in the shared omnibox diagnostics.
++  html_source->AddString(version_ui::kVersion, GetBrowserVersionForDisplay());
+ 
+   html_source->AddResourcePaths(kVersionUiResources);
+   html_source->SetDefaultResource(IDR_VERSION_UI_ABOUT_VERSION_HTML);
+@@ -340,7 +352,7 @@ void VersionUI::AddVersionDetailStrings(content::WebUIDataSource* html_source) {
+ std::u16string VersionUI::GetAnnotatedVersionStringForUi() {
+   return l10n_util::GetStringFUTF16(
+       IDS_SETTINGS_ABOUT_PAGE_BROWSER_VERSION,
+-      base::UTF8ToUTF16(version_info::GetVersionNumber()),
++      base::UTF8ToUTF16(GetBrowserVersionForDisplay()),
+       base::UTF8ToUTF16(GetVersionInformationalSuffix()),
+       l10n_util::GetStringUTF16(version_info::IsOfficialBuild()
+                                     ? IDS_VERSION_UI_OFFICIAL
 diff --git a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts b/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
 index 735615a4ba785474a91916ab2ba1c5242d465055..b2e712a186dc47db891f021f9343ee55e5346459 100644
 --- a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts

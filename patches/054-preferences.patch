@@ -402,10 +402,10 @@ index f9e62d0f9c360323617c45e8ddf38961dd9457f9..bcc457c853054e2ad9c2ef073d40a8a0
  #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_WEB_CONTENTS_DELEGATE_H_
 diff --git a/chrome/browser/ui/webui_browser/workspace_preferences.cc b/chrome/browser/ui/webui_browser/workspace_preferences.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9910bf9f18fde89592f60cc5fef8007029bd7cb
+index 0000000000000000000000000000000000000000..408d09e221672a4e0da4d4ec47aaf1b7db860e40
 --- /dev/null
 +++ b/chrome/browser/ui/webui_browser/workspace_preferences.cc
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,631 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -445,17 +445,18 @@ index 0000000000000000000000000000000000000000..b9910bf9f18fde89592f60cc5fef8007
 +#include "chrome/browser/ui/webui_browser/workspace_service.h"
 +#include "chrome/browser/ui/webui_browser/workspace_session.h"
 +#include "chrome/common/pref_names.h"
++#include "chrome/grit/webui_browser_resources.h"
 +#include "components/browser_apis/tab_strip/types/node_id.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/search_engines/template_url.h"
 +#include "components/search_engines/template_url_service.h"
-+#include "components/version_info/version_info.h"
 +#include "components/viz/common/frame_sinks/copy_output_result.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
 +#include "mojo/public/cpp/bindings/callback_helpers.h"
 +#include "services/network/public/cpp/simple_url_loader.h"
++#include "ui/base/resource/resource_bundle.h"
 +#include "ui/base/webui/web_ui_util.h"
 +
 +#if BUILDFLAG(IS_MAC)
@@ -755,7 +756,9 @@ index 0000000000000000000000000000000000000000..b9910bf9f18fde89592f60cc5fef8007
 +    GetBrowserPreferencesCallback callback) {
 +  auto state = BrowserPreferences::New();
 +  state->can_create_profile = CanCreateWorkspaceProfile();
-+  state->version = version_info::GetVersionNumber();
++  state->version =
++      ui::ResourceBundle::GetSharedInstance().LoadDataResourceString(
++          IDR_AFTERGLOW_VERSION_TXT);
 +  auto* browser = GetBrowser();
 +  if (auto* profile = browser ? browser->GetProfile() : nullptr) {
 +    if (!profile->IsOffTheRecord()) {

@@ -102,10 +102,10 @@ index e4f3a0d20beee4fdd86120e5333fe693c48437b0..c2443cf7180864d20dcc67017a7421f7
        RasterizeThemedFavicon(tab, tab_ui_helper, color_provider, states);
    result.url = tab_ui_helper->GetVisibleURL();
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091348bb640 100644
+index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..dcea086e76b08dd69f012d1a0787523f443abeeb 100644
 --- a/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_browsertest.cc
-@@ -2,207 +2,5310 @@
+@@ -2,207 +2,5357 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -3670,6 +3670,53 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
 +  return settings;
 +}
 +
++IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, AboutShowsAfterglowAndChromiumVersions) {
++  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
++  ASSERT_TRUE(WaitForWorkspaceSelector(shell->web_ui()->GetWebContents(),
++                                       ":root.ready .new"));
++  auto* popup = OpenWorkspaceSettings(shell, "cmd+,");
++  ASSERT_TRUE(popup);
++  ASSERT_TRUE(WaitForWorkspaceSelector(popup, ".brand span:not(:empty)"));
++  const auto version =
++      content::EvalJs(popup, "document.querySelector('.brand span').innerText")
++          .ExtractString();
++  EXPECT_THAT(version, testing::MatchesRegex("[0-9]+[.][0-9]+[.][0-9]+"));
++
++  auto* tabs = browser()->tab_strip_model();
++  ASSERT_TRUE(content::ExecJs(
++      popup, "document.querySelector('.brand button').click()"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return tabs->GetActiveWebContents()->GetLastCommittedURL() ==
++           GURL("chrome://settings/help");
++  }));
++  auto* about = tabs->GetActiveWebContents();
++  ASSERT_TRUE(content::WaitForLoadStop(about));
++  const auto page = content::EvalJs(about, R"JS(
++    const root = document.querySelector('settings-ui').shadowRoot
++        .querySelector('settings-main').shadowRoot
++        .querySelector('settings-about-page').shadowRoot;
++    [root.querySelector('.secondary').innerText,
++     root.querySelector('#updateStatusMessage').hidden,
++     root.querySelector('#releases')?.href]
++  )JS");
++  const auto& details = page.ExtractList()[0].GetString();
++  EXPECT_THAT(details, testing::HasSubstr(version));
++  EXPECT_THAT(details, testing::ContainsRegex(
++                           "Chromium [0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"));
++  EXPECT_TRUE(page.ExtractList()[1].GetBool());
++  EXPECT_EQ("https://github.com/liangmiQwQ/Afterglow/releases",
++            page.ExtractList()[2]);
++
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://version/")));
++  const auto copy =
++      content::EvalJs(tabs->GetActiveWebContents(),
++                      "document.querySelector('#copy-content').innerText")
++          .ExtractString();
++  EXPECT_THAT(copy, testing::HasSubstr(version));
++  EXPECT_THAT(copy, testing::HasSubstr("Chromium "));
++}
++
 +IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, ShortcutSearchKeepsSelection) {
 +  auto* shell = WebUIBrowserWindow::FromBrowser(browser())->GetWebUIBrowserUI();
 +  ASSERT_TRUE(WaitForWorkspaceSelector(shell->web_ui()->GetWebContents(),
@@ -5512,7 +5559,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
  
    content::WebContents* web_contents =
        browser()->tab_strip_model()->GetActiveWebContents();
-@@ -389,35 +5492,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -389,35 +5539,648 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
        browser()->tab_strip_model()->GetActiveWebContents();
    ASSERT_TRUE(tab_contents);
  
@@ -6185,7 +6232,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
  
  // TODO(crbug.com/513867973): Re-enable this test once the bug is fixed.
  #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
-@@ -429,15 +6145,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -429,15 +6192,18 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
  #endif
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
                         MAYBE_CloseTabDoesNotMakeRemainingTabBlank) {
@@ -6210,7 +6257,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
  
    // Initial tab is active. Let's open a second tab.
    GURL url = embedded_https_test_server().GetURL("a.com", "/defaultresponse");
-@@ -450,6 +6169,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -450,6 +6216,8 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->active_index());
  
    // Close the active tab at index 1.
@@ -6219,7 +6266,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
    browser()->tab_strip_model()->CloseWebContentsAt(
        1, TabCloseTypes::CLOSE_USER_GESTURE);
  
-@@ -457,15 +6178,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
+@@ -457,15 +6225,19 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest,
    ASSERT_EQ(1, browser()->tab_strip_model()->count());
    ASSERT_EQ(0, browser()->tab_strip_model()->active_index());
  
@@ -6248,7 +6295,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, RealboxSubmitQueryDoesNotCrash) {
-@@ -606,6 +6331,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
+@@ -606,6 +6378,17 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
    ASSERT_TRUE(new_contents);
    EXPECT_NE(old_contents, new_contents);
    EXPECT_EQ(old_size, new_contents->GetSize());
@@ -6266,7 +6313,7 @@ index 6f2119b73b95698ea1cb2b4ff5fdcfde20f90eec..cd98e9e6bc044b95fbf21a930148a091
  }
  
  IN_PROC_BROWSER_TEST_F(WebUIBrowserSurfaceEmbedPixelTest,
-@@ -634,6 +6370,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
+@@ -634,6 +6417,9 @@ IN_PROC_BROWSER_TEST_F(WebUIBrowserTest, NewTabGetsFocus) {
        window->GetWebUIBrowserUI()->web_ui()->GetWebContents();
    EXPECT_TRUE(content::WaitForLoadStop(ui_web_contents));
  

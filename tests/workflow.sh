@@ -69,8 +69,9 @@ PYTHON
     git tag 1.0.0.2
 )
 
-mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui"
-cp -R justfile scripts build "$tmp/app/"
+mkdir -p "$tmp/app/depot_tools" "$tmp/app/patches" "$tmp/app/ui" "$tmp/app/.agents/skills"
+cp -R justfile scripts build .gitignore "$tmp/app/"
+cp -R .agents/skills/afterglow-release "$tmp/app/.agents/skills/"
 cp .agents/skills/afterglow-monitor/scripts/check.py "$tmp/app/monitor.py"
 cp .agents/skills/afterglow-upgrade/scripts/check.py "$tmp/app/check_upgrade.py"
 cp -R ui/AppIcon.icon "$tmp/app/ui/"
@@ -86,6 +87,7 @@ app.with_suffix(".shutdown-tested").touch()
 PYTHON
 export PATH="$PWD/depot_tools:$PATH"
 echo 1.0.0.0 > chromium_version.txt
+echo 1.2.9 > afterglow_version.txt
 # The monitor only compares versions, even when an upgrade is available.
 python3 -B - <<'PYTHON'
 import io
@@ -268,20 +270,65 @@ test -f "$src/out/Local/Afterglow.shutdown-tested"
 test -f "$src/out/Local/afterglow_unit_tests.ran"
 test -f "$src/out/Local/afterglow_worker_tests.ran"
 test -f "$src/out/Local/afterglow_browser_tests.ran"
+grep -Fqx '1.2.9' "$src/out/LocalUI/version.txt"
+grep -Fq '"version.txt"' "$src/out/LocalUI/resources.json"
 test ! -e "$src/out/mac-arm.profdata"
 test ! -e "$src/out/v8.profile"
 cmp "$src/out/Local/args.gn" "$src/out/Interface/args.gn"
 cp "$src/out/Local/args.gn" "$tmp/dev.gn"
+
+# A release records only the product version, once, before building the image.
+git init -q
+git add .
+git commit -qm 'initial build'
+echo unrelated > pending
+git add pending
+if just release-version v1.2.10 > "$tmp/dirty.log" 2>&1; then exit 1; fi
+git show :pending | grep -qx unrelated
+grep -Fqx '1.2.9' afterglow_version.txt
+git commit -qm 'unrelated change'
+
+# An interrupted release can retry the same tag after a failed commit.
+printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit
+chmod +x .git/hooks/pre-commit
+if just release-version v1.2.10 > "$tmp/rejected.log" 2>&1; then exit 1; fi
+test -z "$(git status --porcelain)"
+rm .git/hooks/pre-commit
+just release-version v1.2.10
+commit=$(git rev-parse HEAD)
+test "$(git show --format= --name-only HEAD)" = afterglow_version.txt
+git show HEAD:afterglow_version.txt | grep -Fqx '1.2.10'
+just release-version v1.2.10
+git tag v1.2.11
+for tag in v1.2.9 v1.2.010 v1.0.0.0 v1.2.11; do
+    if just release-version "$tag" > "$tmp/invalid.log" 2>&1; then exit 1; fi
+done
+test "$commit" = "$(git rev-parse HEAD)"
+test -z "$(git status --porcelain)"
+
+package=.agents/skills/afterglow-release/scripts/package.py
+if python3 -B "$package" v1.2.9 > "$tmp/tag.log" 2>&1; then exit 1; fi
+grep -Fq 'Expected v1.2.10' "$tmp/tag.log"
+echo 1.3.0 > afterglow_version.txt
+if python3 -B "$package" v1.3.0 > "$tmp/tag.log" 2>&1; then exit 1; fi
+grep -Fq 'must be committed' "$tmp/tag.log"
+git show HEAD:afterglow_version.txt > afterglow_version.txt
+
 if FAIL_V8_PROFILE=1 just release > "$tmp/pgo.log" 2>&1; then exit 1; fi
 grep -q 'V8 profile unavailable' "$tmp/pgo.log"
 test ! -e "$src/out/Release/build.ninja"
 AFTERGLOW_JOBS=10 just release > "$tmp/release.log"
 grep -q '/out/Release/Afterglow.app$' "$tmp/release.log"
 test -f "$src/out/Release/Afterglow.app"
+grep -Fqx '1.2.10' "$src/out/ReleaseUI/version.txt"
+grep -Fqx '1.2.9' "$src/out/LocalUI/version.txt"
+grep -Fqx '1.0.0.0' chromium_version.txt
 cmp ui/AppIcon.icon/icon.json "$src/out/ReleaseUI/Assets.car"
 cmp "$tmp/dev.gn" "$src/out/Local/args.gn"
 cp "$src/out/Release/args.gn" "$tmp/release.gn"
 just build
+cmp "$src/out/LocalUI/version.txt" "$src/out/ReleaseUI/version.txt"
+test "$commit" = "$(git rev-parse HEAD)"
 cmp "$tmp/release.gn" "$src/out/Release/args.gn"
 grep -qx 'dist/ReleaseUI' "$src/out/ReleaseUI/afterglow.js"
 grep -qx 'dist/LocalUI' "$src/out/LocalUI/afterglow.js"
@@ -295,6 +342,8 @@ echo quoted > "$src/chrome/browser/ui/webui_browser/quoted\".cc"
 cat > "$tmp/features" <<'FEATURES'
 009-strings chrome/app/chromium_strings.grd
 015-settings chrome/browser/resources/signin/profile_picker/profile_picker_app.css
+015-settings chrome/browser/ui/webui/help/version_updater_basic.cc
+015-settings chrome/browser/ui/webui/version/version_ui.cc
 020-features chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
 020-features chrome/browser/ui/lens/lens_search_controller.cc
 040-macos chrome/browser/chrome_browser_main_mac.h

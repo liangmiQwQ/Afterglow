@@ -45,12 +45,15 @@ This repository includes four [agent skills](.agents/skills/). If your agent sup
 | `just` | List available commands. |
 | `just setup` | Fetch the pinned Chromium version, apply Afterglow patches and sync dependencies. |
 | `just build` | Build the development app incrementally in `chromium/src/out/Local`. |
+| `just release-version vX.Y.Z` | Commit the new Afterglow version before a release. |
 | `just release` | Build the standalone app with PGO and ThinLTO in `chromium/src/out/Release`. |
 | `just ui` | Build the interface, check Chromium bindings and run UI tests. |
 | `just native` | Build and run native browser regression tests. |
 | `just dmg <app> [output]` | Package a signed standalone app as a DMG with a SHA-256 checksum. |
 | `just save` | Export local Chromium changes to `patches/`. |
 | `just upgrade [version]` | Upgrade Chromium to the latest stable macOS release or a specified version. |
+
+About Afterglow and `chrome://version` show the release number from `afterglow_version.txt` alongside the Chromium version. The [release workflow](.agents/skills/afterglow-release/SKILL.md#build-and-package) records the release number in a separate commit before building. Ordinary builds use the recorded version. The macOS bundle and framework keep the four-part version from `chromium_version.txt`.
 
 ### Browser data
 

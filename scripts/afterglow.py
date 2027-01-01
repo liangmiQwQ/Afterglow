@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 import patches
+import release_version
 import ui_types
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +161,7 @@ def setup(version):
 
 
 def stage_ui(ui_out):
+    version = release_version.current()
     dist = UI / "dist" / ui_out.name
     run("vp", "run", "build", "--outDir", dist.relative_to(UI), cwd=UI)
     resources = sorted(p.name for p in dist.iterdir() if p.suffix in (".js", ".css"))
@@ -169,6 +171,8 @@ def stage_ui(ui_out):
     # Preserve timestamps for unchanged inputs to avoid relinking Chromium.
     for name in [*resources, "app.icns"]:
         install_input(ui_out / name, (dist / name).read_bytes())
+    install_input(ui_out / "version.txt", version.encode())
+    resources.append("version.txt")
     manifest = json.dumps(resources, indent=2).encode() + b"\n"
     install_input(ui_out / "resources.json", manifest)
 

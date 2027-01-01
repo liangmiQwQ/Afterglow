@@ -12,7 +12,7 @@ Work from the selected repository root. Read `AGENTS.md`, `README.md`, and `just
 - Check `git status --short --branch`, `git -C chromium/src status --short --branch`, `git remote -v`, and `git tag --sort=-version:refname`. Inspect the changes since the previous release. Use the user's repository and branch. Check the push URL before setting `remote` and the matching GitHub `repo` (`OWNER/REPO`).
 - Set `tag` to the requested Afterglow `vX.Y.Z` or apply the agreed versioning rule. If the version is open, propose the next tag from the changes. Keep the four-part Chromium version in the pin and app metadata. Use the [upgrade skill](../afterglow-upgrade/SKILL.md) only for a requested Chromium update.
 - Check for existing files in `release/`, local and remote tags, and GitHub releases including drafts. A failed lookup does not establish absence. When resuming, match the existing commit, signed tag, notes, and checksums and go directly to the first unfinished step. Never overwrite an asset or move a tag.
-- Review both working trees. The inner checkout normally has changes captured by the patches. Preserve unrelated work and check separate dependencies such as V8. For publication, commit only authorized changes, ensure all build inputs match that revision, and record `commit=$(git rev-parse HEAD)` before building.
+- Review both working trees. The inner checkout normally has changes captured by the patches. Preserve unrelated work and check separate dependencies such as V8. Commit the authorized source changes before preparing the release version. Start with a clean outer repository.
 
 ## Release signing
 
@@ -26,7 +26,9 @@ Back up the encrypted identity and its password separately. Restore both on a ne
 
 ## Build and package
 
-Wait for concurrent builds to finish. Check the pin, dependency sync, and patch snapshot before building. Reuse successful `just ui`, `just build` and `just native` checks from an upgrade of the same source. Stop publication on failure. For a monitored upgrade, follow the [compatibility repair procedure](../afterglow-monitor/SKILL.md#resolve-compatibility-failures) before retrying. Commit verified follow-up fixes separately and refresh `commit` before rebuilding.
+Wait for concurrent builds to finish. For a new release, run `just release-version "$tag"` after preflight. It commits only `afterglow_version.txt` as `chore(release): vX.Y.Z`. Rerunning it with an already recorded version creates no extra commit. Skip this step when verifying existing releases.
+
+Record `commit` after the version change. Build, test and tag that revision. Reuse checks only if they ran on the same source and Afterglow version. Stop publication on failure. For a monitored upgrade, follow the [compatibility repair procedure](../afterglow-monitor/SKILL.md#resolve-compatibility-failures) before retrying. Commit verified follow-up fixes separately and refresh `commit` before rebuilding.
 
 ```sh
 set -eu
@@ -34,14 +36,18 @@ skill=.agents/skills/afterglow-release
 python3 -B "$skill/scripts/signing.py"
 pin=$(cat chromium_version.txt)
 python3 -B .agents/skills/afterglow-upgrade/scripts/check.py --verify "$pin"
+just release-version "${tag:?}"
+commit=$(git rev-parse HEAD)
 just ui
 just build
 just native
 just release
-python3 -B "$skill/scripts/package.py" "${tag:?}"
+test "$(git rev-parse HEAD)" = "$commit"
+test -z "$(git status --porcelain)"
+python3 -B "$skill/scripts/package.py" "$tag"
 ```
 
-`just release` builds the standalone PGO and ThinLTO app in `chromium/src/out/Release`. The helper checks the bundle and embedded UI, signs a temporary copy and its nested code with `rcodesign`, and checks the signature, certificate and designated requirement with macOS `codesign`. It runs `tests/macos_shutdown.py` with isolated profiles and uses `just dmg` to create and verify the image and checksum. Remove only notification entries added by the test browser in System Settings.
+`just release` builds the standalone PGO and ThinLTO app in `chromium/src/out/Release`. The helper checks the embedded UI, matches the bundle version to the Chromium pin and matches the About page version to the release tag. It signs a temporary copy and its nested code with `rcodesign` and checks the signature, certificate and designated requirement with macOS `codesign`. It runs `tests/macos_shutdown.py` with isolated profiles and uses `just dmg` to create and verify the image and checksum. Remove only notification entries added by the test browser in System Settings.
 
 Set `version=${tag#v}`, `image=release/Afterglow-$version-arm64.dmg`, and `notes=release/Afterglow-$version.md`. Write English release notes from the actual changes. Include the Chromium pin, upgrade instructions, known limitations, the self-signed app and lack of Apple notarization, the checksum command to run beside the DMG, and a comparison link when available. Mention that upgrading from an ad hoc build may prompt once for Keychain access. Users do not need to install a certificate. For local preparation, stop after reporting the files, SHA-256, tests, and notes.
 

@@ -10,6 +10,10 @@ setup:
 build:
     @python3 scripts/afterglow.py build
 
+# Commit the Afterglow version for a new release before building it.
+release-version tag:
+    @python3 -B scripts/release_version.py {{ quote(tag) }}
+
 # Build the standalone app with ThinLTO and Mac ARM64 PGO in out/Release.
 release:
     @python3 scripts/afterglow.py release
